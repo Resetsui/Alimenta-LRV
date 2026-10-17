@@ -4,6 +4,12 @@ import { compare } from "bcryptjs";
 import { db } from "./db";
 import { sign } from "./audit";
 
+// Conforto no GitHub Codespace: se ninguém definiu NEXTAUTH_URL, usa a URL
+// pública do preview da porta 3000 (evita erro de CSRF ao abrir o preview)
+if (!process.env.NEXTAUTH_URL && process.env.CODESPACE_NAME) {
+  process.env.NEXTAUTH_URL = `https://${process.env.CODESPACE_NAME}-3000.app.github.dev`;
+}
+
 // LRV Alimenta — autenticação por contas próprias (criadas pelo admin no painel)
 export const authOptions: NextAuthOptions = {
   providers: [

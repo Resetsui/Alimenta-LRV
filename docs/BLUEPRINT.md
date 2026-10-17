@@ -65,14 +65,18 @@ entrega terça 27/10 (deslocada pelo recesso).
 Nenhuma semana consegue pedir o mesmo arroz duas vezes: a dedução nasce no fechamento.
 Entrada não sinalizada (recebimento no contratos) não existe para o sistema.
 
-**Perecíveis (entregues pelo fornecedor na escola):** teto = **saldo licitado/empenhado do contrato**
-(lido, read-only). A trava dura fica na distribuição: cota nunca passa do saldo do contrato
-daquele fornecedor. O lançamento pode passar (vermelho + aviso) — o encaixe não.
+**Perecíveis (entregues pelo fornecedor na escola):** teto = **saldo empenhado do contrato**
+(unidades e R$, lidos dos empenhos ativos — o licitado é só o teto total, não libera pedir).
+A trava dura fica na distribuição: cota nunca passa do saldo empenhado daquele fornecedor.
+O lançamento pode passar (vermelho + aviso) — o encaixe não.
 
 ## 5. Motor de distribuição (perecíveis)
 
 1. Semana fecha → tela mostra produto a produto os fornecedores licitados.
-2. Cota sugerida = `min(capacidade default do fornecedor, saldo licitado)` — trava dura no saldo.
+2. Cota sugerida = `min(capacidade default do fornecedor, saldo empenhado)` — trava dura dupla,
+   em **unidades** (`saldo_quantidade`) e em **R$** (`saldo_disponivel`), como o próprio contratos
+   valida ao registrar pedido. Saldo zerado mostra o motivo: "aguardando empenho"
+   (ainda há licitado) vs "contrato esgotado".
 3. Encaixe por **escola inteira** (nunca quebra a escola em 2 fornecedores), **equilibrado + rodízio**:
    a escola que saiu com o fornecedor A na última semana sai com B agora (histórico real de encaixes).
 4. Prévia lado a lado; o admin troca 1 ou 2 de lado na mão; confirma.
@@ -89,7 +93,7 @@ Estocáveis não passam por fornecedor: todos saem do CD direto para a guia de d
 | **Admin** (gestor) | fecha semana, define cotas, distribui, reabre (motivo), suplementa (motivo), inventário, cadastros, calendário, prepara ano |
 | **Nutricionista** (4) | lança em **qualquer escola**; atribuição é organizacional ("minhas escolas" aparecem primeiro — sem frieza, sem trava) |
 | **Estocista/CD** | confirma despacho físico na guia; entrada de estoque |
-| **Contratos** (sistema) | é **lido**: saldos licitados e recebimentos → entrada de estoque |
+| **Contratos** (sistema) | é **lido**: saldos empenhados (unid. e R$) e recebimentos → entrada de estoque |
 
 ## 7. Mapa de telas (v0.1)
 
@@ -107,7 +111,7 @@ auto-save por item evita conflito de edição).
 - **Year / Week** (pipeline de datas, status, índices)
 - **School** (fase, rota A/B, contatos, CC merendeiras, matrículas/refeições; padaria = unidade de produção, sem alunos)
 - **Product** (categoria, origem AF/Mercado, estocável×fornecedor-direto, marca aprovada, ordem admin, preços de referência)
-- **Supplier + Licitation** (item licitado: nome na licitação, preços 1º/2º sem, **saldo**, capacidade semanal)
+- **Supplier + Licitation** (item licitado: nome na licitação, preços 1º/2º sem, **saldo empenhado** — unid. e R$ —, capacidade semanal)
 - **WeekEntry** (semana × escola × produto — o lançamento; único por trio)
 - **Fit** (encaixe escola→fornecedor da semana; histórico alimenta o rodízio)
 - **SupplierOrder + itens** (pedido por fornecedor, versões REV)
@@ -124,6 +128,12 @@ auto-save por item evita conflito de edição).
   atual); o admin ajusta em Cadastros › Fornecedores.
 - **Semáforo** (futuro): compara pedido do controle × compra registrada no contratos.
   Verde = em dia; amarelo = operador ainda não registrou lá (aviso, não trava).
+- **Semântica confirmada no código do contratos** (fonte: `api/orders` + schema):
+  - `empenhos.saldo_quantidade` = unidades restantes; `empenhos.saldo_disponivel` = R$ restantes.
+  - Ambos **baixam quando o pedido é criado** no contratos (transação com trava de linha
+    `FOR UPDATE` — nunca fica negativo); cancelar/editar devolve o saldo. NF não mexe no saldo.
+  - Espelho agrega por produto através dos empenhos ativos (`deleted_at` nulo), filtrando
+    soft-delete. `quantidade_recebida` (não a pedida) é o gatilho de entrada no estoque CD.
 - **Ponte recebimento → entrada de estoque**: operador sinaliza uma vez no contratos;
   o controle enxerga na hora. Fase 2 (empurrar pedidos do controle para o contratos) mata
   a digitação semanal de lá.
@@ -134,7 +144,7 @@ auto-save por item evita conflito de edição).
   → seta-cima volta → salva sozinho ao sair do campo (auto-save por item, atômico).
 - Acima do saldo: célula vermelha + toast "N itens acima do saldo — Ver". Deixa lançar;
   o déficit aparece no fechamento como "a cobrir com entrada futura".
-- Saldo visível ao lado de cada produto: estocável = disponível do CD; perecível = saldo licitado.
+- Saldo visível ao lado de cada produto: estocável = disponível do CD; perecível = saldo empenhado.
 - Preço de referência com fácil acesso; valor estimado é **opcional** nos relatórios.
 - Ordem das linhas: agrupamento por categoria + alfabética no lançamento;
   nos impressos, ordem definida pelo admin (setinhas ↑↓ no cadastro).

@@ -1,13 +1,14 @@
 // LRV Alimenta — Sistema de Controle de Pedidos de Insumos (Alimentação Escolar)
 // Lucas do Rio Verde - MT · Schema "controle"
-// SQLite em dev; PostgreSQL (Supabase) em produção — mesmo schema, db:push nos dois.
+// PostgreSQL sempre: Supabase em produção (role controle_app, schema controle) —
+// no Supabase do contratos, que permanece intocado (SELECT apenas).
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
