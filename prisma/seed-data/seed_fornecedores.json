@@ -1,0 +1,715 @@
+{
+ "fornecedores": {
+  "COOPERLAF": [
+   {
+    "produto": "Abóbora Cabotiá",
+    "saldo": null
+   },
+   {
+    "produto": "Abobrinha Verde",
+    "saldo": null
+   },
+   {
+    "produto": "Alface",
+    "saldo": null
+   },
+   {
+    "produto": "Almeirão",
+    "saldo": null
+   },
+   {
+    "produto": "Batata doce",
+    "saldo": null
+   },
+   {
+    "produto": "Berinjela",
+    "saldo": null
+   },
+   {
+    "produto": "Cheiro verde",
+    "saldo": null
+   },
+   {
+    "produto": "Couve Manteiga",
+    "saldo": null
+   },
+   {
+    "produto": "Mandioca descascada",
+    "saldo": null
+   },
+   {
+    "produto": "Milho verde espiga",
+    "saldo": null
+   },
+   {
+    "produto": "Pepino",
+    "saldo": null
+   },
+   {
+    "produto": "Pimenta de cheiro",
+    "saldo": null
+   },
+   {
+    "produto": "Pimentão",
+    "saldo": null
+   },
+   {
+    "produto": "Quiabo",
+    "saldo": null
+   },
+   {
+    "produto": "Repolho verde",
+    "saldo": null
+   },
+   {
+    "produto": "Rúcula",
+    "saldo": null
+   },
+   {
+    "produto": "Tomate",
+    "saldo": null
+   },
+   {
+    "produto": "Vagem",
+    "saldo": null
+   },
+   {
+    "produto": "Abacaxi",
+    "saldo": null
+   },
+   {
+    "produto": "Banana da terra",
+    "saldo": null
+   },
+   {
+    "produto": "Banana maçã",
+    "saldo": null
+   },
+   {
+    "produto": "Banana nanica",
+    "saldo": null
+   },
+   {
+    "produto": "Mexerica ou Poncã",
+    "saldo": null
+   },
+   {
+    "produto": "Limão comum",
+    "saldo": null
+   },
+   {
+    "produto": "Mamão formosa",
+    "saldo": null
+   },
+   {
+    "produto": "Melancia",
+    "saldo": null
+   },
+   {
+    "produto": "Melão",
+    "saldo": null
+   },
+   {
+    "produto": "Pitaya",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA ↓",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA RECEBEDOR",
+    "saldo": null
+   }
+  ],
+  "SUPERMERCADOS PRIMAVERA": [
+   {
+    "produto": "Abóbora Paulista",
+    "saldo": null
+   },
+   {
+    "produto": "Laranja",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de abacaxi",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de acerola",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de cupuaçu",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de maracujá",
+    "saldo": null
+   },
+   {
+    "produto": "Margarina sem leite",
+    "saldo": null
+   },
+   {
+    "produto": "Carne bovina de 2ª em cubo",
+    "saldo": null
+   },
+   {
+    "produto": "Carne de Ovino",
+    "saldo": null
+   },
+   {
+    "produto": "Coxa e sobrecoxa",
+    "saldo": null
+   },
+   {
+    "produto": "Coxa e sobrecoxa S/ osso",
+    "saldo": null
+   },
+   {
+    "produto": "Leite integral (cx 12 litros)",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA DO RECEBEDOR >",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA >",
+    "saldo": null
+   }
+  ],
+  "FRUTAS TAKAHASHI": [
+   {
+    "produto": "Beterraba",
+    "saldo": null
+   },
+   {
+    "produto": "Chuchu",
+    "saldo": null
+   },
+   {
+    "produto": "Repolho roxo",
+    "saldo": null
+   },
+   {
+    "produto": "Banana maçã",
+    "saldo": null
+   },
+   {
+    "produto": "Goiaba",
+    "saldo": null
+   },
+   {
+    "produto": "Manga",
+    "saldo": null
+   },
+   {
+    "produto": "Melancia",
+    "saldo": null
+   },
+   {
+    "produto": "Melão",
+    "saldo": null
+   },
+   {
+    "produto": "Mexerica ou Poncã",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA DO RECEBEDOR >",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA >",
+    "saldo": null
+   }
+  ],
+  "PRIME NORTE": [
+   {
+    "produto": "Alho",
+    "saldo": null
+   },
+   {
+    "produto": "Batata Inglesa",
+    "saldo": null
+   },
+   {
+    "produto": "Cebola",
+    "saldo": null
+   },
+   {
+    "produto": "Abacaxi",
+    "saldo": null
+   },
+   {
+    "produto": "Maçã",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA DO RECEBEDOR >",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA >",
+    "saldo": null
+   }
+  ],
+  "M.A.E COMERCIO": [
+   {
+    "produto": "Acelga",
+    "saldo": null
+   },
+   {
+    "produto": "Brócolis",
+    "saldo": null
+   },
+   {
+    "produto": "Cenoura",
+    "saldo": null
+   },
+   {
+    "produto": "Repolho verde",
+    "saldo": null
+   },
+   {
+    "produto": "Linguiça calabresa",
+    "saldo": null
+   },
+   {
+    "produto": "Ervilha verde congelada",
+    "saldo": null
+   },
+   {
+    "produto": "Uva vermelha",
+    "saldo": null
+   },
+   {
+    "produto": "Banha de porco",
+    "saldo": null
+   },
+   {
+    "produto": "Carne Suína",
+    "saldo": null
+   },
+   {
+    "produto": "Fígado Bovino",
+    "saldo": null
+   },
+   {
+    "produto": "Manteiga (500g)",
+    "saldo": null
+   },
+   {
+    "produto": "Nata",
+    "saldo": null
+   },
+   {
+    "produto": "Ovos de galinha (dz)",
+    "saldo": null
+   },
+   {
+    "produto": "Salsicha",
+    "saldo": null
+   },
+   {
+    "produto": "Iogurte Natural (850g)",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA DO RECEBEDOR >",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA >",
+    "saldo": null
+   }
+  ],
+  "ALIMEX": [
+   {
+    "produto": "Filé de peito de frango",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA DO RECEBEDOR >",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA >",
+    "saldo": null
+   }
+  ],
+  "COAIT": [
+   {
+    "produto": "Polpa de abacaxi",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de acerola",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de caju",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de goiaba",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de manga",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de cupuaçu",
+    "saldo": null
+   },
+   {
+    "produto": "Polpa de maracujá",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA DO RECEBEDOR >",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA >",
+    "saldo": null
+   }
+  ],
+  "CASA CARNES CHAPECO": [
+   {
+    "produto": "Carne bovina de 1ª (patinho)",
+    "saldo": null
+   },
+   {
+    "produto": "Carne bovina de 2ª em isca",
+    "saldo": null
+   },
+   {
+    "produto": "Carne bovina moída",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA DO RECEBEDOR >",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA >",
+    "saldo": null
+   }
+  ],
+  "ASCOP": [
+   {
+    "produto": "Cenoura",
+    "saldo": null
+   },
+   {
+    "produto": "ASSINATURA DO RECEBEDOR >",
+    "saldo": null
+   },
+   {
+    "produto": "DATA DA ENTREGA >",
+    "saldo": null
+   }
+  ]
+ },
+ "de_para": [
+  [
+   "PRIME NORTE|Abacaxi",
+   "PRIME NORTE DISTRIBUIDORA LTDA|ABACAXI PEROLA",
+   ""
+  ],
+  [
+   "PRIME NORTE|Alho",
+   "PRIME NORTE DISTRIBUIDORA LTDA|ALHO A GRANEL",
+   ""
+  ],
+  [
+   "PRIME NORTE|Batata Inglesa",
+   "PRIME NORTE DISTRIBUIDORA LTDA|BATATA INGLESA",
+   ""
+  ],
+  [
+   "PRIME NORTE|Cebola",
+   "PRIME NORTE DISTRIBUIDORA LTDA|CEBOLA BRANCA",
+   ""
+  ],
+  [
+   "PRIME NORTE|Maçã",
+   "PRIME NORTE DISTRIBUIDORA LTDA|MAÇA NACIONAL",
+   ""
+  ],
+  [
+   "CASA CARNES CHAPECO|Carne bovina de 1ª (patinho)",
+   "CASA DE CARNES CHAPECÓ LTDA|BIFE DE CARNE BOVINA DE PATINHO",
+   ""
+  ],
+  [
+   "CASA CARNES CHAPECO|Carne bovina de 2ª em isca",
+   "CASA DE CARNES CHAPECÓ LTDA|CARNE BOVINA DE DIANTEIRO EM ISCAS",
+   ""
+  ],
+  [
+   "CASA CARNES CHAPECO|Carne bovina moída",
+   "CASA DE CARNES CHAPECÓ LTDA|CARNE BOVINA MOIDA DE DIANTEIRO",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Banana maçã",
+   "FRUTAS TAKAHASHI LTDA|BANANA MAÇA",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Beterraba",
+   "FRUTAS TAKAHASHI LTDA|BETERRABA",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Chuchu",
+   "FRUTAS TAKAHASHI LTDA|CHUCHU",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Goiaba",
+   "FRUTAS TAKAHASHI LTDA|GOIABA VERMELHA",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Manga",
+   "FRUTAS TAKAHASHI LTDA|MANGA TOMMY",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Melancia",
+   "FRUTAS TAKAHASHI LTDA|MELANCIA",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Melão",
+   "FRUTAS TAKAHASHI LTDA|MELAO NACIONAL",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Mexerica ou Poncã",
+   "FRUTAS TAKAHASHI LTDA|MEXERICA",
+   ""
+  ],
+  [
+   "FRUTAS TAKAHASHI|Repolho roxo",
+   "FRUTAS TAKAHASHI LTDA|REPOLHO ROXO",
+   ""
+  ],
+  [
+   "COOPERLAF|Mamão formosa",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|MAMAO FORMOSA",
+   ""
+  ],
+  [
+   "COOPERLAF|Pepino",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|PEPINO",
+   ""
+  ],
+  [
+   "COOPERLAF|Pimentão",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|PIMENTAO VERDE",
+   ""
+  ],
+  [
+   "COOPERLAF|Pimentão",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|PIMENTAO VERDE",
+   ""
+  ],
+  [
+   "COOPERLAF|Tomate",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|TOMATE PARA SALADA",
+   ""
+  ],
+  [
+   "COOPERLAF|Abacaxi",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|ABACAXI PEROLA",
+   ""
+  ],
+  [
+   "COOPERLAF|Abóbora Cabotiá",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|ABÓBORA CABOTIÁ",
+   ""
+  ],
+  [
+   "COOPERLAF|Abobrinha Verde",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|ABOBRINHA VERDE",
+   ""
+  ],
+  [
+   "COOPERLAF|Alface",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|ALFACE",
+   ""
+  ],
+  [
+   "COOPERLAF|Almeirão",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|ALMEIRÃO",
+   ""
+  ],
+  [
+   "COOPERLAF|Banana da terra",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|BANANA DA TERRA",
+   ""
+  ],
+  [
+   "COOPERLAF|Banana maçã",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|BANANA MAÇA",
+   ""
+  ],
+  [
+   "COOPERLAF|Banana nanica",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|BANANA NANICA",
+   ""
+  ],
+  [
+   "COOPERLAF|Batata doce",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|BATATA DOCE",
+   ""
+  ],
+  [
+   "COOPERLAF|Berinjela",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|BERINJELA",
+   ""
+  ],
+  [
+   "COOPERLAF|Cheiro verde",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|CHEIRO VERDE",
+   ""
+  ],
+  [
+   "COOPERLAF|Couve Manteiga",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|COUVE MANTEIGA",
+   ""
+  ],
+  [
+   "COOPERLAF|Limão comum",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|LIMÃO",
+   ""
+  ],
+  [
+   "COOPERLAF|Mandioca descascada",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|MANDIOCA",
+   ""
+  ],
+  [
+   "COOPERLAF|Melancia",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|MELANCIA",
+   ""
+  ],
+  [
+   "COOPERLAF|Melão",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|MELAO NACIONAL",
+   ""
+  ],
+  [
+   "COOPERLAF|Mexerica ou Poncã",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|MEXERICA",
+   ""
+  ],
+  [
+   "COOPERLAF|Milho verde espiga",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|MILHO VERDE",
+   ""
+  ],
+  [
+   "COOPERLAF|Pimenta de cheiro",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|PIMENTA DE CHEIRO",
+   ""
+  ],
+  [
+   "COOPERLAF|Pitaya",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|PITAYA",
+   ""
+  ],
+  [
+   "COOPERLAF|Quiabo",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|QUIABO",
+   ""
+  ],
+  [
+   "COOPERLAF|Repolho verde",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|REPOLHO VERDE",
+   ""
+  ],
+  [
+   "COOPERLAF|Rúcula",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|RÚCULA",
+   ""
+  ],
+  [
+   "COOPERLAF|Vagem",
+   "COOPERATIVA LUVERDENSE DE AGRICULTORES FAMILIARES COOPERLAF|VAGEM",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Abóbora Paulista",
+   "SUPERMERCADOS PRIMAVERA LTDA|ABOBORA PAULISTA",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Carne bovina de 2ª em cubo",
+   "SUPERMERCADOS PRIMAVERA LTDA|CARNE BOVINA EM CUBOS",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Coxa e sobrecoxa",
+   "SUPERMERCADOS PRIMAVERA LTDA|COXA E SOBRECOXA DE FRANGO",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Coxa e sobrecoxa S/ osso",
+   "SUPERMERCADOS PRIMAVERA LTDA|COXA E SOBRECOXA DE FRANGO SEM OSSO",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Margarina sem leite",
+   "SUPERMERCADOS PRIMAVERA LTDA|MARGARINA SEM LEITE",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Laranja",
+   "SUPERMERCADOS PRIMAVERA LTDA|LARANJA PERA",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Leite integral (cx 12 litros)",
+   "SUPERMERCADOS PRIMAVERA LTDA|LEITE UHT INTEGRAL",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Polpa de abacaxi",
+   "SUPERMERCADOS PRIMAVERA LTDA|POLPA DE ABACAXI",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Polpa de acerola",
+   "SUPERMERCADOS PRIMAVERA LTDA|POLPA DE ACEROLA",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Polpa de maracujá",
+   "SUPERMERCADOS PRIMAVERA LTDA|POLPA DE MARACUJÁ",
+   ""
+  ],
+  [
+   "SUPERMERCADOS PRIMAVERA|Polpa de cupuaçu",
+   "SUPERMERCADOS PRIMAVERA LTDA|POLPA DE CUPUAÇU",
+   ""
+  ],
+  [
+   "M.A.E COMERCIO|Acelga",
+   "M.A.E COMÉRCIO VAREJISTA DE GÊNEROS ALIMENTÍCIOS LTDA ME|ACELGA GRANDE SELECIONADA FRESCA",
+   ""
+  ],
+  [
+   "M.A.E COMERCIO|Banha de porco",
+   "M.A.E COMÉRCIO VAREJISTA DE GÊNEROS ALIMENTÍCIOS LTDA ME|BANHA DE PORCO",
+   ""
+  ]
+ ]
+}

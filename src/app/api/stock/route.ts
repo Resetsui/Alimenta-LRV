@@ -1,0 +1,68 @@
+import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { requireSession, isAdmin } from "@/lib/auth";
+import { sign } from "@/lib/audit";
+import { stockLayers } from "@/lib/estoque";
+
+// /api/stock — estoque do CD (4 camadas) + movimentos + lançamentos do estocista
+export async function GET() {
+  const me = await requireSession();
+  if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+
+  const products = await db.product.findMany({ where: { isStockable: true, active: true } });
+  products.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  const layers = await stockLayers(products.map((p) => p.id));
+
+  const movements = await db.stockMovement.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 120,
+  });
+  const prodsById = new Map(products.map((p) => [p.id, p]));
+  const movs = [] as { id: string; type: string; quantity: number; note: string | null; nf: string | null; createdAt: string; product: string; unit: string; by: string }[];
+  for (const m of movements) {
+    const p = prodsById.get(m.productId);
+    if (!p) continue;
+    movs.push({
+      id: m.id, type: m.type, quantity: m.quantity, note: m.note, nf: m.nf,
+      createdAt: m.createdAt.toISOString(), product: p.name, unit: p.unit, by: m.createdBy,
+    });
+  }
+
+  const rows = products.map((p) => {
+    const l = layers.get(p.id) ?? { physical: 0, committed: 0, available: 0 };
+    return {
+      id: p.id, name: p.name, unit: p.unit, category: p.category, licitCode: p.licitCode,
+      physical: l.physical, committed: l.committed, available: l.available,
+      toDispatch: l.committed, // a despachar = comprometido
+    };
+  });
+  return NextResponse.json({ products: rows, movements: movs });
+}
+
+// POST — novo movimento (inventário, entrada, perda, baixa, devolução)
+export async function POST(req: Request) {
+  const me = await requireSession();
+  if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (!isAdmin(me) && me.role !== "ESTOQUE") {
+    return NextResponse.json({ error: "Somente admin ou estocista" }, { status: 403 });
+  }
+
+  const body = await req.json() as { productId: string; type: string; quantity: number; note?: string; nf?: string };
+  const TYPES = ["INVENTARIO", "ENTRADA", "PERDA", "BAIXA", "DEVOLUCAO"];
+  if (!body?.productId || !TYPES.includes(body.type)) {
+    return NextResponse.json({ error: "productId e type (INVENTARIO|ENTRADA|PERDA|BAIXA|DEVOLUCAO) obrigatórios" }, { status: 400 });
+  }
+  const q = Number(body.quantity);
+  if (!Number.isFinite(q) || q <= 0) return NextResponse.json({ error: "Quantidade inválida" }, { status: 422 });
+  const prod = await db.product.findUnique({ where: { id: body.productId } });
+  if (!prod?.isStockable) return NextResponse.json({ error: "Produto não é estocável" }, { status: 422 });
+
+  await db.stockMovement.create({
+    data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.name },
+  });
+  await sign({
+    userId: me.id, userName: me.name, action: "ESTOQUE", entity: "produto", entityId: body.productId,
+    detail: { tipo: body.type, quantidade: q, nf: body.nf, nota: body.note, produto: prod.name },
+  });
+  return NextResponse.json({ ok: true });
+}

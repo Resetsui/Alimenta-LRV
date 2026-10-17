@@ -1,0 +1,13 @@
+{
+  "name": "LRV Alimenta",
+  "short_name": "LRV Alimenta",
+  "description": "Controle de Pedidos de Insumos da Alimentação Escolar — Lucas do Rio Verde · MT",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafaf7",
+  "theme_color": "#177245",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

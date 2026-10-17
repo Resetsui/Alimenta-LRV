@@ -1,0 +1,232 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api, fmtQty } from "@/store/app-store";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Boxes, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info } from "lucide-react";
+
+interface StockRow {
+  id: string; name: string; unit: string; category: string; licitCode: string | null;
+  physical: number; committed: number; available: number; toDispatch: number;
+}
+interface Movement { id: string; type: string; quantity: number; note: string | null; nf: string | null; createdAt: string; product: string; unit: string; by: string }
+
+const TYPE_LABEL: Record<string, string> = {
+  INVENTARIO: "inventário", ENTRADA: "entrada", PERDA: "perda", BAIXA: "baixa",
+  DEVOLUCAO: "devolução", RESERVA: "reserva (fechamento)", RESERVA_RELEASE: "release (despacho)", DESPACHO: "despacho",
+};
+const TYPE_CLS: Record<string, string> = {
+  INVENTARIO: "bg-muted text-muted-foreground", ENTRADA: "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
+  PERDA: "bg-red-500/15 text-red-700 dark:text-red-400", BAIXA: "bg-red-500/15 text-red-700 dark:text-red-400",
+  DEVOLUCAO: "bg-sky-500/15 text-sky-700 dark:text-sky-400", RESERVA: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  RESERVA_RELEASE: "bg-amber-500/15 text-amber-700 dark:text-amber-400", DESPACHO: "bg-primary/15 text-primary",
+};
+
+export function EstoqueView() {
+  const [data, setData] = useState<{ products: StockRow[]; movements: Movement[] } | null>(null);
+  const [dlg, setDlg] = useState<null | { type: "ENTRADA" | "INVENTARIO" | "PERDA" | "BAIXA" | "DEVOLUCAO" }>(null);
+  const [form, setForm] = useState({ productId: "", quantity: "", nf: "", note: "" });
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try { setData(await api("/api/stock")); }
+    catch (e) { toast.error((e as Error).message); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const openDlg = (type: typeof dlg extends null ? never : NonNullable<typeof dlg>) => {
+    setForm({ productId: "", quantity: "", nf: "", note: "" });
+    setDlg(type);
+  };
+
+  const submit = async () => {
+    if (!dlg) return;
+    if (!form.productId) return toast.error("Escolha o produto");
+    const q = Number(form.quantity);
+    if (!(q > 0)) return toast.error("Quantidade inválida");
+    setBusy(true);
+    try {
+      await api("/api/stock", {
+        method: "POST",
+        body: JSON.stringify({ productId: form.productId, type: dlg, quantity: q, nf: form.nf || undefined, note: form.note || undefined }),
+      });
+      toast.success(`${TYPE_LABEL[dlg]} registrado`);
+      setDlg(null);
+      load();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  };
+
+  if (!data) {
+    return <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>;
+  }
+
+  const totalDisp = data.products.reduce((s, p) => s + p.available, 0);
+  const negativos = data.products.filter((p) => p.available <= 0);
+
+  return (
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex-1 min-w-[220px]">
+          <h1 className="text-2xl font-bold tracking-tight">Estoque CD</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            4 camadas por evento — físico, comprometido (reservas das semanas fechadas), a despachar e disponível. Nunca converge sozinho.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => openDlg("INVENTARIO")}><ClipboardList className="w-3.5 h-3.5" /> Inventário</Button>
+          <Button size="sm" variant="outline" onClick={() => openDlg("DEVOLUCAO")}><ArrowDownUp className="w-3.5 h-3.5" /> Devolução</Button>
+          <Button size="sm" variant="outline" onClick={() => openDlg("PERDA")}><PackageMinus className="w-3.5 h-3.5" /> Perda / baixa</Button>
+          <Button size="sm" onClick={() => openDlg("ENTRADA")}><PackagePlus className="w-3.5 h-3.5" /> Entrada</Button>
+        </div>
+      </div>
+
+      {negativos.length > 0 && (
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-sm text-destructive flex items-center gap-2">
+          <Info className="w-4 h-4 shrink-0" />
+          {negativos.length} {negativos.length === 1 ? "item com disponível negativo" : "itens com disponível negativo"} (a cobrir com entrada futura):{" "}
+          <span className="font-medium truncate">{negativos.slice(0, 4).map((n) => n.name).join("; ")}{negativos.length > 4 ? ` +${negativos.length - 4}` : ""}</span>
+        </div>
+      )}
+
+      <Card>
+        <CardContent className="p-0">
+          <div className="grid grid-cols-3 divide-x border-b text-center">
+            <div className="py-3">
+              <div className="text-xs text-muted-foreground">a despachar (comprometido)</div>
+              <div className="text-xl font-bold text-primary tabular-nums">{fmtQty(data.products.reduce((s, p) => s + p.toDispatch, 0))}</div>
+            </div>
+            <div className="py-3">
+              <div className="text-xs text-muted-foreground">físico total</div>
+              <div className="text-xl font-bold tabular-nums">{fmtQty(data.products.reduce((s, p) => s + p.physical, 0))}</div>
+            </div>
+            <div className="py-3">
+              <div className="text-xs text-muted-foreground">disponível total</div>
+              <div className={cn("text-xl font-bold tabular-nums", totalDisp < 0 ? "text-destructive" : "")}>{fmtQty(totalDisp)}</div>
+            </div>
+          </div>
+          <div className="overflow-auto thin-scroll max-h-[56vh]">
+            <table className="text-sm tabular-nums w-full" style={{ minWidth: 720 }}>
+              <thead className="sticky top-0 bg-muted">
+                <tr className="text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="text-left px-3 py-2">Produto</th>
+                  <th className="text-left px-2 py-2">Código</th>
+                  <th className="text-right px-3 py-2">Físico</th>
+                  <th className="text-right px-3 py-2">Comprometido</th>
+                  <th className="text-right px-3 py-2">A despachar</th>
+                  <th className="text-right px-3 py-2">Disponível</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.products.map((p) => (
+                  <tr key={p.id} className="border-b hover:bg-muted/40">
+                    <td className="px-3 py-1.5 font-medium">
+                      {p.name} <span className="text-xs text-muted-foreground font-normal">{p.unit}</span>
+                    </td>
+                    <td className="px-2 py-1.5 text-xs text-muted-foreground">{p.licitCode ?? "—"}</td>
+                    <td className="px-3 py-1.5 text-right">{fmtQty(p.physical)}</td>
+                    <td className="px-3 py-1.5 text-right text-amber-700 dark:text-amber-400">{fmtQty(p.committed)}</td>
+                    <td className="px-3 py-1.5 text-right text-primary font-semibold">{fmtQty(p.toDispatch)}</td>
+                    <td className={cn("px-3 py-1.5 text-right font-bold", p.available <= 0 ? "text-destructive" : "")}>
+                      {fmtQty(p.available)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Movimentos (histórico)</CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="max-h-72 overflow-y-auto thin-scroll divide-y text-sm">
+            {data.movements.map((m) => (
+              <div key={m.id} className="flex items-center gap-3 px-4 py-2">
+                <Badge variant="secondary" className={cn("shrink-0 text-[10px]", TYPE_CLS[m.type])}>{TYPE_LABEL[m.type] ?? m.type}</Badge>
+                <span className="font-medium truncate w-44">{m.product}</span>
+                <span className="tabular-nums font-semibold">{fmtQty(m.quantity)} {m.unit}</span>
+                <span className="text-xs text-muted-foreground truncate flex-1">{m.nf ?? m.note ?? ""}</span>
+                <span className="text-xs text-muted-foreground shrink-0">{new Date(m.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · {m.by}</span>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Dialog open={!!dlg} onOpenChange={(o) => !o && setDlg(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {dlg === "ENTRADA" && "Entrada de estoque (NF)"}
+              {dlg === "INVENTARIO" && "Inventário — contagem real"}
+              {dlg === "DEVOLUCAO" && "Devolução escola → CD"}
+              {dlg === "PERDA" && "Perda / baixa"}
+            </DialogTitle>
+            <DialogDescription>
+              {dlg === "INVENTARIO"
+                ? "Lançamento da contagem física (soma ao estoque)."
+                : dlg === "ENTRADA"
+                ? "Sobe o físico. Sinalize o recebimento no sistema de contratos — aqui é o espelho."
+                : "Baixa/devolve o físico do CD."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>Produto</Label>
+              <Select value={form.productId} onValueChange={(v) => setForm((f) => ({ ...f, productId: v }))}>
+                <SelectTrigger className="h-10"><SelectValue placeholder="Escolher" /></SelectTrigger>
+                <SelectContent className="max-h-64">
+                  {data.products.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>{p.name} ({p.unit})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Quantidade</Label>
+              <Input
+                type="number" min={0} step="any" className="qty-input h-10"
+                value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
+              />
+            </div>
+            {dlg === "ENTRADA" && (
+              <div className="space-y-1.5">
+                <Label>Nota fiscal</Label>
+                <Input
+                  className="h-10" placeholder="NF 12345 — Cooperlaf"
+                  value={form.nf} onChange={(e) => setForm((f) => ({ ...f, nf: e.target.value }))}
+                />
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <Label>Observação</Label>
+              <Textarea
+                rows={2} placeholder={dlg === "INVENTARIO" ? "Contagem do dia —" : ""}
+                value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDlg(null)}>Cancelar</Button>
+            <Button onClick={submit} disabled={busy}>
+              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Registrar"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

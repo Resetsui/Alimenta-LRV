@@ -1,0 +1,49 @@
+import type { Metadata, Viewport } from "next";
+import { Inter, Geist_Mono } from "next/font/google";
+import "./globals.css";
+import { Toaster } from "@/components/ui/sonner";
+import { Providers } from "@/components/providers";
+
+const inter = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+export const metadata: Metadata = {
+  title: "LRV Alimenta — Controle de Pedidos",
+  description:
+    "Sistema de Controle de Pedidos de Insumos da Alimentação Escolar — Prefeitura de Lucas do Rio Verde · MT",
+  applicationName: "LRV Alimenta",
+  manifest: "/manifest.webmanifest",
+  icons: { icon: "/icon.svg" },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#177245" },
+    { media: "(prefers-color-scheme: dark)", color: "#111613" },
+  ],
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="pt-BR" suppressHydrationWarning>
+      <body
+        className={`${inter.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
+      >
+        <Providers>{children}</Providers>
+        <Toaster position="bottom-right" richColors closeButton duration={2200} />
+      </body>
+    </html>
+  );
+}

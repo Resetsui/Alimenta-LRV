@@ -1,0 +1,66 @@
+import type { NextAuthOptions } from "next-auth";
+import CredentialsProvider from "next-auth/providers/credentials";
+import { compare } from "bcryptjs";
+import { db } from "./db";
+import { sign } from "./audit";
+
+// LRV Alimenta — autenticação por contas próprias (criadas pelo admin no painel)
+export const authOptions: NextAuthOptions = {
+  providers: [
+    CredentialsProvider({
+      name: "Credenciais",
+      credentials: {
+        email: { label: "Email", type: "email" },
+        password: { label: "Senha", type: "password" },
+      },
+      async authorize(credentials) {
+        if (!credentials?.email || !credentials?.password) return null;
+        try {
+          const user = await db.user.findUnique({ where: { email: credentials.email } });
+          if (!user || !user.active) return null;
+          const ok = await compare(credentials.password, user.password);
+          if (!ok) return null;
+          await sign({
+            userId: user.id, userName: user.name, action: "LOGIN", entity: "sessão",
+            detail: user.role,
+          });
+          return { id: user.id, email: user.email, name: user.name, role: user.role } as never;
+        } catch {
+          return null;
+        }
+      },
+    }),
+  ],
+  session: { strategy: "jwt", maxAge: 8 * 60 * 60 },
+  callbacks: {
+    async jwt({ token, user }) {
+      if (user) {
+        token.id = (user as { id: string }).id ?? "";
+        token.role = (user as { role: string }).role ?? "NUTRI";
+      }
+      return token;
+    },
+    async session({ session, token }) {
+      if (session.user) {
+        (session.user as { id: string }).id = token.id as string;
+        (session.user as { role: string }).role = token.role as string;
+      }
+      return session;
+    },
+  },
+  pages: { signIn: "/" },
+  secret: process.env.NEXTAUTH_SECRET,
+};
+
+// Helper para APIs: exige sessão; retorna null se não autenticado
+export async function requireSession(): Promise<{ id: string; name: string; role: string } | null> {
+  const { getServerSession } = await import("next-auth");
+  const session = await getServerSession(authOptions);
+  const u = session?.user as { id?: string; name?: string; role?: string } | undefined;
+  if (!u?.id) return null;
+  return { id: u.id, name: u.name ?? "", role: u.role ?? "NUTRI" };
+}
+
+export function isAdmin(u: { role: string } | null): boolean {
+  return u?.role === "ADMIN";
+}

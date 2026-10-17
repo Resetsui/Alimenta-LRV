@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#177245"/>
+  <path d="M32 12c-7.2 0-13 5.8-13 13 0 6.1 4.2 11.2 9.9 12.6L27 52h10l-1.9-14.4C40.8 36.2 45 31.1 45 25c0-7.2-5.8-13-13-13z" fill="#fff" opacity="0.92"/>
+  <path d="M32 16c-5 0-9 4-9 9 0 4.4 3.2 8.1 7.4 8.8L32 34l1.6-.2C37.8 32.1 41 29.4 41 25c0-5-4-9-9-9z" fill="#177245"/>
+  <text x="32" y="59" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="bold" fill="#b5e3c6" letter-spacing="1">LRV</text>
+</svg>

@@ -1,0 +1,329 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSession, signOut } from "next-auth/react";
+import { useApp, api, fmtBR, type ViewKey, type Me } from "@/store/app-store";
+import { cn } from "@/lib/utils";
+import { AnimatePresence, motion } from "framer-motion";
+import { toast } from "sonner";
+import {
+  LayoutDashboard, PencilLine, Split, Printer, Boxes, FileBarChart,
+  Settings, ScrollText, Leaf, Moon, Sun, LogOut, CalendarDays,
+  ChevronDown, Check, Users, AlertTriangle, LoaderCircle, Menu, X,
+} from "lucide-react";
+
+// ─── Views ───────────────────────────────────────────────────────────────────
+import { DashboardView } from "@/components/views/dashboard";
+import { LancamentoView } from "@/components/views/lancamento";
+import { DistribuicaoView } from "@/components/views/distribuicao";
+import { ImpressosView } from "@/components/views/impressos";
+import { EstoqueView } from "@/components/views/estoque";
+import { RelatoriosView } from "@/components/views/relatorios";
+import { CadastrosView } from "@/components/views/cadastros";
+import { AuditoriaView } from "@/components/views/auditoria";
+
+const NAV: { key: ViewKey; label: string; icon: React.ElementType; adminOnly?: boolean }[] = [
+  { key: "painel", label: "Painel", icon: LayoutDashboard },
+  { key: "lancamento", label: "Lançamento", icon: PencilLine },
+  { key: "distribuicao", label: "Distribuição", icon: Split, adminOnly: true },
+  { key: "impressos", label: "Impressos", icon: Printer },
+  { key: "estoque", label: "Estoque CD", icon: Boxes },
+  { key: "relatorios", label: "Relatórios", icon: FileBarChart },
+  { key: "cadastros", label: "Cadastros", icon: Settings, adminOnly: true },
+  { key: "auditoria", label: "Auditoria", icon: ScrollText, adminOnly: true },
+];
+
+interface WeekOpt {
+  id: string; label: string; status: string; startDate: string;
+  closeDue: string; deliveryDate: string | null; semester: number; monthIndex: number; year: number;
+}
+interface OnlineUser { id: string; name: string; role: string }
+
+const ROLE_TAG: Record<string, string> = { ADMIN: "admin", NUTRI: "nutrição", ESTOQUE: "CD" };
+
+export function MainApp() {
+  const { data: session } = useSession();
+  const me = useApp((s) => s.me);
+  const view = useApp((s) => s.view);
+  const setView = useApp((s) => s.setView);
+  const setMe = useApp((s) => s.setMe);
+  const activeWeekId = useApp((s) => s.activeWeekId);
+  const weekLabel = useApp((s) => s.weekLabel);
+  const setWeek = useApp((s) => s.setWeek);
+  const weeksRev = useApp((s) => s.weeksRev);
+  const [weeks, setWeeks] = useState<WeekOpt[]>([]);
+  const [online, setOnline] = useState<OnlineUser[]>([]);
+  const [dark, setDark] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [yearOpts, setYearOpts] = useState<number[]>([]);
+  const [selYear, setSelYear] = useState(new Date().getFullYear());
+  const [loadingWeeks, setLoadingWeeks] = useState(true);
+  const firstRun = useRef(true);
+
+  // session → store
+  useEffect(() => {
+    if (session?.user) {
+      setMe({ id: session.user.id, name: session.user.name ?? "", role: (session.user.role as Me["role"]) ?? "NUTRI" });
+    }
+  }, [session, setMe]);
+
+  // dark mode
+  useEffect(() => {
+    const stored = localStorage.getItem("lrv-theme");
+    const isDark = stored === "dark";
+    setDark(isDark);
+    document.documentElement.classList.toggle("dark", isDark);
+  }, []);
+  const toggleDark = () => {
+    const next = !dark;
+    setDark(next);
+    localStorage.setItem("lrv-theme", next ? "dark" : "light");
+    document.documentElement.classList.toggle("dark", next);
+  };
+
+  // semanas do ano selecionado
+  const loadWeeks = useCallback(async (year: number) => {
+    setLoadingWeeks(true);
+    try {
+      const r = await api<{ weeks: WeekOpt[] }>(`/api/weeks?year=${year}`);
+      setWeeks(r.weeks);
+      setYearOpts((prev) => [...new Set([...prev, ...r.weeks.map((w) => w.year)])].sort((a, b) => b - a));
+      if (firstRun.current) {
+        firstRun.current = false;
+        // default: semana de consumo mais próxima (início >= hoje - 7d) senão a última
+        const now = Date.now() - 7 * 86400000;
+        const cand = r.weeks.find((w) => new Date(w.startDate).getTime() >= now) ?? r.weeks[r.weeks.length - 1];
+        if (cand && !activeWeekId) setWeek(cand.id, cand.label);
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setLoadingWeeks(false);
+    }
+  }, [activeWeekId, setWeek]);
+
+  useEffect(() => { loadWeeks(selYear); }, [selYear, weeksRev]);
+
+  // presença
+  useEffect(() => {
+    let alive = true;
+    const ping = async () => {
+      try {
+        const r = await api<{ online: OnlineUser[] }>("/api/ping", { method: "POST" });
+        if (alive) setOnline(r.online);
+      } catch { /* offline momentâneo */ }
+    };
+    ping();
+    const t = setInterval(ping, 45000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+
+  const activeWeek = useMemo(() => weeks.find((w) => w.id === activeWeekId) ?? null, [weeks, activeWeekId]);
+  const nav = NAV.filter((n) => !n.adminOnly || me?.role === "ADMIN");
+
+  if (!me) {
+    return (
+      <div className="min-h-screen grid place-items-center">
+        <LoaderCircle className="w-6 h-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex bg-background">
+      {/* ─── Sidebar ─────────────────────────────────────────────────────── */}
+      <aside
+        className={cn(
+          "no-print fixed lg:static z-40 inset-y-0 left-0 w-[240px] shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col transition-transform",
+          menuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+        )}
+      >
+        <div className="h-14 flex items-center gap-2.5 px-4 border-b border-sidebar-border">
+          <div className="w-8 h-8 rounded-lg bg-primary grid place-items-center text-primary-foreground">
+            <Leaf className="w-4 h-4" />
+          </div>
+          <div className="leading-tight">
+            <div className="font-bold tracking-tight">LRV Alimenta</div>
+            <div className="text-[11px] text-muted-foreground">Alimentação Escolar · LRV</div>
+          </div>
+          <button className="ml-auto lg:hidden" onClick={() => setMenuOpen(false)}>
+            <X className="w-5 h-5 text-muted-foreground" />
+          </button>
+        </div>
+
+        <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
+          {nav.map((n) => {
+            const active = view === n.key;
+            return (
+              <button
+                key={n.key}
+                onClick={() => { setView(n.key); setMenuOpen(false); }}
+                className={cn(
+                  "w-full flex items-center gap-3 rounded-lg px-3 h-10 text-sm font-medium transition-colors",
+                  active
+                    ? "bg-primary text-primary-foreground"
+                    : "text-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                )}
+              >
+                <n.icon className="w-4.5 h-4.5 w-[18px] h-[18px] shrink-0" />
+                {n.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-sidebar-border text-xs text-muted-foreground leading-relaxed">
+          Semestre {activeWeek?.semester ?? "—"} · {me.role === "ADMIN" ? "Gestor" : me.role === "ESTOQUE" ? "Estocista" : "Nutrição"}
+          <div className="mt-1 font-medium text-foreground">{me.name}</div>
+          <button
+            onClick={() => signOut({ callbackUrl: "/" })}
+            className="mt-2 flex items-center gap-1.5 hover:text-destructive transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Sair
+          </button>
+        </div>
+      </aside>
+
+      {menuOpen && <div className="no-print fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setMenuOpen(false)} />}
+
+      {/* ─── Conteúdo ────────────────────────────────────────────────────── */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Topbar */}
+        <header className="no-print h-14 shrink-0 border-b bg-card flex items-center gap-2 px-3 sm:px-4 sticky top-0 z-20">
+          <button className="lg:hidden" onClick={() => setMenuOpen(true)}>
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {/* seletor global de semana — week-centric */}
+          <div className="flex items-center gap-2 min-w-0">
+            <CalendarDays className="w-4.5 h-4.5 w-[18px] h-[18px] text-muted-foreground shrink-0" />
+            <div className="relative">
+              <button
+                onClick={() => document.getElementById("week-dd")?.toggleAttribute("open")}
+                className="flex items-center gap-2 h-9 pl-3 pr-2 rounded-lg border bg-background hover:bg-accent/60 transition-colors text-sm font-semibold"
+              >
+                <span className="truncate max-w-[9rem] sm:max-w-[14rem]">{weekLabel || "Escolher semana"}</span>
+                {activeWeek && (
+                  <span className={cn(
+                    "hidden sm:inline text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide",
+                    activeWeek.status === "ABERTA" && "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+                    activeWeek.status === "FECHADA" && "bg-primary/15 text-primary",
+                    activeWeek.status === "ENVIADA" && "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
+                  )}>
+                    {activeWeek.status === "ABERTA" ? "aberta" : activeWeek.status === "FECHADA" ? "fechada" : "enviada"}
+                  </span>
+                )}
+                <ChevronDown className="w-4 h-4 text-muted-foreground" />
+              </button>
+              <details id="week-dd" className="absolute top-11 left-0 z-30" onClose={() => void 0}>
+                <summary className="hidden" />
+                <div className="w-80 max-h-[420px] overflow-y-auto thin-scroll rounded-xl border bg-popover shadow-lg p-1.5">
+                  <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
+                    <span className="text-muted-foreground">Ano</span>
+                    {yearOpts.map((y) => (
+                      <button
+                        key={y}
+                        onClick={() => setSelYear(y)}
+                        className={cn(
+                          "px-2 py-0.5 rounded font-semibold",
+                          y === selYear ? "bg-primary text-primary-foreground" : "hover:bg-accent"
+                        )}
+                      >{y}</button>
+                    ))}
+                  </div>
+                  {loadingWeeks && <div className="p-4 text-sm text-muted-foreground">carregando…</div>}
+                  {!loadingWeeks && weeks.length === 0 && (
+                    <div className="p-4 text-sm text-muted-foreground">Nenhuma semana — gere o calendário em Cadastros.</div>
+                  )}
+                  {weeks.map((w) => {
+                    const selected = w.id === activeWeekId;
+                    const late = w.status === "ABERTA" && new Date(w.closeDue) < new Date();
+                    return (
+                      <button
+                        key={w.id}
+                        onClick={() => { setWeek(w.id, w.label); document.getElementById("week-dd")?.removeAttribute("open"); }}
+                        className={cn(
+                          "w-full flex items-center gap-2 px-2.5 h-10 rounded-lg text-sm",
+                          selected ? "bg-primary/10 text-primary font-semibold" : "hover:bg-accent"
+                        )}
+                      >
+                        <span className="flex-1 text-left">{w.label}</span>
+                        {late && <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />}
+                        <span className={cn(
+                          "text-[10px] px-1.5 py-0.5 rounded font-bold uppercase",
+                          w.status === "ABERTA" ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" :
+                          w.status === "FECHADA" ? "bg-primary/15 text-primary" : "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400"
+                        )}>
+                          {w.status === "ABERTA" ? "aberta" : w.status === "FECHADA" ? "fechada" : "enviada"}
+                        </span>
+                        {selected && <Check className="w-4 h-4" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+            </div>
+            {activeWeek && (
+              <div className="hidden xl:flex items-center gap-2 text-xs text-muted-foreground pl-1">
+                <span>fecha {fmtBR(activeWeek.closeDue)} 17h</span>
+                <span className="text-border">|</span>
+                <span>despacho {activeWeek.deliveryDate ? "" : ""}{activeWeek.label.replace("Semana ", "sem. ")}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1" />
+
+          {/* presença */}
+          <div className="hidden sm:flex items-center -space-x-1.5" title={online.map((o) => `${o.name} (${ROLE_TAG[o.role] ?? o.role})`).join("\n")}>
+            {online.slice(0, 5).map((o) => (
+              <div
+                key={o.id}
+                className={cn(
+                  "w-7 h-7 rounded-full border-2 border-card grid place-items-center text-[10px] font-bold text-white",
+                  o.role === "ADMIN" ? "bg-primary" : o.role === "ESTOQUE" ? "bg-amber-600" : "bg-emerald-600"
+                )}
+              >
+                {o.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
+              </div>
+            ))}
+            <span className="ml-3 hidden md:flex items-center gap-1 text-xs text-muted-foreground">
+              <Users className="w-3.5 h-3.5" /> {online.length}
+            </span>
+          </div>
+
+          <button
+            onClick={toggleDark}
+            className="w-9 h-9 grid place-items-center rounded-lg hover:bg-accent/60 transition-colors"
+            title="Alternar claro/escuro"
+          >
+            {dark ? <Sun className="w-4.5 h-4.5 w-[18px] h-[18px]" /> : <Moon className="w-4.5 h-4.5 w-[18px] h-[18px]" />}
+          </button>
+        </header>
+
+        {/* View */}
+        <main className="flex-1 min-h-0 overflow-y-auto">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={view}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.15 }}
+              className="h-full"
+            >
+              {view === "painel" && <DashboardView />}
+              {view === "lancamento" && <LancamentoView />}
+              {view === "distribuicao" && <DistribuicaoView />}
+              {view === "impressos" && <ImpressosView />}
+              {view === "estoque" && <EstoqueView />}
+              {view === "relatorios" && <RelatoriosView />}
+              {view === "cadastros" && <CadastrosView />}
+              {view === "auditoria" && <AuditoriaView />}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
+    </div>
+  );
+}

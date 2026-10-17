@@ -1,0 +1,926 @@
+[
+ {
+  "nome": "Açúcar",
+  "linha": [
+   "121554.0",
+   "Açúcar",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Adoçante stévia",
+  "linha": [
+   "708469.0",
+   "Adoçante stévia",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Amido de milho",
+  "linha": [
+   "121562.0",
+   "Amido de milho",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Arroz Branco",
+  "linha": [
+   "121580.0",
+   "Arroz Branco",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Aveia em flocos",
+  "linha": [
+   "121570.0",
+   "Aveia em flocos",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Azeite de dendê (200ml)",
+  "linha": [
+   "1136135.0",
+   "Azeite de dendê (200ml)",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Bebida vegetal de aveia",
+  "linha": [
+   "703165.0",
+   "Bebida vegetal de aveia",
+   "L",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Biscoito água e sal (345g)",
+  "linha": [
+   "702769.0",
+   "Biscoito água e sal (345g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Biscoito de Arroz (90g)",
+  "linha": [
+   "0.0",
+   "Biscoito de Arroz (90g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Biscoito de polvilho",
+  "linha": [
+   "708467.0",
+   "Biscoito de polvilho",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Biscoito maisena (345g)",
+  "linha": [
+   "702767.0",
+   "Biscoito maisena (345g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Biscoito sem glúten (150g)",
+  "linha": [
+   "708468.0",
+   "Biscoito sem glúten (150g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Biscoito sem lactose (345g)",
+  "linha": [
+   "702768.0",
+   "Biscoito sem lactose (345g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Biscoito diet (150g)",
+  "linha": [
+   "708466.0",
+   "Biscoito diet (150g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Cacau em pó 100% (500g)",
+  "linha": [
+   "708139.0",
+   "Cacau em pó 100% (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Café (500g)",
+  "linha": [
+   "166488.0",
+   "Café (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Canjica (500g)",
+  "linha": [
+   "121652.0",
+   "Canjica (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Chá de Camomila (pct 100gr)",
+  "linha": [
+   "0.0",
+   "Chá de Camomila (pct 100gr)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Chá de Erva doce (kg)",
+  "linha": [
+   "167609.0",
+   "Chá de Erva doce (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Chocolate em pó 50% (kg)",
+  "linha": [
+   "708140.0",
+   "Chocolate em pó 50% (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Coco ralado (Kg)",
+  "linha": [
+   "708465.0",
+   "Coco ralado (Kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Condimento: Colorau (pct 500gr)",
+  "linha": [
+   "1136145.0",
+   "Condimento: Colorau (pct 500gr)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Condimento: Açafrão (30g)",
+  "linha": [
+   "1136141.0",
+   "Condimento: Açafrão (30g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Condimento: Canela em pó (30g)",
+  "linha": [
+   "121594.0",
+   "Condimento: Canela em pó (30g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Condimento: Cravo da índia (50g)",
+  "linha": [
+   "170301.0",
+   "Condimento: Cravo da índia (50g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Condimento: Curry (50g)",
+  "linha": [
+   "170301.0",
+   "Condimento: Curry (50g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Condimento: Louro (5g)",
+  "linha": [
+   "708132.0",
+   "Condimento: Louro (5g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Condimento: Orégano (100g)",
+  "linha": [
+   "1136147.0",
+   "Condimento: Orégano (100g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Doce de fruta (kg)",
+  "linha": [
+   "121454.0",
+   "Doce de fruta (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Doce de Leite balde (10kg)",
+  "linha": [
+   "121712.0",
+   "Doce de Leite balde (10kg)",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Doce de leite balde (5kg)",
+  "linha": [
+   "174688.0",
+   "Doce de leite balde (5kg)",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Ervilha seca (500g)",
+  "linha": [
+   "121638.0",
+   "Ervilha seca (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Extrato de tomate 1,7kg",
+  "linha": [
+   "174689.0",
+   "Extrato de tomate 1,7kg",
+   "und",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Farinha de arroz (kg)",
+  "linha": [
+   "1136132.0",
+   "Farinha de arroz (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Farinha de mandioca (kg)",
+  "linha": [
+   "121614.0",
+   "Farinha de mandioca (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Farinha para kibe (500g)",
+  "linha": [
+   "1136130.0",
+   "Farinha para kibe (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Feijão carioca (kg)",
+  "linha": [
+   "708476.0",
+   "Feijão carioca (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Feijão de corda/caupi (kg)",
+  "linha": [
+   "708475.0",
+   "Feijão de corda/caupi (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Feijão preto (kg)",
+  "linha": [
+   "121644.0",
+   "Feijão preto (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Flocão de milho (pacote 500gr)",
+  "linha": [
+   "174690.0",
+   "Flocão de milho (pacote 500gr)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Fórmula infantil APLV",
+  "linha": [
+   "1137153.0",
+   "Fórmula infantil APLV",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Fórmula infantil de 1º segmento",
+  "linha": [
+   "170298.0",
+   "Fórmula infantil de 1º segmento",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Fórmula infantil de 2º segmento",
+  "linha": [
+   "129940.0",
+   "Fórmula infantil de 2º segmento",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Fórmula infantil de soja",
+  "linha": [
+   "1136209.0",
+   "Fórmula infantil de soja",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Fórmula infantil de soja 3º segmento",
+  "linha": [
+   "1136210.0",
+   "Fórmula infantil de soja 3º segmento",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Leite em pó integral (kg)",
+  "linha": [
+   "1136131.0",
+   "Leite em pó integral (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Fubá (kg)",
+  "linha": [
+   "121604.0",
+   "Fubá (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Leite de coco (L)",
+  "linha": [
+   "163670.0",
+   "Leite de coco (L)",
+   "L",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Leite sem lactose (L)",
+  "linha": [
+   "167458.0",
+   "Leite sem lactose (L)",
+   "L",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Lentilha (500g)",
+  "linha": [
+   "121636.0",
+   "Lentilha (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Macarrão caracol (500g)",
+  "linha": [
+   "708135.0",
+   "Macarrão caracol (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Macarrão de arroz (500g)",
+  "linha": [
+   "129932.0",
+   "Macarrão de arroz (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Macarrão espaguete (500g)",
+  "linha": [
+   "170303.0",
+   "Macarrão espaguete (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Macarrão para sopa (500g)",
+  "linha": [
+   "129930.0",
+   "Macarrão para sopa (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Macarrão parafuso (500g)",
+  "linha": [
+   "170322.0",
+   "Macarrão parafuso (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Macarrão penne (pct 500gr)",
+  "linha": [
+   "708136.0",
+   "Macarrão penne (pct 500gr)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Milho verde (1,7kg)",
+  "linha": [
+   "703167.0",
+   "Milho verde (1,7kg)",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Óleo de soja (900ml)",
+  "linha": [
+   "121654.0",
+   "Óleo de soja (900ml)",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Pão sem glúten",
+  "linha": [
+   "703168.0",
+   "Pão sem glúten",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Proteína de soja (kg)",
+  "linha": [
+   "121558.0",
+   "Proteína de soja (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Quirera (500g)",
+  "linha": [
+   "170805.0",
+   "Quirera (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Sal pct de (kg)",
+  "linha": [
+   "121610.0",
+   "Sal pct de (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Tapioca (500g)",
+  "linha": [
+   "705918.0",
+   "Tapioca (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Uva passa (200g)",
+  "linha": [
+   "703170.0",
+   "Uva passa (200g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Vinagre branco (750ml)",
+  "linha": [
+   "121634.0",
+   "Vinagre branco (750ml)",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Canela em pó (500g)",
+  "linha": [
+   "0.0",
+   "Canela em pó (500g)",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Farinha Pronta (25kg)",
+  "linha": [
+   "165480.0",
+   "Farinha Pronta (25kg)",
+   "saco",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Farinha Pura (25kg)",
+  "linha": [
+   "703713.0",
+   "Farinha Pura (25kg)",
+   "saco",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Fermento biológico (500g)",
+  "linha": [
+   "68110.0",
+   "Fermento biológico (500g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Fermento químico (kg)",
+  "linha": [
+   "165480.0",
+   "Fermento químico (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Goiabada (kg)",
+  "linha": [
+   "708477.0",
+   "Goiabada (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Margarina balde (15kg)",
+  "linha": [
+   "121746.0",
+   "Margarina balde (15kg)",
+   "un",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Noz Moscada (30g)",
+  "linha": [
+   "1136146.0",
+   "Noz Moscada (30g)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Polvilho azedo (kg)",
+  "linha": [
+   "169107.0",
+   "Polvilho azedo (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Polvilho doce (kg)",
+  "linha": [
+   "121772.0",
+   "Polvilho doce (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Química melhorador (5kg)",
+  "linha": [
+   "121758.0",
+   "Química melhorador (5kg)",
+   "pct",
+   "",
+   "",
+   "",
+   ""
+  ]
+ },
+ {
+  "nome": "Sal Amoníaco (kg)",
+  "linha": [
+   "121610.0",
+   "Sal Amoníaco (kg)",
+   "kg",
+   "",
+   "",
+   "",
+   ""
+  ]
+ }
+]

@@ -1,0 +1,316 @@
+// LRV Alimenta — Sistema de Controle de Pedidos de Insumos (Alimentação Escolar)
+// Lucas do Rio Verde - MT · Schema "controle"
+// SQLite em dev; PostgreSQL (Supabase) em produção — mesmo schema, db:push nos dois.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Usuários e ano letivo
+// ─────────────────────────────────────────────────────────────────────────────
+
+model User {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  name        String
+  password    String // bcrypt
+  role        String    @default("NUTRI") // ADMIN | NUTRI | ESTOQUE
+  active      Boolean   @default(true)
+  lastSeenAt  DateTime?
+  currentView String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Year {
+  id     String  @id @default(cuid())
+  value  Int     @unique
+  active Boolean @default(false)
+  weeks  Week[]
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Calendário — a semana é o objeto central
+// Ciclo: lançamento (W-2, qui/sex) → fechamento+envio (sex W-2) →
+//        despacho CD (qui/sex W-1) → entrega fornecedor + consumo (W)
+// Todas as datas são defaults calculados e editáveis pelo admin (feriados/recesso).
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Week {
+  id           String    @id @default(cuid())
+  yearId       String
+  year         Year      @relation(fields: [yearId], references: [id])
+  startDate    DateTime // data de início (segunda, ou terça pós-feriado) — o rótulo "Semana 27/10" deriva daqui
+  endDate      DateTime // início + 4 dias
+  semester     Int // 1 | 2  (1 = fev-jul, 2 = ago-dez)
+  monthIndex   Int // 2..12
+  weekIndex    Int // sequência dentro do ano
+  status       String    @default("ABERTA") // ABERTA | FECHADA | ENVIADA
+  closeDue     DateTime // prazo de fechamento (default: startDate - 10d, 17h) — sex de W-2
+  dispatchFrom DateTime? // default: startDate - 4d (qui W-1)
+  dispatchTo   DateTime? // default: startDate - 3d (sex W-1)
+  deliveryDate DateTime? // entrega dos fornecedores (default: startDate; deslocável p/ terça pós-feriado)
+  note         String?
+  closedAt     DateTime?
+  closedBy     String?
+  sentAt       DateTime?
+  createdAt    DateTime  @default(now())
+
+  entries    WeekEntry[]
+  fits       Fit[]
+  guides     DispatchGuide[]
+  orders     SupplierOrder[]
+
+  @@index([yearId, startDate])
+  @@index([status])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Cadastros
+// ─────────────────────────────────────────────────────────────────────────────
+
+model School {
+  id              String  @id @default(cuid())
+  name            String
+  phase           String  @default("FUNDAMENTAL") // INFANTIL | FUNDAMENTAL | PRODUCAO
+  route           String? // "A" | "B" — rota das vans do CD (agrupar guias por motorista)
+  isProduction    Boolean @default(false) // Padaria = unidade de produção, sem alunos
+  studentsPartial Int     @default(0)
+  studentsIntegral Int    @default(0)
+  totalStudents   Int     @default(0)
+  mealsPerDay     Int     @default(0)
+  contactName     String?
+  contactPhone    String?
+  cookEmails      String? // CC merendeiras (vírgula-separated) — pronto p/ fase 2 e-mails
+  active          Boolean @default(true)
+
+  entries WeekEntry[]
+  fits    Fit[]
+  guides  DispatchGuide[]
+}
+
+model Product {
+  id            String  @id @default(cuid())
+  name          String
+  unit          String // kg, pct, un, maço, L...
+  category      String // agrupamento do lançamento (categoria real da planilha)
+  origin        String  @default("MERCADO") // AF | MERCADO
+  isStockable   Boolean @default(false) // true = sai do CD (saldo de estoque); false = fornecedor direto (saldo licitado)
+  adminOrder    Int     @default(0) // ordem das linhas nos impressos (ajustável no cadastro)
+  approvedBrand String? // marca aprovada (impressa na guia)
+  licitCode     String? // código do item estocável (planilha do CD)
+  price         Float   @default(0) // preço de referência 1º sem (planilha) — UI prioriza o preço do item licitado
+  price2        Float? // preço de referência 2º sem
+  active        Boolean @default(true)
+
+  entries    WeekEntry[]
+  licitations Licitation[]
+  movements  StockMovement[]
+  fits       Fit[]
+
+  @@index([category, name])
+  @@index([isStockable, active])
+}
+
+model Supplier {
+  id     String  @id @default(cuid())
+  name   String
+  isAF   Boolean @default(false) // Agricultura Familiar
+  cnpj   String?
+  email  String?
+  phone  String?
+  active Boolean @default(true)
+
+  licitations Licitation[]
+  fits        Fit[]
+  orders      SupplierOrder[]
+}
+
+// Item licitado por fornecedor — espelho local do sistema de contratos.
+// No deploy compartilhado (mesmo Supabase), sincronizado por view read-only do schema contratos.
+// balance = volume licitado disponível (trava dura da distribuição)
+// capacity = capacidade semanal do fornecedor (default; ajustável na hora da distribuição)
+model Licitation {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  supplierId String
+  supplier  Supplier @relation(fields: [supplierId], references: [id])
+  licitName String? // nome do item na licitação/contrato (DE_PARA)
+  price     Float    @default(0) // 1º semestre
+  price2    Float? // 2º semestre
+  balance   Float    @default(0)
+  capacity  Float? // null = sem limite além do saldo
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, supplierId])
+  @@index([supplierId, active])
+}
+
+// Atribuição organizacional nutricionista × escola (não é trava — só ordena "minhas escolas primeiro")
+model Assignment {
+  id       String @id @default(cuid())
+  userId   String
+  schoolId String
+  @@unique([userId, schoolId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Lançamento (pedido das escolas)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model WeekEntry {
+  id        String   @id @default(cuid())
+  weekId    String
+  week      Week     @relation(fields: [weekId], references: [id])
+  schoolId  String
+  school    School   @relation(fields: [schoolId], references: [id])
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  quantity  Float
+  createdBy String
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([weekId, schoolId, productId])
+  @@index([weekId, schoolId])
+  @@index([productId, weekId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Distribuição (perecíveis: encaixe escola→fornecedor, escola inteira, rodízio)
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Cota definida pelo admin na semana, por produto × fornecedor
+model Fit {
+  id        String   @id @default(cuid())
+  weekId    String
+  week      Week     @relation(fields: [weekId], references: [id])
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  schoolId  String
+  school    School   @relation(fields: [schoolId], references: [id])
+  supplierId String
+  supplier  Supplier @relation(fields: [supplierId], references: [id])
+  quantity  Float
+  manual    Boolean  @default(false) // ajustado à mão na prévia
+  createdAt DateTime @default(now())
+
+  @@unique([weekId, productId, schoolId])
+  @@index([productId, schoolId]) // histórico p/ rodízio
+  @@index([weekId, supplierId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Saídas impressas
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Pedido enviado ao fornecedor (A4) — versões REV quando reaberto e reenviado
+model SupplierOrder {
+  id          String   @id @default(cuid())
+  weekId      String
+  week        Week     @relation(fields: [weekId], references: [id])
+  supplierId  String
+  supplier    Supplier @relation(fields: [supplierId], references: [id])
+  version     Int      @default(1) // 1, 2, 3... impresso como REV
+  generatedAt DateTime @default(now())
+  createdBy   String
+
+  items SupplierOrderItem[]
+
+  @@unique([weekId, supplierId, version])
+}
+
+model SupplierOrderItem {
+  id        String @id @default(cuid())
+  orderId   String
+  order     SupplierOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  schoolId  String
+  quantity  Float
+  unit      String
+
+  @@unique([orderId, productId, schoolId])
+}
+
+// Guia de despacho do CD (estocáveis) — 2 vias na mesma página
+// isSupplement=true → guia suplementar pós-despacho (acréscimo, com motivo, nunca toca no já despachado)
+model DispatchGuide {
+  id           String    @id @default(cuid())
+  weekId       String
+  week         Week      @relation(fields: [weekId], references: [id])
+  schoolId     String
+  school       School    @relation(fields: [schoolId], references: [id])
+  number       Int // sequencial por semana
+  isSupplement Boolean   @default(false)
+  reason       String?
+  generatedAt  DateTime  @default(now())
+  confirmedAt  DateTime? // confirmação do despacho físico → baixa o estoque
+  confirmedBy  String?
+  route        String?
+
+  items DispatchGuideItem[]
+}
+
+model DispatchGuideItem {
+  id        String @id @default(cuid())
+  guideId   String
+  guide     DispatchGuide @relation(fields: [guideId], references: [id], onDelete: Cascade)
+  productId String
+  quantity  Float
+  unit      String
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Estoque CD — saldo por eventos (nunca converge sozinho; anti-saldo-fantasma)
+// físico      = INVENTARIO + ENTRADA + DEVOLUCAO − PERDA − BAIXA − DESPACHO
+// comprometido = RESERVA − RESERVA_RELEASE   (reserva nasce no fechamento da semana;
+//                release na confirmação do despacho físico por escola)
+// disponível  = físico − comprometido (o único que a nutri vê)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model StockMovement {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  type      String // INVENTARIO | ENTRADA | PERDA | BAIXA | DEVOLUCAO | RESERVA | RESERVA_RELEASE | DESPACHO
+  quantity  Float // sempre positivo; o tipo define o sinal do efeito
+  weekId    String?
+  schoolId  String?
+  note      String?
+  nf        String? // nota fiscal (entradas)
+  createdBy String
+  createdAt DateTime @default(now())
+
+  @@index([productId, type])
+  @@index([weekId])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Auditoria — append-only
+// ─────────────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  userName  String
+  action    String // LOGIN | CREATE | UPDATE | DELETE | CLOSE | REOPEN | SEND | DISTRIBUTe | DISPATCH | SUPPLEMENT | INVENTORY ...
+  entity    String
+  entityId  String?
+  detail    String? // JSON string
+  reason    String? // obrigatório em reabertura/suplemento
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+}

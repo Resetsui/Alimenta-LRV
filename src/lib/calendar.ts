@@ -1,0 +1,100 @@
+// LRV Alimenta — calendário e ciclo da semana
+//
+// Ciclo (defaults calculados; TODOS editáveis pelo admin — feriado/recesso):
+//   lançamento  qui/sex de W-2   (a semana abre na segunda de W-2)
+//   fechamento  sexta de W-2 17h (closeDue = startDate − 10d)
+//   envio       junto com o fechamento (sexta à tarde)
+//   despacho CD qui/sex de W-1 (dispatchFrom/To = startDate − 4d/−3d)
+//   entrega     início de W (deliveryDate — deslocável p/ terça pós-recesso)
+//   consumo     semana W (startDate .. endDate)
+
+export const WEEK_LABEL = (start: Date): string =>
+  `Semana ${fmtBR(start)}`;
+
+export function fmtBR(dt: Date): string {
+  return `${String(dt.getDate()).padStart(2, "0")}/${String(dt.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function fmtBRFull(dt: Date): string {
+  return `${fmtBR(dt)}/${dt.getFullYear()}`;
+}
+
+export function addDays(dt: Date, n: number): Date {
+  return new Date(dt.getTime() + n * 86400000);
+}
+
+// Defaults de pipeline a partir da data de início
+export function pipelineDefaults(startDate: Date) {
+  const closeDue = addDays(startDate, -10); closeDue.setHours(17, 0, 0, 0);
+  return {
+    closeDue,
+    dispatchFrom: addDays(startDate, -4),
+    dispatchTo: addDays(startDate, -3),
+    deliveryDate: startDate,
+    endDate: addDays(startDate, 4),
+  };
+}
+
+export const STATUS_FLOW = ["ABERTA", "FECHADA", "ENVIADA"] as const;
+export type WeekStatus = (typeof STATUS_FLOW)[number];
+
+export const STATUS_META: Record<string, { label: string; hint: string }> = {
+  ABERTA: { label: "Em lançamento", hint: "Nutris lançam pedidos; admin fecha na sexta" },
+  FECHADA: { label: "Fechada", hint: "Estoque reservado; aguardando distribuição e envio" },
+  ENVIADA: { label: "Enviada", hint: "Pedidos enviados aos fornecedores; guias geradas" },
+};
+
+// Estado visual do pipeline da semana (para painéis)
+export interface PipelineStage {
+  key: string;
+  label: string;
+  when: string;
+  done: boolean;
+  late?: boolean;
+}
+
+export function pipelineOf(w: {
+  status: string; startDate: Date; closeDue: Date; dispatchFrom: Date | null;
+  dispatchTo: Date | null; deliveryDate: Date | null; closedAt: Date | null; sentAt: Date | null;
+}): PipelineStage[] {
+  const now = Date.now();
+  return [
+    {
+      key: "lancamento", label: "Lançamento (qui/sex W-2)", when: "—",
+      done: w.status !== "ABERTA" || now > w.closeDue.getTime(),
+    },
+    {
+      key: "fechamento", label: "Fechamento + envio (sex W-2)", when: fmtBR(w.closeDue),
+      done: w.status !== "ABERTA",
+      late: w.status === "ABERTA" && now > w.closeDue.getTime(),
+    },
+    {
+      key: "despacho", label: "Despacho CD (qui/sex W-1)",
+      when: w.dispatchFrom ? `${fmtBR(w.dispatchFrom)} e ${fmtBR(w.dispatchTo ?? w.dispatchFrom)}` : "—",
+      done: w.status === "ENVIADA" && false, // despacho é confirmado por guia
+    },
+    {
+      key: "entrega", label: "Entrega fornecedores + consumo",
+      when: w.deliveryDate ? fmtBR(w.deliveryDate) : fmtBR(w.startDate),
+      done: false,
+    },
+  ];
+}
+
+export function semesterOf(month: number): 1 | 2 {
+  return month >= 2 && month <= 7 ? 1 : 2;
+}
+
+// Gera todas as segundas de um intervalo (calendário do ano)
+export function mondaysOf(from: Date, to: Date): Date[] {
+  const out: Date[] = [];
+  // alinhar para segunda
+  const d = new Date(from);
+  const dow = (d.getDay() + 6) % 7; // 0=segunda
+  if (dow !== 0) d.setDate(d.getDate() - dow);
+  while (d <= to) {
+    out.push(new Date(d));
+    d.setDate(d.getDate() + 7);
+  }
+  return out;
+}
