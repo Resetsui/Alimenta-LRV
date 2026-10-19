@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.5.1
+# LRV Alimenta · v0.6
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,45 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.6 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.6.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.6.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+## O que mudou na v0.6 (Distribuição — reformulada)
+
+- **Acabaram as cotas em kg.** Não existe mais “cota por fornecedor” para digitar nem
+>  slider de quantidade — o único limitador é o **saldo disponível do fornecedor**, e
+>  ele é fixo: o sistema nunca deixa pedir mais do que o saldo permite.
+- **Divisão em porcentagem com slider.** Em produtos com mais de um fornecedor, um
+>  slider define **quanto por cento do pedido vai para cada um** — ex.: melão com
+>  300 kg e saldo em 2 fornecedores: 30% para um (90 kg), o resto para o outro.
+>  Arrastar um fornecedor redistribui o restante entre os demais, proporcional ao
+>  saldo de cada um.
+- **O slider respeita o saldo sozinho**: não dá para pôr 100% num fornecedor que
+>  não tem saldo para o pedido inteiro — o controle simplesmente para no máximo
+>  que o saldo dele permite (e não deixa ir abaixo do mínimo que os outros não
+>  conseguem absorver). Divisão padrão: proporcional ao saldo.
+- **A escola continua inteira**: o sistema encaixa cada escola num fornecedor
+>  sozinho, aproximando os percentuais escolhidos (por isso os kg reais podem
+>  diferir um pouco do alvo — é o “aproximadamente”). Quem saiu com um fornecedor
+>  na semana passada troca na próxima (rodízio), sem você mexer em nada.
+- **Déficit avisado, não travado**: quando nem todos os saldos juntos cobrem o
+>  pedido, o card mostra “saldos cobrem X de Y kg” e os sliders ficam livres — o
+>  excedente vira pendência do fornecedor que receber.
+- **Menos texto na tela**: sumiram “estocáveis vão direto nas guias do CD”, a nota
+>  de rodízio, a “capacidade sugerida”, o encaixe manual por escola e os parágrafos
+>  explicativos. Cada card agora é: produto, total, fornecedores com saldo/kg/% e o
+>  slider.
 
 ## Atualizando para a v0.5.1 (patch — no Codespace, ~1 min)
 

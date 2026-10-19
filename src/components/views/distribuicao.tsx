@@ -6,46 +6,53 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
 import {
-  LoaderCircle, Split, AlertTriangle, CheckCircle2, Lock, RefreshCw, ChevronRight, Leaf, Info,
-  ChevronDown, Boxes, Zap,
+  defaultPcts, fitSchools, isDeficit, normalizePcts, pctRanges, type SplitSchool,
+} from "@/lib/split";
+import {
+  LoaderCircle, Split, AlertTriangle, CheckCircle2, Lock, RefreshCw, ChevronRight,
+  ChevronDown, Zap,
 } from "lucide-react";
 
 interface PlanSupplier {
   licitId: string; supplierId: string; supplierName: string; licitName: string | null;
-  unit: string; balance: number; balanceTotal: number | null; capacity: number | null;
-  quota: number; used: number; over: boolean;
+  balance: number; balanceTotal: number | null;
 }
-interface PlanSchool { schoolId: string; schoolName: string; quantity: number; supplierKey: number; manual: boolean }
 interface PlanProduct {
   productId: string; productName: string; unit: string; total: number; category: string;
-  suppliers: PlanSupplier[]; schools: PlanSchool[]; overflow: number;
+  suppliers: PlanSupplier[]; schools: SplitSchool[]; lastSupplier: Record<string, string>;
 }
 interface DistData {
-  week: { id: string; label: string; status: string; dispatchFrom: string | null; dispatchTo: string | null; deliveryDate: string | null };
+  week: { id: string; label: string; status: string };
   pereciveis: PlanProduct[];
-  estocaveis: { productId: string; name: string; unit: string; total: number; available: number }[];
   jaDistribuido: boolean;
   guiasConfirmadas: number;
 }
 
+const fmtPct = (v: number) => `${Math.round(v)}%`;
+
+// limites inteiros do slider, sempre dentro do range real (fracionário)
+const sliderBounds = (r: { min: number; max: number }) => ({
+  lo: Math.min(Math.ceil(r.min), r.max),
+  hi: r.max,
+});
+
 export function DistribuicaoView() {
   const me = useApp((s) => s.me);
   const activeWeekId = useApp((s) => s.activeWeekId);
-  const weekLabel = useApp((s) => s.weekLabel);
   const setView = useApp((s) => s.setView);
   const bumpWeeks = useApp((s) => s.bumpWeeks);
 
   const [data, setData] = useState<DistData | null>(null);
-  const [plan, setPlan] = useState<PlanProduct[]>([]);
+  const [pcts, setPcts] = useState<Record<string, number[]>>({});
   const [onlyMulti, setOnlyMulti] = useState(true); // só itens com 2+ fornecedores
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,63 +62,96 @@ export function DistribuicaoView() {
     try {
       const r = await api<DistData>(`/api/distribution?weekId=${activeWeekId}`);
       setData(r);
-      setPlan(r.pereciveis);
+      setPcts({});
     } catch (e) { toast.error((e as Error).message); }
   };
   useEffect(() => { load(); }, [activeWeekId]);
 
+  // divisão padrão: proporcional ao saldo de cada fornecedor
+  const defs = useMemo(() => {
+    const m: Record<string, number[]> = {};
+    for (const p of data?.pereciveis ?? []) {
+      if (p.suppliers.length >= 2) m[p.productId] = defaultPcts(p.suppliers.map((s) => s.balance));
+    }
+    return m;
+  }, [data]);
+
+  const pctOf = (p: PlanProduct): number[] =>
+    p.suppliers.length === 1 ? [100] : (pcts[p.productId] ?? defs[p.productId] ?? []);
+
+  // encaixe por escola (prévia ao vivo — o servidor refaz o mesmo cálculo)
+  const fits = useMemo(() => {
+    const m: Record<string, ReturnType<typeof fitSchools>> = {};
+    for (const p of data?.pereciveis ?? []) {
+      if (p.suppliers.length === 0) continue;
+      const ps = pctOf(p);
+      m[p.productId] = fitSchools(
+        p.schools,
+        p.suppliers.map((s) => s.balance),
+        ps.map((v) => (v / 100) * p.total),
+        p.lastSupplier,
+        p.suppliers.map((s) => s.supplierId),
+      );
+    }
+    return m;
+  }, [data, pcts, defs]);
+
   const dirty = useMemo(
-    () => JSON.stringify(plan) !== JSON.stringify(data?.pereciveis ?? []),
-    [plan, data]
+    () => (data?.pereciveis ?? []).some((p) => {
+      const d = defs[p.productId];
+      if (!d) return false;
+      const cur = pcts[p.productId] ?? d;
+      return cur.some((v, i) => Math.abs(v - d[i]) > 0.01);
+    }),
+    [data, pcts, defs],
   );
 
-  // separa: itens que realmente precisam de decisão (2+ fornecedores) dos automáticos
+  // separa: itens que pedem decisão (2+ fornecedores) dos automáticos
   const { toDecide, automatic } = useMemo(() => {
     const toDecide: PlanProduct[] = [];
     const automatic: PlanProduct[] = [];
-    for (const p of plan) {
+    for (const p of data?.pereciveis ?? []) {
       if (p.suppliers.length >= 2) toDecide.push(p);
-      else automatic.push(p); // 0 ou 1 fornecedor — sem escolha a fazer
+      else if (p.suppliers.length === 1) automatic.push(p);
     }
     return { toDecide, automatic };
-  }, [plan]);
+  }, [data]);
 
-  const visiblePlan = onlyMulti ? toDecide : plan;
+  const visiblePlan = onlyMulti ? toDecide : [...toDecide, ...automatic];
 
-  const setQuota = (pi: number, si: number, raw: number) => {
-    setPlan((p) => {
-      const next = [...p];
-      const prod = { ...next[pi], suppliers: [...next[pi].suppliers] };
-      const sup = { ...prod.suppliers[si] };
-      sup.quota = Math.max(0, Math.min(raw, sup.balance)); // trava dura: nunca acima do disponível
-      prod.suppliers[si] = sup;
-      next[pi] = prod;
-      return next;
-    });
-  };
+  // itens em que nem todos os saldos juntos cobrem o pedido
+  const deficitCount = useMemo(
+    () => (data?.pereciveis ?? []).filter((p) =>
+      p.suppliers.length > 0 && isDeficit(p.suppliers.map((s) => s.balance), p.total),
+    ).length,
+    [data],
+  );
 
-  const moveSchool = (pi: number, schoolIdx: number, toKey: number) => {
-    setPlan((p) => {
-      const next = [...p];
-      const prod = { ...next[pi], schools: [...next[pi].schools] };
-      prod.schools[schoolIdx] = { ...prod.schools[schoolIdx], supplierKey: toKey, manual: true };
-      next[pi] = prod;
-      return next;
-    });
+  const movePct = (p: PlanProduct, moved: number, v: number) => {
+    setPcts((cur) => ({
+      ...cur,
+      [p.productId]: normalizePcts(
+        cur[p.productId] ?? defs[p.productId],
+        p.suppliers.map((s) => s.balance),
+        p.total,
+        moved,
+        v,
+      ),
+    }));
   };
 
   const apply = async () => {
     setBusy(true);
     try {
-      const payload = plan.map((p) => ({
-        productId: p.productId,
-        suppliers: p.suppliers.map((s) => ({ licitId: s.licitId, quota: s.quota })),
-        schools: p.schools.map((s) => ({
-          schoolId: s.schoolId, quantity: s.quantity,
-          supplierId: p.suppliers[s.supplierKey]?.supplierId ?? p.suppliers[0]?.supplierId,
-          manual: s.manual,
-        })).filter((s) => s.supplierId),
-      })).filter((p) => p.schools.length > 0 && p.suppliers.length > 0);
+      const payload = (data?.pereciveis ?? [])
+        .filter((p) => p.suppliers.length > 0)
+        .map((p) => ({
+          productId: p.productId,
+          suppliers: p.suppliers.map((s, i) => ({
+            licitId: s.licitId,
+            pct: p.suppliers.length === 1 ? 100 : pctOf(p)[i],
+          })),
+        }));
       const r = await api<{ orders: number; guides: number }>("/api/distribution", {
         method: "POST", body: JSON.stringify({ weekId: activeWeekId, plans: payload }),
       });
@@ -134,8 +174,8 @@ export function DistribuicaoView() {
         <Header title="Distribuição" sub={`${data.week.label} — precisa fechar antes de distribuir`} />
         <Card><CardContent className="p-8 text-center space-y-3">
           <Lock className="w-8 h-8 mx-auto text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">A semana ainda está aberta para lançamento. Feche no Painel para reservar o estoque e liberar a distribuição.</p>
-          <Button onClick={() => setView("painel")}>Ir para o Painel</Button>
+          <p className="text-sm text-muted-foreground">A semana ainda está aberta para lançamento.</p>
+          <Button onClick={() => setView("lancamento")}>Ir para o Lançamento</Button>
         </CardContent></Card>
       </div>
     );
@@ -146,23 +186,19 @@ export function DistribuicaoView() {
         <Header title="Distribuição" sub={`${data.week.label} — já despachada fisicamente`} />
         <Card><CardContent className="p-8 text-center space-y-3">
           <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-600" />
-          <p className="text-sm text-muted-foreground">Esta semana já tem despacho físico confirmado. Para acrescentar algo, use lançamento extra em Impressos › Guias.</p>
+          <p className="text-sm text-muted-foreground">Semana já despachada — suplementos em Impressos › Guias.</p>
           <Button variant="outline" onClick={() => setView("impressos")}>Ir para Impressos</Button>
         </CardContent></Card>
       </div>
     );
   }
 
-  const totalOverflow = plan.reduce((s, p) => s + p.overflow, 0);
-
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4 pb-24">
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex-1 min-w-[200px]">
           <h1 className="text-2xl font-bold tracking-tight">Distribuição</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            {data.week.label} · só fornecedores (perecíveis) — estocáveis vão direto nas guias do CD
-          </p>
+          <p className="text-sm text-muted-foreground mt-0.5">{data.week.label}</p>
         </div>
         {data.jaDistribuido && (
           <Badge variant="outline" className="text-amber-600 border-amber-400/60">
@@ -171,35 +207,30 @@ export function DistribuicaoView() {
         )}
       </div>
 
-      {/* filtro: só itens com mais de 1 fornecedor */}
+      {/* filtro */}
       <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5">
         <div className="flex items-center gap-2">
           <Switch id="only-multi" checked={onlyMulti} onCheckedChange={setOnlyMulti} />
-          <Label htmlFor="only-multi" className="text-sm cursor-pointer">
-            só itens com mais de 1 fornecedor
-            <span className="text-muted-foreground font-normal"> — os de fornecedor único vão inteiros para ele</span>
-          </Label>
+          <Label htmlFor="only-multi" className="text-sm cursor-pointer">só itens com 2+ fornecedores</Label>
         </div>
         <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {toDecide.length} para decidir · {automatic.filter((a) => a.suppliers.length === 1).length} automáticos
+          {toDecide.length} para decidir · {automatic.length} automáticos
         </span>
       </div>
 
       {/* automáticos (fornecedor único) — colapsado */}
-      {automatic.filter((a) => a.suppliers.length === 1).length > 0 && (
+      {automatic.length > 0 && (
         <Collapsible defaultOpen={false}>
           <Card>
             <CollapsibleTrigger className="w-full px-4 py-3 flex items-center gap-2 text-left">
               <Zap className="w-4 h-4 text-emerald-600" />
-              <span className="text-sm font-semibold">
-                Distribuição automática — {automatic.filter((a) => a.suppliers.length === 1).length} itens de fornecedor único
-              </span>
+              <span className="text-sm font-semibold">Fornecedor único — {automatic.length} itens</span>
               <ChevronDown className="w-4 h-4 text-muted-foreground ml-auto" />
             </CollapsibleTrigger>
             <CollapsibleContent>
               <CardContent className="px-4 pb-4 pt-0">
                 <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 text-sm">
-                  {automatic.filter((a) => a.suppliers.length === 1).map((a) => (
+                  {automatic.map((a) => (
                     <div key={a.productId} className="flex items-center justify-between rounded-lg border px-3 py-1.5">
                       <span className="truncate text-xs" title={a.productName}>{a.productName}</span>
                       <span className="text-xs text-muted-foreground tabular-nums shrink-0 ml-2">
@@ -208,40 +239,45 @@ export function DistribuicaoView() {
                     </div>
                   ))}
                 </div>
-                <p className="text-xs text-muted-foreground mt-2">
-                  Não há escolha a fazer: tudo vai para o único fornecedor licitado. Eles entram nos pedidos normalmente.
-                </p>
               </CardContent>
             </CollapsibleContent>
           </Card>
         </Collapsible>
       )}
 
-      {/* sem licitação ativa — aviso permanente (não colapsa) */}
-      {automatic.filter((a) => a.suppliers.length === 0).length > 0 && (
-        <div className="rounded-xl border border-amber-400/50 bg-amber-500/5 px-4 py-2.5 text-sm">
-          <span className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-medium">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            {automatic.filter((a) => a.suppliers.length === 0).length} {automatic.filter((a) => a.suppliers.length === 0).length === 1 ? "item sem licitação ativa" : "itens sem licitação ativa"} — não geram pedido
-          </span>
-          <span className="text-xs text-muted-foreground block mt-0.5">
-            {automatic.filter((a) => a.suppliers.length === 0).slice(0, 5).map((a) => a.productName).join(" · ")}
-            {automatic.filter((a) => a.suppliers.length === 0).length > 5 ? " …" : ""}
-          </span>
-        </div>
-      )}
+      {/* sem licitação ativa — não geram pedido */}
+      {(data?.pereciveis ?? []).filter((p) => p.suppliers.length === 0).length > 0 && (() => {
+        const sem = (data?.pereciveis ?? []).filter((p) => p.suppliers.length === 0);
+        return (
+          <div className="rounded-xl border border-amber-400/50 bg-amber-500/5 px-4 py-2.5 text-sm">
+            <span className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-medium">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              {sem.length} {sem.length === 1 ? "item sem licitação ativa" : "itens sem licitação ativa"} — não geram pedido
+            </span>
+            <span className="text-xs text-muted-foreground block mt-0.5">
+              {sem.slice(0, 5).map((a) => a.productName).join(" · ")}
+              {sem.length > 5 ? " …" : ""}
+            </span>
+          </div>
+        );
+      })()}
 
       {/* itens a decidir */}
       {visiblePlan.length === 0 && (
         <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">
-          {plan.length === 0
+          {toDecide.length === 0 && automatic.length === 0
             ? "Nenhum perecível pedido nesta semana."
-            : "Todos os itens têm fornecedor único — nada para decidir aqui. Confirme a distribuição."}
+            : "Nada para decidir — confirme a distribuição."}
         </CardContent></Card>
       )}
 
       {visiblePlan.map((p) => {
-        const pi = plan.indexOf(p);
+        const ps = pctOf(p);
+        const balances = p.suppliers.map((s) => s.balance);
+        const deficit = isDeficit(balances, p.total);
+        const ranges = pctRanges(balances, p.total);
+        const fit = fits[p.productId];
+        const sumBal = balances.reduce((s, b) => s + Math.max(0, b), 0);
         return (
           <Card key={p.productId}>
             <CardHeader className="pb-3">
@@ -251,145 +287,78 @@ export function DistribuicaoView() {
                 <span className="text-sm text-muted-foreground tabular-nums">
                   total <b className="text-foreground">{fmtQty(p.total)}</b> {p.unit}
                 </span>
-                {p.overflow > 0 && (
+                {deficit && (
                   <Badge variant="outline" className="text-amber-600 border-amber-400/60">
-                    <AlertTriangle className="w-3 h-3" /> cota excedida em {fmtQty(p.overflow)} {p.unit}
+                    <AlertTriangle className="w-3 h-3" /> saldos cobrem {fmtQty(sumBal)} de {fmtQty(p.total)} {p.unit}
                   </Badge>
                 )}
               </div>
             </CardHeader>
-            <CardContent className="space-y-4">
-              {/* cotas com slider */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                {p.suppliers.map((s, si) => {
-                  const pct = s.quota > 0 ? Math.min(100, (s.used / s.quota) * 100) : 0;
-                  const sliderMax = Math.max(s.balance, 1);
-                  return (
-                    <div key={s.licitId} className={cn("rounded-xl border p-3 space-y-2.5", s.over && "border-amber-400/70 bg-amber-500/5")}>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm">{s.supplierName}</span>
-                        <Badge variant="outline" className="text-[10px] h-5">
-                          {s.licitName ?? p.productName}
-                        </Badge>
-                      </div>
-                      {/* saldos: disponível (trava) + licitado (teto) */}
-                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs">
-                        <span className="text-muted-foreground">
-                          disponível <b className="text-foreground tabular-nums">{fmtQty(s.balance)}</b> {p.unit}
-                        </span>
-                        {s.balanceTotal != null && (
-                          <span className="text-muted-foreground">
-                            · licitado <span className="tabular-nums">{fmtQty(s.balanceTotal)}</span> {p.unit}
-                          </span>
-                        )}
-                        {s.balance <= 0.001 && s.balanceTotal != null && s.balanceTotal > 0 && (
-                          <Badge variant="outline" className="text-[10px] h-5 text-amber-600 border-amber-400/60">
-                            aguardando empenho
-                          </Badge>
-                        )}
-                        {s.balance <= 0.001 && (s.balanceTotal == null || s.balanceTotal <= 0) && (
-                          <Badge variant="outline" className="text-[10px] h-5 text-destructive border-destructive/40">
-                            contrato esgotado
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="space-y-1.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground w-8">cota</span>
-                          <Input
-                            type="number" min={0} max={s.balance} step="any"
-                            className="qty-input h-8 w-24 text-right"
-                            value={String(s.quota)}
-                            onChange={(e) => setQuota(pi, si, Number(e.target.value) || 0)}
-                          />
-                          <span className="text-xs text-muted-foreground">{p.unit}</span>
-                          <div className="flex-1 min-w-16 h-2 rounded-full bg-muted overflow-hidden">
-                            <div
-                              className={cn("h-full transition-all", s.over ? "bg-amber-500" : "bg-primary")}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <span className={cn("text-xs tabular-nums font-semibold w-20 text-right", s.over ? "text-amber-600" : "")}>
-                            {fmtQty(s.used)}/{fmtQty(s.quota)}
-                          </span>
-                        </div>
-                        {/* slider da cota — arraste no lugar de digitar */}
-                        <div className="flex items-center gap-2">
-                          <Slider
-                            value={[Math.min(s.quota, sliderMax)]}
-                            min={0}
-                            max={sliderMax}
-                            step={Math.max(1, Math.round(sliderMax / 200))}
-                            onValueChange={([v]) => setQuota(pi, si, v)}
-                            disabled={s.balance <= 0.001}
-                            aria-label={`cota ${s.supplierName}`}
-                          />
-                          <span className="text-[10px] text-muted-foreground shrink-0 w-24 text-right">
-                            máx {fmtQty(s.balance)}
-                          </span>
-                        </div>
-                      </div>
-                      {s.capacity !== null && (
-                        <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                          <Info className="w-3 h-3" /> capacidade sugerida {fmtQty(s.capacity)} {p.unit} (default min(capacidade, disponível))
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* encaixe por escola — oculto por padrão */}
-              {p.schools.length > 0 && (
-                <Collapsible defaultOpen={false}>
-                  <div className="rounded-lg border">
-                    <CollapsibleTrigger className="w-full flex items-center gap-2 px-3 py-2 text-left">
-                      <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                        Encaixe — {p.schools.length} escolas por fornecedor inteiro
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">(abrir para trocar à mão)</span>
-                      <ChevronDown className="w-4 h-4 text-muted-foreground ml-auto" />
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <div className="px-3 pb-3 space-y-2">
-                        <div className="flex flex-wrap gap-1.5">
-                          {p.schools.map((sc, schoolIdx) => {
-                            const sup = p.suppliers[sc.supplierKey];
-                            const others = p.suppliers.map((x, xi) => ({ x, xi })).filter(({ xi }) => xi !== sc.supplierKey);
-                            return (
-                              <div key={sc.schoolId} className="inline-flex items-center rounded-lg border bg-card pl-2.5 h-8 text-xs overflow-hidden">
-                                <span className="max-w-[10rem] truncate font-medium">{sc.schoolName}</span>
-                                <span className="mx-1.5 tabular-nums text-muted-foreground">{fmtQty(sc.quantity)}</span>
-                                {others.length > 0 ? (
-                                  <select
-                                    value={sc.supplierKey}
-                                    onChange={(e) => moveSchool(pi, schoolIdx, Number(e.target.value))}
-                                    className={cn(
-                                      "h-8 border-0 rounded-r-lg pl-2 pr-1 text-[11px] font-semibold outline-none cursor-pointer",
-                                      sc.manual ? "bg-primary text-primary-foreground" : "bg-primary/10 text-primary"
-                                    )}
-                                  >
-                                    <option value={sc.supplierKey}>{sup?.supplierName.split(" ")[0]}{sc.manual ? " ✎" : ""}</option>
-                                    {others.map(({ x, xi }) => (
-                                      <option key={xi} value={xi}>{x.supplierName.split(" ")[0]}</option>
-                                    ))}
-                                  </select>
-                                ) : (
-                                  <span className="h-8 grid place-items-center px-2 rounded-r-lg bg-primary/10 text-primary text-[11px] font-semibold">
-                                    {sup?.supplierName.split(" ")[0]}
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                        <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                          <Leaf className="w-3 h-3" /> rodízio automático: quem saiu com um fornecedor na última semana troca agora.
-                        </div>
-                      </div>
-                    </CollapsibleContent>
+            <CardContent className="space-y-3">
+              {/* por fornecedor: saldo, kg reais do encaixe e % do slider */}
+              {p.suppliers.map((s, i) => {
+                const beyond = fit?.over[i] ? Math.max(0, (fit.used[i] ?? 0) - s.balance) : 0;
+                return (
+                  <div key={s.licitId} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span
+                      className="font-medium text-sm truncate max-w-[16rem]"
+                      title={`${s.supplierName}${s.licitName ? ` — ${s.licitName}` : ""}`}
+                    >
+                      {s.supplierName}
+                    </span>
+                    {s.balance <= 0.001 && s.balanceTotal != null && s.balanceTotal > 0 && (
+                      <Badge variant="outline" className="text-[10px] h-5 text-amber-600 border-amber-400/60">aguardando empenho</Badge>
+                    )}
+                    {s.balance <= 0.001 && (s.balanceTotal == null || s.balanceTotal <= 0) && (
+                      <Badge variant="outline" className="text-[10px] h-5 text-destructive border-destructive/40">contrato esgotado</Badge>
+                    )}
+                    {beyond > 0 && (
+                      <Badge variant="outline" className="text-[10px] h-5 text-amber-600 border-amber-400/60">
+                        {fmtQty(beyond)} {p.unit} além do saldo
+                      </Badge>
+                    )}
+                    <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                      saldo {fmtQty(s.balance)} {p.unit}
+                    </span>
+                    <span className="w-24 text-right text-sm font-semibold tabular-nums">
+                      {fmtQty(fit?.used[i] ?? 0)} {p.unit}
+                    </span>
+                    <span className="w-12 text-right text-sm font-bold tabular-nums">{fmtPct(ps[i])}</span>
                   </div>
-                </Collapsible>
+                );
+              })}
+
+              {p.suppliers.length === 2 ? (
+                // 2 fornecedores: UM slider divide o pedido entre os dois
+                <Slider
+                  value={[ps[0]]}
+                  min={sliderBounds(ranges[0]).lo}
+                  max={sliderBounds(ranges[0]).hi}
+                  step={1}
+                  onValueChange={([v]) => movePct(p, 0, v)}
+                  aria-label={`divisão de ${p.productName} entre fornecedores`}
+                />
+              ) : (
+                // 3+: um slider por fornecedor — arrastar um redistribui os demais
+                <div className="space-y-2 pt-1">
+                  {p.suppliers.map((s, i) => (
+                    <div key={s.licitId} className="flex items-center gap-3">
+                      <span className="text-xs text-muted-foreground w-28 truncate" title={s.supplierName}>
+                        {s.supplierName.split(" ")[0]}
+                      </span>
+                      <Slider
+                        className="flex-1"
+                        value={[ps[i]]}
+                        min={sliderBounds(ranges[i]).lo}
+                        max={sliderBounds(ranges[i]).hi}
+                        step={1}
+                        onValueChange={([v]) => movePct(p, i, v)}
+                        aria-label={`porcentagem de ${s.supplierName}`}
+                      />
+                      <span className="text-sm font-bold tabular-nums w-12 text-right">{fmtPct(ps[i])}</span>
+                    </div>
+                  ))}
+                </div>
               )}
             </CardContent>
           </Card>
@@ -398,9 +367,14 @@ export function DistribuicaoView() {
 
       {/* barra de ação */}
       <div className="fixed bottom-0 inset-x-0 lg:left-[240px] border-t bg-card/95 backdrop-blur px-4 py-3 z-30 flex items-center gap-3">
-        <div className="text-xs text-muted-foreground">
-          {totalOverflow > 0 ? "Há cotas excedidas — a escola entra inteira mesmo assim (avisado no pedido)." : "Cotas equilibradas com rodízio."}
-          {dirty && " · alterações não confirmadas"}
+        <div className="text-xs text-muted-foreground flex items-center gap-2">
+          {deficitCount > 0 && (
+            <span className="text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              {deficitCount} {deficitCount === 1 ? "item além do saldo disponível" : "itens além do saldo disponível"}
+            </span>
+          )}
+          {dirty && <span>alterações não confirmadas</span>}
         </div>
         <div className="ml-auto flex gap-2">
           {dirty && (
@@ -408,7 +382,7 @@ export function DistribuicaoView() {
               <RefreshCw className="w-4 h-4" /> Recalcular
             </Button>
           )}
-          <Button disabled={busy || plan.every((p) => p.suppliers.length === 0)} onClick={() => setConfirmOpen(true)}>
+          <Button disabled={busy || (toDecide.length === 0 && automatic.length === 0)} onClick={() => setConfirmOpen(true)}>
             {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
             Confirmar distribuição <ChevronRight className="w-4 h-4" />
           </Button>
@@ -420,19 +394,22 @@ export function DistribuicaoView() {
           <DialogHeader>
             <DialogTitle>Confirmar distribuição?</DialogTitle>
             <DialogDescription>
-              Gera os pedidos por fornecedor (A4){data.jaDistribuido ? " como REV" : ""} e as guias de despacho do CD.
+              Gera os pedidos por fornecedor{data.jaDistribuido ? " como REV" : ""} e as guias do CD.
               A semana passa para <b>enviada</b>.
             </DialogDescription>
           </DialogHeader>
           <div className="text-sm space-y-1.5 max-h-52 overflow-y-auto thin-scroll">
-            {plan.filter((p) => p.suppliers.length > 0).map((p) => (
-              <div key={p.productId} className="flex items-center gap-2">
-                <span className="flex-1 truncate">{p.productName}</span>
-                <span className="text-muted-foreground tabular-nums text-xs">
-                  {p.suppliers.map((s) => `${s.supplierName.split(" ")[0]}: ${fmtQty(s.used)}`).join(" · ")}
-                </span>
-              </div>
-            ))}
+            {[...toDecide, ...automatic].map((p) => {
+              const fit = fits[p.productId];
+              return (
+                <div key={p.productId} className="flex items-center gap-2">
+                  <span className="flex-1 truncate">{p.productName}</span>
+                  <span className="text-muted-foreground tabular-nums text-xs">
+                    {p.suppliers.map((s, i) => `${s.supplierName.split(" ")[0]}: ${fmtQty(fit?.used[i] ?? 0)}`).join(" · ")}
+                  </span>
+                </div>
+              );
+            })}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmOpen(false)}>Voltar</Button>

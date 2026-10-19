@@ -1,40 +1,40 @@
 import { db } from "./db";
 import { sign } from "./audit";
+import { fitSchools, isDeficit, pctRanges, type SplitSchool } from "./split";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LRV Alimenta — Motor de distribuição (perecíveis)
+// LRV Alimenta — Motor de distribuição (perecíveis) · v0.6
 //
-// Regras do blueprint:
-//   1. Escola NUNCA é quebrada em 2 fornecedores (encaixe por escola inteira)
-//   2. Rodízio: a escola que saiu com o fornecedor A na última semana sai com B
-//      (histórico real de Fits; nunca "a mesma escola sempre no mesmo")
-//   3. Cota por fornecedor = min(capacidade informada, saldo empenhado disponível)
-//      — TRAVA DURA no saldo: a cota nunca passa do disponível para pedir
-//   4. Default equilibrado; admin ajusta cota/troca escola na prévia; confirma
+//   1. Um único limitador: o SALDO disponível do fornecedor (trava dura —
+//      o slider da tela nunca passa do % que o saldo permite)
+//   2. Produto com 2+ fornecedores: divisão em % — o resto do pedido se
+//      divide entre os demais, proporcional ao saldo
+//   3. Escola nunca é quebrada em 2 fornecedores — o encaixe automático
+//      aproxima os % (rodízio como desempate)
+//   4. Déficit (pedido > soma dos saldos): não trava — o pedido segue e o
+//      excedente vira pendência do fornecedor que receber (avisado na tela)
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface FitPlanSchool { schoolId: string; schoolName: string; quantity: number; supplierKey: number; manual: boolean }
-export interface FitPlanSupplier {
-  licitId: string; supplierId: string; supplierName: string; licitName: string | null;
-  unit: string; balance: number; balanceTotal: number | null; capacity: number | null;
-  quota: number; // cota efetiva (editável) — validada ≤ balance no servidor
-  used: number; over: boolean;
+export interface PlanSupplier {
+  licitId: string; supplierId: string; supplierName: string;
+  licitName: string | null; balance: number; balanceTotal: number | null;
 }
-export interface FitPlanProduct {
-  productId: string; productName: string; unit: string; total: number;
-  category: string; suppliers: FitPlanSupplier[]; schools: FitPlanSchool[];
-  overflow: number; // quanto estourou as cotas (aviso, não trava de escola)
+export interface PlanProduct {
+  productId: string; productName: string; unit: string; total: number; category: string;
+  suppliers: PlanSupplier[];          // ordenados por nome do fornecedor
+  schools: SplitSchool[];             // quem pediu (o encaixe é calculado na tela)
+  lastSupplier: Record<string, string>; // rodízio: último fornecedor por escola
 }
 
-// Sugere o plano completo da semana (chamado pela tela de distribuição)
-export async function suggestPlan(weekId: string): Promise<FitPlanProduct[]> {
+// Sugere o plano da semana: quem pediu cada perecível e quais fornecedores
+// têm saldo. A divisão em % é feita na tela (default proporcional ao saldo).
+export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
   const entries = await db.weekEntry.findMany({
     where: { weekId, product: { isStockable: false } },
     include: { product: true, school: true },
   });
   if (entries.length === 0) return [];
 
-  // total por produto
   const byProduct = new Map<string, typeof entries>();
   for (const e of entries) {
     const arr = byProduct.get(e.productId) ?? [];
@@ -43,17 +43,19 @@ export async function suggestPlan(weekId: string): Promise<FitPlanProduct[]> {
   }
 
   // histórico de rodízio: último fornecedor por (produto, escola) em semanas anteriores
-  const productIds = [...byProduct.keys()];
   const week = await db.week.findUnique({ where: { id: weekId } });
   const pastFits = week
-    ? await db.fit.findMany({ where: { week: { yearId: week.yearId, startDate: { lt: week.startDate } } }, include: { week: true } })
+    ? await db.fit.findMany({
+        where: { week: { yearId: week.yearId, startDate: { lt: week.startDate } } },
+        include: { week: true },
+      })
     : [];
-  const lastSupplier = new Map<string, string>(); // `${productId}:${schoolId}` -> supplierId
+  const lastSupplierAll = new Map<string, string>();
   for (const f of pastFits.sort((a, b) => a.week.startDate.getTime() - b.week.startDate.getTime())) {
-    lastSupplier.set(`${f.productId}:${f.schoolId}`, f.supplierId);
+    lastSupplierAll.set(`${f.productId}:${f.schoolId}`, f.supplierId);
   }
 
-  const plans: FitPlanProduct[] = [];
+  const plans: PlanProduct[] = [];
   for (const [productId, list] of byProduct) {
     const product = list[0].product;
     const licits = await db.licitation.findMany({
@@ -61,112 +63,117 @@ export async function suggestPlan(weekId: string): Promise<FitPlanProduct[]> {
       include: { supplier: true },
       orderBy: { supplier: { name: "asc" } },
     });
+    const schools: SplitSchool[] = list.map((e) => ({
+      schoolId: e.schoolId, schoolName: e.school.name, quantity: e.quantity,
+    }));
+    const total = list.reduce((s, e) => s + e.quantity, 0);
+
     if (licits.length === 0) {
-      // sem licitação ativa: fornecedor único "—", só para visualizar (não gera pedido)
+      // sem licitação ativa: entra só para visualizar (não gera pedido)
       plans.push({
-        productId, productName: product.name, unit: product.unit,
-        total: list.reduce((s, e) => s + e.quantity, 0),
-        category: product.category,
-        suppliers: [], schools: [], overflow: 0,
+        productId, productName: product.name, unit: product.unit, total,
+        category: product.category, suppliers: [], schools, lastSupplier: {},
       });
       continue;
     }
 
-    const suppliers: FitPlanSupplier[] = licits.map((l) => {
-      const quota = Math.min(l.capacity ?? Infinity, l.balance);
-      return {
-        licitId: l.id, supplierId: l.supplierId, supplierName: l.supplier.name,
-        licitName: l.licitName, unit: product.unit, balance: l.balance,
-        balanceTotal: l.balanceTotal, capacity: l.capacity,
-        quota: Number.isFinite(quota) ? quota : l.balance,
-        used: 0, over: false,
-      };
-    });
-
-    // escolas em ordem alfabética, quantidade decrescente (empate alfabético)
-    const schools = list
-      .map((e) => ({ schoolId: e.schoolId, schoolName: e.school.name, quantity: e.quantity }))
-      .sort((a, b) => b.quantity - a.quantity || a.schoolName.localeCompare(b.schoolName));
-
-    const fits: FitPlanSchool[] = [];
+    const suppliers: PlanSupplier[] = licits.map((l) => ({
+      licitId: l.id, supplierId: l.supplierId, supplierName: l.supplier.name,
+      licitName: l.licitName, balance: l.balance, balanceTotal: l.balanceTotal,
+    }));
+    const lastSupplier: Record<string, string> = {};
     for (const s of schools) {
-      const last = lastSupplier.get(`${productId}:${s.schoolId}`);
-      let best = -1;
-      let bestUsed = Infinity;
-      let bestRoom = -1;
-      // 1ª passada: quem tem folga e não é o último da escola
-      suppliers.forEach((sp, i) => {
-        if (i === -1) return;
-        const room = sp.quota - sp.used;
-        if (room >= s.quantity && sp.supplierId !== last) {
-          if (sp.used < bestUsed || (sp.used === bestUsed && room > bestRoom)) { best = i; bestUsed = sp.used; bestRoom = room; }
-        }
-      });
-      // 2ª passada: quem tem folga (mesmo sendo o último)
-      if (best === -1) {
-        suppliers.forEach((sp, i) => {
-          const room = sp.quota - sp.used;
-          if (room >= s.quantity) {
-            if (sp.used < bestUsed || (sp.used === bestUsed && room > bestRoom)) { best = i; bestUsed = sp.used; bestRoom = room; }
-          }
-        });
-      }
-      // 3ª passada: ninguém tem folga total — o de maior folga restante (escola entra inteira; cota estoura com aviso)
-      if (best === -1) {
-        suppliers.forEach((sp, i) => {
-          const room = sp.quota - sp.used;
-          if (room > bestRoom) { best = i; bestRoom = room; }
-        });
-        if (best >= 0) suppliers[best].over = true;
-      }
-      if (best === -1) best = 0; // salvaguarda (não deveria ocorrer: suppliers ≥ 1)
-      const sp = suppliers[best];
-      sp.used += s.quantity;
-      fits.push({ ...s, supplierKey: best, manual: false });
+      const last = lastSupplierAll.get(`${productId}:${s.schoolId}`);
+      if (last) lastSupplier[s.schoolId] = last;
     }
-
-    const total = schools.reduce((s, e) => s + e.quantity, 0);
-    const overflow = suppliers.reduce((s, sp) => s + Math.max(0, sp.used - sp.quota), 0);
     plans.push({
       productId, productName: product.name, unit: product.unit, total,
-      category: product.category, suppliers, schools: fits, overflow,
+      category: product.category, suppliers, schools, lastSupplier,
     });
   }
   return plans;
 }
 
-export interface ApplyFitPlan {
+export interface ApplyPlanItem {
   productId: string;
-  suppliers: { licitId: string; quota: number }[]; // cota final editada
-  schools: { schoolId: string; quantity: number; supplierId: string; manual: boolean }[];
+  suppliers: { licitId: string; pct: number }[]; // divisão em % definida na tela
 }
 
-// Confirma o plano editado: salva Fits, pedidos (REV) e guias de estocáveis
-export async function applyPlan(weekId: string, plans: ApplyFitPlan[], userName: string, userId: string): Promise<{ orders: number; guides: number }> {
+// Confirma o plano: valida os % (trava de saldo), refaz o encaixe com o mesmo
+// motor da tela, salva Fits, pedidos (REV) e guias de estocáveis do CD.
+export async function applyPlan(
+  weekId: string, plans: ApplyPlanItem[], userName: string, userId: string,
+): Promise<{ orders: number; guides: number }> {
   const week = await db.week.findUnique({ where: { id: weekId } });
   if (!week) throw new Error("Semana inexistente");
 
-  // TRAVA DURA: cota ≤ saldo licitado
+  // recalcula do banco — mesma fonte que alimentou a tela
+  const suggested = new Map((await suggestPlan(weekId)).map((p) => [p.productId, p]));
+  const fitsData: { productId: string; schoolId: string; quantity: number; supplierId: string }[] = [];
+
   for (const p of plans) {
-    for (const s of p.suppliers) {
-      const licit = await db.licitation.findUnique({ where: { id: s.licitId } });
-      if (!licit) continue;
-      if (s.quota > licit.balance + 0.001) {
-        throw new Error(`Cota (${s.quota}) acima do saldo licitado (${licit.balance}) — ajuste antes de confirmar`);
+    const plan = suggested.get(p.productId);
+    if (!plan) continue;
+    if (plan.suppliers.length === 0) continue; // sem licitação — não gera pedido
+
+    // pcts: normalizados para somar 100 (fornecedor único = 100 sempre)
+    let pcts: number[];
+    if (plan.suppliers.length === 1) {
+      pcts = [100];
+    } else {
+      const raw = plan.suppliers.map((s) => {
+        const found = p.suppliers.find((x) => x.licitId === s.licitId);
+        if (!found) throw new Error(`Fornecedor sem % definido para ${plan.productName}`);
+        if (!Number.isFinite(found.pct) || found.pct < -0.01 || found.pct > 100.01) {
+          throw new Error(`% inválido para ${plan.productName}`);
+        }
+        return found.pct;
+      });
+      const sum = raw.reduce((s, x) => s + x, 0);
+      if (Math.abs(sum - 100) > 0.5) {
+        throw new Error(`Os % de ${plan.productName} somam ${sum.toFixed(1)}% — precisa fechar 100%`);
       }
+      pcts = raw.map((x) => (x / sum) * 100);
+    }
+
+    // TRAVA DURA: % dentro do que o saldo de cada fornecedor permite
+    // (quando os saldos juntos cobrem o pedido)
+    const balances = plan.suppliers.map((s) => s.balance);
+    if (!isDeficit(balances, plan.total)) {
+      const ranges = pctRanges(balances, plan.total);
+      pcts.forEach((v, i) => {
+        if (v < ranges[i].min - 0.5 || v > ranges[i].max + 0.5) {
+          throw new Error(
+            `${plan.productName}: ${Math.round(v)}% está fora do que o saldo do fornecedor permite`,
+          );
+        }
+      });
+    }
+
+    // encaixe por escola inteira — mesma função que a tela usa para a prévia
+    const targets = pcts.map((v) => (v / 100) * plan.total);
+    const fit = fitSchools(
+      plan.schools, balances, targets,
+      plan.lastSupplier, plan.suppliers.map((s) => s.supplierId),
+    );
+    for (const [i, s] of plan.schools.entries()) {
+      fitsData.push({
+        productId: p.productId, schoolId: s.schoolId, quantity: s.quantity,
+        supplierId: plan.suppliers[fit.keys[i]].supplierId,
+      });
     }
   }
 
-  // Re-distribuição limpa o anterior (a semana ainda não despachou — garantido pela UI/rota)
+  // re-distribuição limpa o anterior (a semana ainda não despachou — garantido pela rota)
   await db.fit.deleteMany({ where: { weekId } });
-
-  for (const p of plans) {
-    for (const s of p.schools) {
-      if (!s.quantity || s.quantity <= 0) continue;
-      await db.fit.create({
-        data: { weekId, productId: p.productId, schoolId: s.schoolId, supplierId: s.supplierId, quantity: s.quantity, manual: s.manual },
-      });
-    }
+  for (const f of fitsData) {
+    if (f.quantity <= 0) continue;
+    await db.fit.create({
+      data: {
+        weekId, productId: f.productId, schoolId: f.schoolId,
+        supplierId: f.supplierId, quantity: f.quantity, manual: false,
+      },
+    });
   }
 
   // Pedidos por fornecedor — nova versão (REV)
