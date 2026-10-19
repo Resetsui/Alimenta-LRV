@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
-import { useApp, api, fmtBR, type ViewKey, type Me } from "@/store/app-store";
+import { useApp, api, fmtBR, dateOnly, type ViewKey, type Me } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
@@ -92,7 +92,7 @@ export function MainApp() {
         firstRun.current = false;
         // default: semana de consumo mais próxima (início >= hoje - 7d) senão a última
         const now = Date.now() - 7 * 86400000;
-        const cand = r.weeks.find((w) => new Date(w.startDate).getTime() >= now) ?? r.weeks[r.weeks.length - 1];
+        const cand = r.weeks.find((w) => dateOnly(w.startDate).getTime() >= now) ?? r.weeks[r.weeks.length - 1];
         if (cand && !activeWeekId) setWeek(cand.id, cand.label);
       }
     } catch (e) {
@@ -215,7 +215,7 @@ export function MainApp() {
                 )}
                 <ChevronDown className="w-4 h-4 text-muted-foreground" />
               </button>
-              <details id="week-dd" className="absolute top-11 left-0 z-30" onClose={() => void 0}>
+              <details id="week-dd" className="absolute top-11 left-0 z-30">
                 <summary className="hidden" />
                 <div className="w-80 max-h-[420px] overflow-y-auto thin-scroll rounded-xl border bg-popover shadow-lg p-1.5">
                   <div className="flex items-center gap-1 px-2 py-1.5 text-xs">

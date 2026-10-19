@@ -20,7 +20,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
   const b = await req.json() as { userId: string; schoolIds: string[] };
   if (!b?.userId || !Array.isArray(b.schoolIds)) {
     return NextResponse.json({ error: "userId e schoolIds[] obrigatórios" }, { status: 422 });

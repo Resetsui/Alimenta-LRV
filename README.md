@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.1
+# LRV Alimenta · v0.4
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -33,7 +33,9 @@ Substitui as 3 planilhas (controle, fornecedor e estocáveis do CD) por um fluxo
 ### 2. Conexão com o banco (a única configuração)
 
 1. No painel do Supabase do contratos, clique em **Connect** (ou Settings → Database)
-2. Abra **Connection Pooling** e copie a URI do pooler (host `...pooler.supabase.com`)
+2. Escolha **Session pooler** — não "Direct" (inacessível a partir do Codespace/Vercel no
+   plano gratuito — erro `ETIMEDOUT`) nem "Transaction pooler" (incompatível com os comandos
+   de preparação do banco). Copie a URI (host `...pooler.supabase.com`, porta `5432`)
 3. Crie o `.env` na raiz do Codespace — só duas coisas:
 
    ```bash
@@ -50,12 +52,21 @@ Substitui as 3 planilhas (controle, fornecedor e estocáveis do CD) por um fluxo
 
    > ⚠️ O final **`?schema=controle` é obrigatório** — é ele que aponta o sistema para o
    > espaço próprio dele. Sem ele, o banco recusa por segurança.
+   > No usuário, troque apenas `postgres` por `controle_app` — o sufixo
+   > `.zdfkxnbzhyykrpmlrebz` (depois do ponto) **deve continuar**.
    > E a URL do preview do Codespace é detectada automaticamente — nada mais a configurar.
 
 ### 3. Primeira execução
 
+> ⚠️ O Codespace **não vem com o `bun` instalado** — instale com uma linha (só uma vez,
+> ~10 segundos) antes de rodar os comandos:
+>
+> ```bash
+> curl -fsSL https://bun.sh/install | bash && source ~/.bashrc
+> ```
+
 ```bash
-bun install            # ou npm install
+bun install
 bun run db:push        # cria as tabelas no schema controle
 bun run seed           # popula com os dados reais (escolas, produtos, licitações, calendário)
 bun run dev            # abra o preview da porta 3000 no Codespace
@@ -86,10 +97,133 @@ bun run dev            # abra o preview da porta 3000 no Codespace
 | Erro | Causa | Solução |
 |---|---|---|
 | `permission denied for schema public` | faltou o `?schema=controle` no fim da URL | adicione e rode `bun run db:push` de novo |
-| `password authentication failed` | senha do `controle_app` errada | confira a senha (é a que você criou no passo 1) |
-| `ETIMEDOUT` / conexão recusada | URL de conexão direta (`db.zdfk...`) | use a URI do **Connection Pooling** (host `...pooler.supabase.com`) |
+| `password authentication failed` (P1000) | senha do `controle_app` não bate: digitada diferente no `.env`, ou contém símbolos que a URL não entende (`@ : / # % *` etc.) | redefina no SQL Editor: `alter role controle_app password '...'` usando **só letras, números e hífen** (16+); atualize o `.env` e rode `bun run db:push` de novo |
+| `ETIMEDOUT` / conexão recusada | URL de conexão direta (`db.zdfk...`) | use a URI do **Session pooler** (host `...pooler.supabase.com`) |
+
+**Dica — regravar a senha sem errar o formato** (elimina colchetes esquecidos, espaços,
+arquivo não salvo e edição do arquivo errado de uma vez). Cole a linha **inteira** e digite
+a senha quando ela pedir (fica oculta na tela):
+
+```bash
+read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*|DATABASE_URL=\"postgresql://controle_app.zdfkxnbzhyykrpmlrebz:${SENHA}@aws-1-sa-east-1.pooler.supabase.com:5432/postgres?schema=controle\"|" .env && echo "✓ linha DATABASE_URL regravada"
+```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.4 (patch — no Codespace, ~2 min)
+
+> A partir da v0.4 o envio é um **patch zip**: dentro dele só os arquivos que mudaram,
+> na mesma estrutura de pastas. Descompactar por cima substitui exatamente esses
+> arquivos e deixa o resto intacto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.4.zip` e descompacte **por cima** da raiz do projeto:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.4.zip
+   ```
+2. Rode **uma vez** o push do schema (a semana ganhou as colunas da 2ª digitação:
+   `quantity2`, `checkedBy`, `checkedAt`):
+   ```bash
+   bun run db:push
+   ```
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial
+> (serve para recomeçar do zero, não para atualizar).
+> O patch não mexe no `.env`, no banco e nos dados — só substitui código.
+
+## O que mudou na v0.4 (Lançamentos)
+
+- **Até 7 escolas na grade** ao mesmo tempo (era 6). O limite avisa quando chega: “Máximo
+  de 7 escolas ao mesmo tempo na grade”.
+- **Crosshair na digitação**: a linha do produto e a coluna da escola ativas ficam
+  destacadas, e a célula atual ganha um realce mais forte — dá para se localizar na
+  grade sem se perder, mesmo com 7 colunas.
+- **Relançamento (2ª digitação cega) no fluxo certo**: assim que você termina de lançar
+  uma escola e passa para outra, o sistema pergunta **“Relançar agora?”** — o pedido
+  ainda está fresco, a checagem dupla pede para digitar de novo **sem ver os valores da
+  1ª vez**, e o sistema compara os dois. Também dá para relançar depois, pelo botão
+  “2ª digitação” no cabeçalho da coluna da escola. Divergência não é erro: o sistema
+  mostra **1ª × 2ª** lado a lado e você escolhe o valor final (pode ser nenhum dos dois).
+  Editar a 1ª digitação depois de conferido devolve o item para “a conferir”.
+- **Fases das escolas** — configurável em Cadastros → Escolas: **Creche, Infantil,
+  Regular, Integral, Interior** (+ Produção para a padaria). O seletor de escolas agrupa
+  por fase com balões coloridos, e a grade da Conferência cria cabeçalhos por grupo.
+  As cores seguem a paleta do sistema, cada fase com o seu tom.
+- **Conferência · Todas as Escolas redesenhada**: cards de resumo no topo (escolas que
+  lançaram, itens lançados, estado da conferência cega, divergências) e a grade com o
+  estado de cada escola — “sem lançamento”, “lançada”, “conferida” — agrupada por fase.
+- **Bug do calendário do Painel corrigido** (“Nenhuma semana registrada nesta data” em
+  semanas que existiam): o casamento de datas era feito com hora/fuso; agora compara
+  **só a data**, no fuso do próprio banco — semanas deslocadas e meses navegáveis
+  casam sempre.
+- **Bug do “Fechar semana” corrigido**: fechar agora atualiza a página na hora — o botão
+  vira **“Ir para a distribuição”** e o fluxo segue; clicar em fechar de novo é recusado
+  pelo servidor (409) e o diálogo se auto-corrige, sem erro na tela.
+
+## Atualizando para a v0.3 (no Codespace, ~1 min)
+
+1. Faça upload do zip novo e descompacte **por cima** (substitui os arquivos, mantém o `.env`):
+   ```bash
+   unzip -o lrv-alimenta-v0.3.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> Sem mudança de banco nesta versão — **não precisa** de `bun run db:push` (rodar não faz mal: dirá "in sync").
+> Vindo da v0.1 (pulou a v0.2): rode `bun run db:push` uma vez (coluna `balanceTotal`).
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial
+> (serve para recomeçar do zero, não para atualizar).
+
+## O que mudou na v0.3 (Painel)
+
+- **Divergência de datas resolvida** (seletor dizia 27/10, calendário dizia 26/10): não eram
+  duas fontes — o calendário casava a semana pela segunda-feira exata, e a semana deslocada
+  para terça (recesso) ficava de fora, “sem registro”. Agora a semana é casada pela sua
+  posição real na grade: a deslocada aparece na linha certa, **clicável**, e o chip da
+  linha mostra o rótulo verdadeiro (“27/10”), idêntico ao seletor do topo. Semanas deslocadas
+  ganham um ícone e o dia do início real fica marcado na grade.
+- **Clicar para poder lançar**: antes só semanas já lançadas respondiam ao clique. Agora a
+  semana **em lançamento** abre o detalhe com o botão “Lançar / conferir” em destaque; e clicar
+  em semana sem registro mostra um aviso em vez de nada.
+- **Detalhe da semana com informação útil** — o coração desta versão. Os contadores agregados
+  (“APAE: 15 itens”) não diziam nada; agora, ao clicar numa semana, abre um painel com três
+  abas e **busca por nome, sem acento** (“melao” acha “Melão”):
+  - **Por escola**: o que a escola pediu, item por item, com quantidade e quem entrega cada
+    item (fornecedor ou CD) — escolas sem lançamento aparecem esmaecidas.
+  - **Por item**: o item com todas as escolas, quantidades e o fornecedor de cada uma —
+    “quem vai entregar o melão da Aquarela e quanto” em dois cliques. Sem distribuição
+    ainda, mostra “aguardando distribuição” em cada item.
+  - **Entregas**: **pedidos REV por fornecedor** (o que foi pedido a quem, com versão) e
+    **guias do CD por escola** com estado — pendentes primeiro, em destaque “a confirmar”
+    (a cobrar do fornecedor/CD), entregues conferidas.
+- A barra de progresso mostra quantas escolas já lançaram; ações contextuais no rodapé
+  (lançar, fechar, distribuir, guias) conforme o estado da semana.
+
+## O que mudou na v0.2
+
+- **Fechamento nunca mais no escuro** (corrige o bug relatado): ao fechar a semana, o sistema
+  lista **tudo** antes — itens acima do saldo (quanto falta), itens sem fornecedor com saldo e
+  escolas que não lançaram. O gestor confirma com os olhos abertos; não precisa reabrir para
+  procurar erro. Semana fechada/enviada virou **conferência somente leitura**.
+- **Lançamento multi-escola**: selecione até **6 escolas ao mesmo tempo** (chips com busca e
+  atalho "minhas escolas"); a grade vira uma tabela escolas × produtos com totais e saldo.
+  Enter/↓↑ navegamos entre produtos, ←→ entre escolas; a seleção fica salva por usuário.
+  Botões "Fechar semana" e "Ir para a distribuição" direto na tela.
+- **Painel calendário**: mês inteiro na tela, cada linha = uma semana clicável (cor por status,
+  hoje em destaque). Ao clicar: o que foi enviado **por escola**, **quem entrega** (fornecedores
+  com itens e escolas), progresso do lançamento e ações rápidas.
+- **Distribuição só de fornecedores**: estocáveis saíram da tela (vão direto nas guias do CD).
+  Cada fornecedor mostra **disponível (empenhado)** e **licitado**; cotas com **slider** além do
+  número; filtro **"só itens com mais de 1 fornecedor"** (fornecedor único vai direto, em
+  seção recolhida); encaixe manual oculto por padrão.
+- **Estoque CD**: barra de busca (nome/código/categoria) + filtro "só pendências".
+- **Relatórios por escola**: seletor "todas as escolas (comparativo)" ou escola específica em
+  qualquer período — tabela de consumo por escola (itens, quantidade, % e valor), clicável
+  para abrir o detalhe da escola; XLSX ganha aba "Por escola"; impressão A4 também.
+- **Impressos com identidade**: barra verde institucional, marca LRV Alimenta, cabeçalho
+  2 linhas, zebra sutil, tabelas mais compactas (cabem mais itens sem letra pequena),
+  numeração de folhas, guias com semana e modo denso automático para muitos itens.
 
 ---
 

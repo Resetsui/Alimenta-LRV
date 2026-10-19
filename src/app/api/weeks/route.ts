@@ -4,6 +4,7 @@ import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { fmtBR, pipelineDefaults, mondaysOf } from "@/lib/calendar";
 import { reserveWeek, releaseWeekReservations } from "@/lib/estoque";
+import { closeCheck } from "@/lib/fechamento";
 
 // /api/weeks — GET lista | PATCH editar datas | POST ações (close/reopen/prepareYear)
 export async function GET(req: Request) {
@@ -73,13 +74,22 @@ export async function POST(req: Request) {
   if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
 
   const body = await req.json() as {
-    action: string; weekId?: string; reason?: string; value?: number;
+    action: string; weekId?: string; reason?: string; value?: number; acknowledge?: boolean;
   };
 
   if (body.action === "close" && body.weekId) {
     const week = await db.week.findUnique({ where: { id: body.weekId } });
     if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
     if (week.status !== "ABERTA") return NextResponse.json({ error: "Semana não está aberta" }, { status: 409 });
+
+    // v0.2 — checagem pré-fechamento: nunca mais fecha no escuro.
+    // v0.4 — a tela de checagem também abre quando há escolas sem conferência
+    // cega (info azul), mesmo sem nenhum aviso vermelho.
+    const check = await closeCheck(week.id);
+    if (!body.acknowledge && (check.warnings > 0 || check.escolasNaoConferidas.length > 0)) {
+      return NextResponse.json({ requiresAck: true, check });
+    }
+
     const n = await reserveWeek(week.id, me.id);
     await db.week.update({
       where: { id: week.id },
@@ -87,9 +97,13 @@ export async function POST(req: Request) {
     });
     await sign({
       userId: me.id, userName: me.name, action: "FECHAR", entity: "semana", entityId: week.id,
-      detail: { reservas: n, label: `Semana ${fmtBR(week.startDate)}` },
+      detail: {
+        reservas: n, label: `Semana ${fmtBR(week.startDate)}`,
+        deficits: check.deficits.length, semLicitacao: check.semLicitacao.length,
+        escolasSemLancamento: check.escolasSemLancamento.length,
+      },
     });
-    return NextResponse.json({ ok: true, reservas: n });
+    return NextResponse.json({ ok: true, reservas: n, warnings: check.warnings });
   }
 
   if (body.action === "reopen" && body.weekId) {

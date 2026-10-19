@@ -84,6 +84,27 @@ export async function GET(req: Request) {
   const schools = schoolId ? await db.school.findMany({ where: { id: { in: [schoolId] } } }) : [];
   const school = schools[0] ?? null;
 
+  // v0.2 — comparativo por escola no período (para o modo "todas as escolas")
+  let bySchool: { schoolId: string; name: string; phase: string; itens: number; qty: number; value: number }[] = [];
+  if (!schoolId) {
+    const allSchools = await db.school.findMany({ orderBy: { name: "asc" } });
+    const schoolById = new Map(allSchools.map((s) => [s.id, s]));
+    const agg = new Map<string, { itens: number; qty: number; value: number }>();
+    for (const e of entries) {
+      const s = schoolById.get(e.schoolId);
+      if (!s) continue;
+      const cur = agg.get(e.schoolId) ?? { itens: 0, qty: 0, value: 0 };
+      cur.itens++;
+      cur.qty += e.quantity;
+      if (includeValue) cur.value += e.quantity * priceOf(e.productId, weekById.get(e.weekId)?.semester ?? 1);
+      agg.set(e.schoolId, cur);
+    }
+    bySchool = allSchools
+      .filter((s) => agg.has(s.id))
+      .map((s) => ({ schoolId: s.id, name: s.name, phase: s.phase, ...(agg.get(s.id)!) }))
+      .sort((a, b) => b.qty - a.qty);
+  }
+
   // resumo de período (todas as escolas) para o card do topo
   const totalEntries = entries.length;
   const totalQty = entries.reduce((s, e) => s + e.quantity, 0);
@@ -100,6 +121,7 @@ export async function GET(req: Request) {
     school,
     includeValue,
     rows,
+    bySchool,
     resumo: { entradas: totalEntries, quantidade: totalQty },
     valorTotal: includeValue ? rows.reduce((s, r) => s + r.value, 0) : null,
   });

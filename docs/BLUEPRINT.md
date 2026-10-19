@@ -65,6 +65,12 @@ entrega terça 27/10 (deslocada pelo recesso).
 Nenhuma semana consegue pedir o mesmo arroz duas vezes: a dedução nasce no fechamento.
 Entrada não sinalizada (recebimento no contratos) não existe para o sistema.
 
+**Fechamento com checagem (v0.2):** o `close` exige confirmação quando há avisos —
+déficits (estocável × disponível CD; fornecedor-direto × soma dos saldos empenhados),
+itens sem licitação ativa e escolas sem lançamento. A 1ª chamada devolve a lista;
+o admin confirma com os olhos abertos. Semana fechada/enviada fica em conferência
+**somente leitura** (não precisa reabrir para ver o que foi lançado).
+
 **Perecíveis (entregues pelo fornecedor na escola):** teto = **saldo empenhado do contrato**
 (unidades e R$, lidos dos empenhos ativos — o licitado é só o teto total, não libera pedir).
 A trava dura fica na distribuição: cota nunca passa do saldo empenhado daquele fornecedor.
@@ -77,6 +83,10 @@ O lançamento pode passar (vermelho + aviso) — o encaixe não.
    em **unidades** (`saldo_quantidade`) e em **R$** (`saldo_disponivel`), como o próprio contratos
    valida ao registrar pedido. Saldo zerado mostra o motivo: "aguardando empenho"
    (ainda há licitado) vs "contrato esgotado".
+2a. **Tela v0.2**: só perecíveis/fornecedores; cada fornecedor exibe **disponível (empenhado)**
+   e **teto licitado**; cotas com slider + número; filtro "só itens com 2+ fornecedores"
+   (default ligado — fornecedor único vai inteiro, em seção recolhida); encaixe manual
+   oculto por padrão (Collapsible).
 3. Encaixe por **escola inteira** (nunca quebra a escola em 2 fornecedores), **equilibrado + rodízio**:
    a escola que saiu com o fornecedor A na última semana sai com B agora (histórico real de encaixes).
 4. Prévia lado a lado; o admin troca 1 ou 2 de lado na mão; confirma.
@@ -95,10 +105,13 @@ Estocáveis não passam por fornecedor: todos saem do CD direto para a guia de d
 | **Estocista/CD** | confirma despacho físico na guia; entrada de estoque |
 | **Contratos** (sistema) | é **lido**: saldos empenhados (unid. e R$) e recebimentos → entrada de estoque |
 
-## 7. Mapa de telas (v0.1)
+## 7. Mapa de telas (v0.2)
 
-Painel · Lançamento (por escola + grade de conferência) · Distribuição · Impressos
-(pedidos por fornecedor + guias de despacho) · Estoque CD · Relatórios · Cadastros
+Painel (**calendário interativo**: mês com semanas clicáveis → sheet com envios por escola,
+quem entrega, progresso e ações) · Lançamento (**multi-escola até 6** + conferência
+somente leitura pós-fechamento) · Distribuição · Impressos
+(pedidos por fornecedor + guias de despacho) · Estoque CD (busca + só pendências) ·
+Relatórios (por escola/período — comparativo ou detalhe) · Cadastros
 (escolas, produtos, fornecedores, usuários, calendário) · Auditoria.
 
 Shell persistente: sidebar + topbar não recarregam; seletor **global de semana** no topo —
@@ -140,8 +153,11 @@ auto-save por item evita conflito de edição).
 
 ## 10. Lançamento contínuo (digitação)
 
-- Abre a escola → foco automático no 1º produto → digita → **Enter/seta-baixo** → próximo
-  → seta-cima volta → salva sozinho ao sair do campo (auto-save por item, atômico).
+- **Multi-escola (v0.2):** até 6 escolas selecionadas em chips (busca + "minhas escolas");
+  preferência salva por usuário (localStorage, por dispositivo); grade escolas × produtos
+  com TOTAL e saldo por linha.
+- Enter/seta-baixo = próximo produto; seta-cima volta; **←→ troca de escola** na mesma linha;
+  salva sozinho ao sair do campo (auto-save por item, atômico).
 - Acima do saldo: célula vermelha + toast "N itens acima do saldo — Ver". Deixa lançar;
   o déficit aparece no fechamento como "a cobrir com entrada futura".
 - Saldo visível ao lado de cada produto: estocável = disponível do CD; perecível = saldo empenhado.

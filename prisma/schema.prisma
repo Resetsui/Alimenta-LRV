@@ -146,7 +146,8 @@ model Licitation {
   licitName String? // nome do item na licitação/contrato (DE_PARA)
   price     Float    @default(0) // 1º semestre
   price2    Float? // 2º semestre
-  balance   Float    @default(0)
+  balance   Float    @default(0) // saldo DISPONÍVEL para pedir (empenhado) — a trava dura
+  balanceTotal Float? // teto LICITADO do contrato (referência; null = não informado)
   capacity  Float? // null = sem limite além do saldo
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
@@ -177,6 +178,9 @@ model WeekEntry {
   productId String
   product   Product  @relation(fields: [productId], references: [id])
   quantity  Float
+  quantity2 Float? // 2ª digitação (conferência cega) — null = item ainda não conferido; igual a quantity = conferido
+  checkedBy String? // quem fez a 2ª digitação
+  checkedAt DateTime?
   createdBy String
   updatedBy String?
   createdAt DateTime @default(now())

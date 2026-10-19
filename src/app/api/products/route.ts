@@ -28,7 +28,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
   const b = await req.json() as Record<string, unknown>;
   if (!b?.name || !b?.unit || !b?.category) return NextResponse.json({ error: "name, unit, category obrigatórios" }, { status: 422 });
   const p = await db.product.create({ data: b as never });
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   const me = await requireSession();
-  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
   const b = await req.json() as Record<string, unknown>;
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const { id, ...rest } = b as { id: string };

@@ -2,9 +2,17 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { stockLayers } from "@/lib/estoque";
+import { sign } from "@/lib/audit";
 
 // /api/entries — o lançamento (digitação contínua) e a grade de conferência
 // GET ?weekId[&schoolId][&matrix=1]
+//   matrix devolve cells (1ª digitação) + cells2 (2ª digitação cega) + checkMeta
+// POST — um item da 1ª digitação (auto-save): quantity 0 = apagar; editar zera a
+//        conferência daquele item (quantity2 = null — precisa conferir de novo)
+// POST { action: "check" }   — entrega da 2ª digitação cega de UMA escola (tudo de uma vez)
+// POST { action: "resolve" } — resolução das divergências (valor final por item)
+const NO_STORE = { "Cache-Control": "no-store" };
+
 export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
@@ -55,16 +63,26 @@ export async function GET(req: Request) {
   const weekEntries = await db.weekEntry.findMany({ where: { weekId } });
 
   if (matrix) {
-    // grade de conferência: todas as escolas lado a lado
+    // grade: todas as escolas lado a lado — 1ª e 2ª digitação + estado da conferência
     const schools = await db.school.findMany({ where: { active: true }, orderBy: { name: "asc" } });
     const cells: Record<string, Record<string, number>> = {};
+    const cells2: Record<string, Record<string, number>> = {};
+    const checkMeta: Record<string, { checkedAt: string | null; checkedBy: string | null }> = {};
+    for (const s of schools) checkMeta[s.id] = { checkedAt: null, checkedBy: null };
     for (const e of weekEntries) {
       (cells[e.schoolId] ??= {})[e.productId] = e.quantity;
+      if (e.quantity2 !== null && e.quantity2 !== undefined) {
+        (cells2[e.schoolId] ??= {})[e.productId] = e.quantity2;
+      }
+      const m = checkMeta[e.schoolId];
+      if (e.checkedAt && (!m.checkedAt || e.checkedAt > new Date(m.checkedAt))) {
+        checkMeta[e.schoolId] = { checkedAt: e.checkedAt.toISOString(), checkedBy: e.checkedBy };
+      }
     }
     return NextResponse.json({
-      week: { id: week.id, label: `Semana ${week.startDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}`, status: week.status },
-      products: productInfo, schools, cells,
-    });
+      week: { id: week.id, label: `Semana ${week.startDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" })}`, status: week.status },
+      products: productInfo, schools, cells, cells2, checkMeta,
+    }, { headers: NO_STORE });
   }
 
   if (schoolId) {
@@ -76,20 +94,148 @@ export async function GET(req: Request) {
     }
     const school = await db.school.findUnique({ where: { id: schoolId } });
     return NextResponse.json({
-      week: { id: week.id, label: `Semana ${week.startDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}`, status: week.status },
+      week: { id: week.id, label: `Semana ${week.startDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" })}`, status: week.status },
       school, products: productInfo, entries,
-    });
+    }, { headers: NO_STORE });
   }
 
-  return NextResponse.json({ products: productInfo, total: weekEntries.length });
+  return NextResponse.json({ products: productInfo, total: weekEntries.length }, { headers: NO_STORE });
 }
 
-// POST — upsert de UM item (auto-save ao sair do campo). quantity 0 = apagar.
+// POST — 1ª digitação (upsert de UM item) | check (2ª digitação cega) | resolve
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  const body = await req.json() as { weekId: string; schoolId: string; productId: string; quantity: number };
+  const body = await req.json() as {
+    action?: string; weekId?: string; schoolId?: string; productId?: string;
+    quantity?: number; values?: Record<string, number>; fixes?: { productId: string; final: number }[];
+  };
+
+  // ── 2ª digitação cega: entrega de UMA escola inteira ────────────────────────
+  if (body.action === "check" && body.weekId && body.schoolId && body.values) {
+    const week = await db.week.findUnique({ where: { id: body.weekId } });
+    if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
+    if (week.status !== "ABERTA") {
+      return NextResponse.json({ error: "Semana fechada — a conferência cega só acontece com a semana aberta" }, { status: 409 });
+    }
+    const school = await db.school.findUnique({ where: { id: body.schoolId } });
+    if (!school) return NextResponse.json({ error: "Escola inexistente" }, { status: 404 });
+
+    const rows = await db.weekEntry.findMany({ where: { weekId: body.weekId, schoolId: body.schoolId } });
+    const byProduct = new Map(rows.map((r) => [r.productId, r]));
+    const now = new Date();
+    const typed = Object.entries(body.values).filter(([, v]) => Number.isFinite(v) && v > 0) as [string, number][];
+
+    // meta de TODOS os produtos envolvidos (digitados + linhas existentes)
+    const allIds = [...new Set([...typed.map(([pid]) => pid), ...rows.map((r) => r.productId)])];
+    const known = allIds.length
+      ? await db.product.findMany({ where: { id: { in: allIds } }, select: { id: true, name: true, unit: true } })
+      : [];
+    const meta = new Map(known.map((p) => [p.id, p]));
+    const prodName = (pid: string) => meta.get(pid)?.name ?? "—";
+    const prodUnit = (pid: string) => meta.get(pid)?.unit ?? "";
+
+    if (typed.length > 0) {
+      // todo id envolvido precisa existir (digitados E linhas já gravadas)
+      const knownIds = new Set(known.map((p) => p.id));
+      if (allIds.some((id) => !knownIds.has(id))) {
+        return NextResponse.json({ error: "Produto inexistente na conferência" }, { status: 422 });
+      }
+
+      // itens digitados que NÃO existem na 1ª digitação → cria com quantity 0 (divergência "só na 2ª")
+      for (const [pid, v] of typed) {
+        if (!byProduct.has(pid)) {
+          const created = await db.weekEntry.create({
+            data: {
+              weekId: body.weekId, schoolId: body.schoolId, productId: pid,
+              quantity: 0, quantity2: v, checkedBy: me.name, checkedAt: now, createdBy: me.name,
+            },
+          });
+          byProduct.set(pid, created);
+        }
+      }
+      // resultado por item
+      const conferidos: { productId: string; name: string }[] = [];
+      const divergentes: { productId: string; name: string; unit: string; q1: number; q2: number }[] = [];
+      for (const [pid, v] of typed) {
+        const row = byProduct.get(pid)!;
+        if (Math.abs(row.quantity - v) < 0.001) {
+          conferidos.push({ productId: pid, name: prodName(pid) });
+          await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: v, checkedBy: me.name, checkedAt: now } });
+        } else {
+          divergentes.push({ productId: pid, name: prodName(pid), unit: prodUnit(pid), q1: row.quantity, q2: v });
+          await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: v, checkedBy: me.name, checkedAt: now } });
+        }
+      }
+      // itens da 1ª digitação que ficaram de fora da 2ª → volta a "não conferido"
+      const typedIds = new Set(typed.map(([pid]) => pid));
+      const faltaram: { productId: string; name: string; unit: string; q1: number }[] = [];
+      for (const row of rows) {
+        if (!typedIds.has(row.productId) && row.quantity > 0) {
+          faltaram.push({ productId: row.productId, name: prodName(row.productId), unit: prodUnit(row.productId), q1: row.quantity });
+          await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
+        } else if (!typedIds.has(row.productId) && row.quantity === 0) {
+          // resíduo de conferência antiga sem valor → limpa
+          await db.weekEntry.delete({ where: { id: row.id } }).catch(() => void 0);
+        }
+      }
+
+      await sign({
+        userId: me.id, userName: me.name, action: "CONFERIR", entity: "lancamento",
+        entityId: `${body.weekId}:${body.schoolId}`,
+        detail: { escola: school.name, conferidos: conferidos.length, divergentes: divergentes.length, faltaram: faltaram.length },
+      });
+      return NextResponse.json({ ok: true, conferidos: conferidos.length, divergentes, faltaram });
+    }
+
+    // nada digitado: zera a conferência da escola
+    for (const row of rows) {
+      await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
+    }
+    return NextResponse.json({ ok: true, conferidos: 0, divergentes: [], faltaram: [] });
+  }
+
+  // ── resolução das divergências: valor final por item ────────────────────────
+  if (body.action === "resolve" && body.weekId && body.schoolId && body.fixes) {
+    const week = await db.week.findUnique({ where: { id: body.weekId } });
+    if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
+    if (week.status !== "ABERTA") {
+      return NextResponse.json({ error: "Semana fechada — reabra para corrigir (ou use lançamento extra)" }, { status: 409 });
+    }
+    const school = await db.school.findUnique({ where: { id: body.schoolId } });
+    if (!school) return NextResponse.json({ error: "Escola inexistente" }, { status: 404 });
+
+    const now = new Date();
+    let applied = 0;
+    let removed = 0;
+    for (const f of body.fixes) {
+      const final = Number(f.final);
+      if (!Number.isFinite(final) || final < 0) continue;
+      const row = await db.weekEntry.findUnique({
+        where: { weekId_schoolId_productId: { weekId: body.weekId, schoolId: body.schoolId, productId: f.productId } },
+      });
+      if (!row) continue;
+      if (final === 0) {
+        await db.weekEntry.delete({ where: { id: row.id } });
+        removed++;
+      } else {
+        await db.weekEntry.update({
+          where: { id: row.id },
+          data: { quantity: final, quantity2: final, updatedBy: me.name, checkedBy: me.name, checkedAt: now },
+        });
+        applied++;
+      }
+    }
+    await sign({
+      userId: me.id, userName: me.name, action: "RESOLVER_CONFERENCIA", entity: "lancamento",
+      entityId: `${body.weekId}:${body.schoolId}`,
+      detail: { escola: school.name, aplicados: applied, removidos: removed },
+    });
+    return NextResponse.json({ ok: true, applied, removed });
+  }
+
+  // ── 1ª digitação: upsert de UM item (auto-save ao sair do campo) ───────────
   if (!body?.weekId || !body?.schoolId || !body?.productId) {
     return NextResponse.json({ error: "weekId, schoolId e productId obrigatórios" }, { status: 400 });
   }
@@ -110,9 +256,13 @@ export async function POST(req: Request) {
     where: { weekId_schoolId_productId: { weekId: body.weekId, schoolId: body.schoolId, productId: body.productId } },
   });
   if (existing) {
+    // editar a 1ª digitação invalida a conferência daquele item
     await db.weekEntry.update({
       where: { id: existing.id },
-      data: { quantity: q, updatedBy: me.name },
+      data: {
+        quantity: q, updatedBy: me.name,
+        ...(existing.quantity !== q ? { quantity2: null, checkedBy: null, checkedAt: null } : {}),
+      },
     });
   } else {
     await db.weekEntry.create({

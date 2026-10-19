@@ -8,15 +8,15 @@ import { sign } from "./audit";
 //   1. Escola NUNCA é quebrada em 2 fornecedores (encaixe por escola inteira)
 //   2. Rodízio: a escola que saiu com o fornecedor A na última semana sai com B
 //      (histórico real de Fits; nunca "a mesma escola sempre no mesmo")
-//   3. Cota por fornecedor = min(capacidade informada, saldo licitado) — TRAVA
-//      DURA no saldo do contrato: a cota nunca passa do saldo licitado
+//   3. Cota por fornecedor = min(capacidade informada, saldo empenhado disponível)
+//      — TRAVA DURA no saldo: a cota nunca passa do disponível para pedir
 //   4. Default equilibrado; admin ajusta cota/troca escola na prévia; confirma
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface FitPlanSchool { schoolId: string; schoolName: string; quantity: number; supplierKey: number; manual: boolean }
 export interface FitPlanSupplier {
   licitId: string; supplierId: string; supplierName: string; licitName: string | null;
-  unit: string; balance: number; capacity: number | null;
+  unit: string; balance: number; balanceTotal: number | null; capacity: number | null;
   quota: number; // cota efetiva (editável) — validada ≤ balance no servidor
   used: number; over: boolean;
 }
@@ -77,7 +77,8 @@ export async function suggestPlan(weekId: string): Promise<FitPlanProduct[]> {
       return {
         licitId: l.id, supplierId: l.supplierId, supplierName: l.supplier.name,
         licitName: l.licitName, unit: product.unit, balance: l.balance,
-        capacity: l.capacity, quota: Number.isFinite(quota) ? quota : l.balance,
+        balanceTotal: l.balanceTotal, capacity: l.capacity,
+        quota: Number.isFinite(quota) ? quota : l.balance,
         used: 0, over: false,
       };
     });

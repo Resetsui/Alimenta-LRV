@@ -99,9 +99,18 @@ async function main() {
   const schoolRows: { name: string; phase: string; studentsPartial: number; studentsIntegral: number; totalStudents: number; mealsPerDay: number; route: string }[] =
     rawSchools.map((e, i) => {
       const name = e.nome.trim();
+      // v0.4 — fases reais da rede: Creche · Infantil · Regular · Integral · Interior (+ Produção)
       const phase = /^padaria/i.test(name)
         ? "PRODUCAO"
-        : /^(apae|creche|cei|pré)/i.test(name) ? "INFANTIL" : "FUNDAMENTAL";
+        : /^creche/i.test(name)
+          ? "CRECHE"
+          : /^(cei|pré|pre|apae)/i.test(name)
+            ? "INFANTIL"
+            : /integral/i.test(name)
+              ? "INTEGRAL"
+              : /interior/i.test(name)
+                ? "INTERIOR"
+                : "REGULAR";
       return {
         name,
         phase,
@@ -112,7 +121,8 @@ async function main() {
         route: phase === "PRODUCAO" ? (null as unknown as string) : i % 2 === 0 ? "A" : "B",
       };
     });
-  const schools = [];
+  type School = Awaited<ReturnType<typeof db.school.create>>;
+  const schools: School[] = [];
   for (const s of schoolRows) {
     schools.push(await db.school.create({ data: { ...s, route: s.route ?? null, isProduction: s.phase === "PRODUCAO" } }));
   }
@@ -220,6 +230,7 @@ async function main() {
           price: ref.price > 0 ? ref.price : Math.round(between(`p:${pname}`, 300, 900)) / 100,
           price2: ref.price2 > 0 ? ref.price2 : null,
           balance,
+          balanceTotal: Math.round(balance * (1.4 + between(`t:${pname}`, 0, 8) / 10)), // teto licitado demo (real virá do contratos)
           capacity: Math.round((balance * 0.65) / 50) * 50,
         },
       });

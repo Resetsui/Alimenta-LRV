@@ -46,9 +46,12 @@ export const useApp = create<AppState>((set) => ({
   bumpWeeks: () => set((s) => ({ weeksRev: s.weeksRev + 1 })),
 }));
 
-// fetch com erro padronizado
+// fetch com erro padronizado — cache:"no-store" garante que atualizações de
+// estado (ex.: fechar semana) sempre reflictam na hora, mesmo atrás do proxy
+// do Codespace
 export async function api<T = unknown>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    cache: "no-store",
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
@@ -57,8 +60,22 @@ export async function api<T = unknown>(url: string, init?: RequestInit): Promise
   return data as T;
 }
 
+// Datas do banco chegaram como ISO UTC ("2026-10-26T00:00:00.000Z"). Campos
+// "data de calendário" (startDate, endDate, deliveryDate…) são armazenados à
+// meia-noite UTC e devem ser lidos como data pura — nunca converter para o fuso
+// do navegador, senão no Brasil a semana 26/10 vira 25/10 e não casa com a linha
+// do calendário (bug v0.3: "nenhuma semana registrada nesta data").
+export const dateOnly = (v: string | Date): Date => {
+  if (v instanceof Date) return new Date(v.getFullYear(), v.getMonth(), v.getDate());
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const d = new Date(v);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+};
+
 export const fmtBR = (dt: Date | string): string => {
-  const d = typeof dt === "string" ? new Date(dt) : dt;
+  // string "data pura" (meia-noite UTC) → calendário; timestamp → data local
+  const d = typeof dt === "string" ? (/T00:00:00/.test(dt) ? dateOnly(dt) : new Date(dt)) : dt;
   return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
 

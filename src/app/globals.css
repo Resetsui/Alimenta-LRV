@@ -148,20 +148,41 @@
 
 /* ─────────────────────────────────────────────────────────────────────────────
    IMPRESSÃO A4 — pedidos por fornecedor e guias de despacho (2 vias)
+   Identidade: barra verde (#177245), cabeçalho institucional, zebra sutil
    ───────────────────────────────────────────────────────────────────────────── */
 @media print {
-  @page { size: A4; margin: 8mm; }
+  @page { size: A4; margin: 9mm 8mm; }
   html, body { background: #fff !important; color: #000 !important; }
   .no-print { display: none !important; }
   .print-doc { display: block !important; position: absolute; inset: 0; margin: 0; padding: 0; background: #fff; color: #000; }
   .print-doc * { color: #000 !important; border-color: #999 !important; }
   .print-only { display: block !important; }
-  .cut-line { border-top: 1px dashed #666; margin: 6mm 0; position: relative; }
+
+  /* barra de identidade verde no topo do documento */
+  .print-doc .brand-bar { border-top: 3.5pt solid #177245 !important; margin: 0 -8mm 3mm; padding: 0 8mm; }
+  .print-doc .brand-bar .brand-mark {
+    display: inline-block; background: #177245 !important; color: #fff !important;
+    font-weight: 700; font-size: 8pt; letter-spacing: 0.5px; padding: 1.5pt 6pt; border-radius: 2pt;
+  }
+  .print-doc .brand-bar .brand-mark * { color: #fff !important; }
+
+  .cut-line { border-top: 1px dashed #666; margin: 5mm 0; position: relative; }
   .cut-line::after { content: "✂ corte aqui"; position: absolute; right: 0; top: -9px; font-size: 8pt; color: #666 !important; background: #fff; padding: 0 4px; }
-  table.print-table { width: 100%; border-collapse: collapse; font-size: 10pt; }
-  table.print-table th, table.print-table td { border: 1px solid #999; padding: 3px 5px; }
-  table.print-table th { background: #eee !important; text-align: left; }
+
+  /* tabela compacta: mais itens na folha sem apertar demais */
+  table.print-table { width: 100%; border-collapse: collapse; font-size: 8.6pt; }
+  table.print-table th, table.print-table td { border: 1px solid #999; padding: 2.5px 4px; }
+  table.print-table th { background: #ececec !important; text-align: left; font-size: 8.2pt; text-transform: uppercase; letter-spacing: 0.3px; }
+  table.print-table tbody tr:nth-child(even) td { background: #f6f6f6 !important; }
+  table.print-table td.t-strong { font-weight: 700; }
+  table.print-table tr.t-total td { background: #e8e8e8 !important; font-weight: 700; }
+
+  /* guias com muitos itens: encolhe um degrau para caber as 2 vias */
+  .print-doc .dense table.print-table { font-size: 7.8pt; }
+  .print-doc .dense table.print-table th, .print-doc .dense table.print-table td { padding: 2px 3px; }
+
   .print-doc .page-break { break-before: page; }
+  .print-doc .page-foot { display: flex; justify-content: space-between; font-size: 7.5pt; color: #555 !important; margin-top: 3mm; }
 }
 
 /* fora do print, o documento fica oculto */

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, useApp, fmtBR } from "@/store/app-store";
+import { api, useApp, fmtBR, dateOnly } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -114,9 +115,13 @@ function EscolasTab() {
                   {s.isProduction && <Badge variant="outline" className="ml-2 h-4 text-[10px]">produção</Badge>}
                   {!s.active && <Badge variant="outline" className="ml-2 h-4 text-[10px]">inativa</Badge>}
                 </div>
-                <div className="text-xs text-muted-foreground">
-                  {s.phase === "INFANTIL" ? "infantil" : s.phase === "PRODUCAO" ? "padaria" : "fundamental"} · rota {s.route ?? "—"} · {s.totalStudents} alunos · {s.mealsPerDay} ref/dia
-                  {s.contactName && ` · ${s.contactName}`}
+                <div className="text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap">
+                  <span className={cn("inline-flex items-center gap-1 px-1.5 rounded", phaseOf(s.phase).chip, "py-0.5")}>
+                    <span className={cn("w-1.5 h-1.5 rounded-full", phaseOf(s.phase).dot)} />
+                    {phaseOf(s.phase).label}
+                  </span>
+                  <span>· rota {s.route ?? "—"} · {s.totalStudents} alunos · {s.mealsPerDay} ref/dia</span>
+                  {s.contactName && <span>· {s.contactName}</span>}
                 </div>
               </div>
               <Switch checked={s.active} onCheckedChange={(v) => { setForm(s); setEdit(s); setTimeout(async () => { await api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: s.id, active: v }) }); load(); }, 0); }} />
@@ -132,13 +137,18 @@ function EscolasTab() {
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2 space-y-1.5"><Label>Nome</Label><Input value={form.name ?? ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
             <div className="space-y-1.5">
-              <Label>Fase</Label>
-              <Select value={form.phase ?? "FUNDAMENTAL"} onValueChange={(v) => setForm((f) => ({ ...f, phase: v }))}>
+              <Label>Fase (grupo na grade e cor do balão)</Label>
+              <Select value={form.phase ?? "REGULAR"} onValueChange={(v) => setForm((f) => ({ ...f, phase: v }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="INFANTIL">Infantil</SelectItem>
-                  <SelectItem value="FUNDAMENTAL">Fundamental</SelectItem>
-                  <SelectItem value="PRODUCAO">Produção (padaria)</SelectItem>
+                  {PHASE_ORDER.map((k) => (
+                    <SelectItem key={k} value={k}>
+                      <span className="flex items-center gap-2">
+                        <span className={cn("w-2 h-2 rounded-full", PHASES[k].dot)} />
+                        {PHASES[k].label}
+                      </span>
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -190,7 +200,7 @@ function ProdutosTab() {
   const save = async () => {
     if (!edit) return;
     try {
-      await api("/api/products", { method: "PATCH", body: JSON.stringify({ id: edit.id, ...form, id: undefined, move: undefined }) });
+      await api("/api/products", { method: "PATCH", body: JSON.stringify({ ...form, id: edit.id }) });
       toast.success("Produto atualizado");
       setEdit(null);
       load();
@@ -275,7 +285,7 @@ function ProdutosTab() {
 // ─── FORNECEDORES ────────────────────────────────────────────────────────────
 function FornecedoresTab() {
   const [suppliers, setSuppliers] = useState<Supplier[] | null>(null);
-  const [editLicit, setEditLicit] = useState<Supplier["licitations"][number] | null>(null);
+  const [editLicit, setEditLicit] = useState<(Supplier["licitations"][number] & { supplier: string }) | null>(null);
   const [form, setForm] = useState<Record<string, unknown>>({});
   const [newOpen, setNewOpen] = useState(false);
   const [newSup, setNewSup] = useState({ name: "", isAF: false });
@@ -329,7 +339,7 @@ function FornecedoresTab() {
                 {s.licitations.map((l) => (
                   <button
                     key={l.id}
-                    onClick={() => { setEditLicit(l); setForm({ balance: l.balance, capacity: l.capacity, price: l.price, price2: l.price2, licitName: l.licitName, active: l.active }); }}
+                    onClick={() => { setEditLicit({ ...l, supplier: s.name }); setForm({ balance: l.balance, capacity: l.capacity, price: l.price, price2: l.price2, licitName: l.licitName, active: l.active }); }}
                     className={cn("w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent/50", !l.active && "opacity-50")}
                   >
                     <span className="flex-1 truncate text-xs font-medium">{l.product}</span>
@@ -579,7 +589,7 @@ function CalendarioTab() {
   };
 
   if (!weeks) return <Loading />;
-  const bySemester = [1, 2].map((sem) => ({ sem, list: weeks.filter((w) => (new Date(w.startDate).getMonth() + 1 <= 7 ? 1 : 2) === sem) }));
+  const bySemester = [1, 2].map((sem) => ({ sem, list: weeks.filter((w) => (dateOnly(w.startDate).getMonth() + 1 <= 7 ? 1 : 2) === sem) }));
 
   return (
     <>

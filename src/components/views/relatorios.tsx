@@ -9,8 +9,9 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileBarChart, LoaderCircle, FileSpreadsheet, Printer } from "lucide-react";
+import { FileBarChart, LoaderCircle, FileSpreadsheet, Printer, School, LayoutGrid } from "lucide-react";
 
 interface Row {
   productId: string; name: string; unit: string; category: string; origin: string;
@@ -18,23 +19,26 @@ interface Row {
   byWeek: { weekId: string; label: string; qty: number }[];
   total: number; value: number;
 }
+interface SchoolRow { schoolId: string; name: string; phase: string; itens: number; qty: number; value: number }
 interface ReportData {
   type: string; year: number; month: number; semester: number;
   period: { label: string; semanas: number };
   includeValue: boolean;
   rows: Row[];
+  bySchool: SchoolRow[];
   resumo: { entradas: number; quantidade: number };
   valorTotal: number | null;
 }
 
 const MESES = ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+const ALL = "__all__";
 
 export function RelatoriosView() {
-  const [type, setType] = useState<"month" | "semester" | "year" | "school">("month");
+  const [type, setType] = useState<"month" | "semester" | "year">("month");
   const [year, setYear] = useState(new Date().getFullYear());
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [semester, setSemester] = useState(1);
-  const [schoolId, setSchoolId] = useState("");
+  const [schoolId, setSchoolId] = useState(ALL);
   const [schools, setSchools] = useState<{ id: string; name: string }[]>([]);
   const [value, setValue] = useState(false);
   const [data, setData] = useState<ReportData | null>(null);
@@ -47,15 +51,15 @@ export function RelatoriosView() {
   const load = async () => {
     setLoading(true);
     try {
-      const q = new URLSearchParams({ type, year: String(year), value: value ? "1" : "0" });
-      if (type === "month") q.set("month", String(month));
-      if (type === "semester") q.set("semester", String(semester));
-      if (type === "school" && schoolId) q.set("schoolId", schoolId);
+      const q = new URLSearchParams({ type: schoolId === ALL ? type : "school", year: String(year), value: value ? "1" : "0" });
+      if (schoolId === ALL && type === "month") q.set("month", String(month));
+      if (schoolId === ALL && type === "semester") q.set("semester", String(semester));
+      if (schoolId !== ALL) q.set("schoolId", schoolId);
       const r = await api<ReportData>(`/api/reports?${q}`);
       setData(r);
     } catch (e) { toast.error((e as Error).message); } finally { setLoading(false); }
   };
-  useEffect(() => { if (type !== "school" || schoolId) load(); }, [type, year, month, semester, schoolId, value]);
+  useEffect(() => { load(); }, [type, year, month, semester, schoolId, value]);
 
   const exportXlsx = async () => {
     if (!data) return;
@@ -74,7 +78,16 @@ export function RelatoriosView() {
     ];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Resumo");
+    XLSX.utils.book_append_sheet(wb, ws, "Por produto");
+    if (data.bySchool.length > 0) {
+      const ws2 = XLSX.utils.aoa_to_sheet([
+        [`Consumo por escola — ${data.period.label}`],
+        [],
+        ["Escola", "Itens lançados", "Quantidade total", ...(value ? ["Valor estimado"] : [])],
+        ...data.bySchool.map((s) => [s.name, s.itens, s.qty, ...(value ? [Number(s.value.toFixed(2))] : [])]),
+      ]);
+      XLSX.utils.book_append_sheet(wb, ws2, "Por escola");
+    }
     XLSX.writeFile(wb, `lrv-alimenta-${data.period.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.xlsx`);
     toast.success("XLSX exportado");
   };
@@ -91,7 +104,9 @@ export function RelatoriosView() {
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[220px]">
             <h1 className="text-2xl font-bold tracking-tight">Relatórios</h1>
-            <p className="text-sm text-muted-foreground mt-0.5">Quantidades por junção de dados — nunca por posição de linha. Export XLSX e impressão A4.</p>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              Quanto cada escola consumiu — por mês, semestre, ano ou escola específica. XLSX e A4.
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <Switch id="val" checked={value} onCheckedChange={setValue} />
@@ -111,7 +126,6 @@ export function RelatoriosView() {
               <TabsTrigger value="month">Mensal</TabsTrigger>
               <TabsTrigger value="semester">Semestral</TabsTrigger>
               <TabsTrigger value="year">Anual</TabsTrigger>
-              <TabsTrigger value="school">Por escola</TabsTrigger>
             </TabsList>
           </Tabs>
           <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
@@ -137,14 +151,16 @@ export function RelatoriosView() {
               </SelectContent>
             </Select>
           )}
-          {type === "school" && (
-            <Select value={schoolId} onValueChange={setSchoolId}>
-              <SelectTrigger className="w-56 h-9"><SelectValue placeholder="Escolher escola" /></SelectTrigger>
-              <SelectContent className="max-h-72">
-                {schools.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          )}
+          <div className="h-6 w-px bg-border mx-1 hidden sm:block" />
+          <Select value={schoolId} onValueChange={setSchoolId}>
+            <SelectTrigger className="w-60 h-9"><SelectValue /></SelectTrigger>
+            <SelectContent className="max-h-72">
+              <SelectItem value={ALL}>
+                <span className="flex items-center gap-1.5"><LayoutGrid className="w-3.5 h-3.5" /> Todas as escolas (comparativo)</span>
+              </SelectItem>
+              {schools.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
 
         {loading && <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>}
@@ -174,8 +190,72 @@ export function RelatoriosView() {
               )}
             </div>
 
+            {/* comparativo por escola — modo "todas" */}
+            {schoolId === ALL && data.bySchool.length > 0 && (
+              <Card>
+                <CardContent className="p-0">
+                  <div className="flex items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
+                    <School className="w-4 h-4 text-primary" />
+                    <span className="text-sm font-semibold">Consumo por escola</span>
+                    <span className="text-xs text-muted-foreground ml-auto">
+                      {data.bySchool.length} escolas · clique numa linha para ver só ela
+                    </span>
+                  </div>
+                  <div className="overflow-auto thin-scroll max-h-80">
+                    <table className="text-sm tabular-nums w-full" style={{ minWidth: 480 }}>
+                      <thead className="sticky top-0 bg-muted">
+                        <tr className="text-xs uppercase tracking-wide text-muted-foreground">
+                          <th className="text-left px-3 py-2">#</th>
+                          <th className="text-left px-3 py-2">Escola</th>
+                          <th className="text-right px-3 py-2">Itens</th>
+                          <th className="text-right px-3 py-2">Quantidade</th>
+                          {value && <th className="text-right px-3 py-2">Valor est.</th>}
+                          <th className="text-right px-3 py-2 bg-primary/10">%</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.bySchool.map((s, i) => {
+                          const pct = data.resumo.quantidade > 0 ? (s.qty / data.resumo.quantidade) * 100 : 0;
+                          return (
+                            <tr
+                              key={s.schoolId}
+                              onClick={() => setSchoolId(s.schoolId)}
+                              className="border-b hover:bg-accent/50 cursor-pointer"
+                              title={`Ver relatório detalhado de ${s.name}`}
+                            >
+                              <td className="px-3 py-1.5 text-xs text-muted-foreground">{i + 1}</td>
+                              <td className="px-3 py-1.5 font-medium">
+                                {s.name}
+                                {s.phase === "PRODUCAO" && <Badge className="ml-1.5 h-4 px-1 text-[9px] bg-muted text-muted-foreground" variant="secondary">produção</Badge>}
+                              </td>
+                              <td className="px-3 py-1.5 text-right text-muted-foreground">{s.itens}</td>
+                              <td className="px-3 py-1.5 text-right font-semibold">{fmtQty(s.qty)}</td>
+                              {value && <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney(s.value)}</td>}
+                              <td className="px-3 py-1.5 text-right bg-primary/5 font-semibold">{pct.toFixed(1)}%</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* por produto × semana */}
             <Card>
               <CardContent className="p-0">
+                <div className="flex items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
+                  <LayoutGrid className="w-4 h-4 text-muted-foreground" />
+                  <span className="text-sm font-semibold">
+                    Por produto — {schoolId === ALL ? "todas as escolas" : "escola selecionada"}
+                  </span>
+                  {schoolId !== ALL && (
+                    <Button size="sm" variant="ghost" className="h-7 ml-auto text-xs" onClick={() => setSchoolId(ALL)}>
+                      ← voltar para todas
+                    </Button>
+                  )}
+                </div>
                 <div className="overflow-auto thin-scroll max-h-[62vh]">
                   <table className="text-sm tabular-nums" style={{ minWidth: 240 + (data.rows[0]?.byWeek.length ?? 0) * 90 }}>
                     <thead className="sticky top-0 bg-muted z-10">
@@ -190,8 +270,8 @@ export function RelatoriosView() {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.rows.map((r) => (
-                        <tr key={r.productId} className="border-b">
+                      {data.rows.map((r, i) => (
+                        <tr key={r.productId} className={cn("border-b", i % 2 === 1 && "bg-muted/20")}>
                           <td className="px-3 py-1.5 sticky left-0 bg-card z-10 font-medium">
                             {r.name}
                             <span className={cn("ml-1.5 text-[10px] rounded px-1 py-px",
@@ -234,6 +314,32 @@ export function RelatoriosView() {
               </div>
               <div style={{ textAlign: "right", fontWeight: 700, fontSize: "13pt" }}>{data.period.label}</div>
             </div>
+            {schoolId === ALL && data.bySchool.length > 0 && (
+              <>
+                <div style={{ fontWeight: 700, fontSize: "10pt", margin: "4mm 0 2mm" }}>Consumo por escola</div>
+                <table className="print-table">
+                  <thead>
+                    <tr>
+                      <th>Escola</th>
+                      <th style={{ textAlign: "right" }}>Itens</th>
+                      <th style={{ textAlign: "right" }}>Quantidade</th>
+                      {value && <th style={{ textAlign: "right" }}>Valor est.</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.bySchool.map((s) => (
+                      <tr key={s.schoolId}>
+                        <td>{s.name}</td>
+                        <td style={{ textAlign: "right" }}>{s.itens}</td>
+                        <td style={{ textAlign: "right" }}>{fmtQty(s.qty)}</td>
+                        {value && <td style={{ textAlign: "right" }}>{fmtMoney(s.value)}</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+            <div style={{ fontWeight: 700, fontSize: "10pt", margin: "5mm 0 2mm" }}>Por produto</div>
             <table className="print-table">
               <thead>
                 <tr>

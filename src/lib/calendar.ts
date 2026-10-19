@@ -12,7 +12,13 @@ export const WEEK_LABEL = (start: Date): string =>
   `Semana ${fmtBR(start)}`;
 
 export function fmtBR(dt: Date): string {
-  return `${String(dt.getDate()).padStart(2, "0")}/${String(dt.getMonth() + 1).padStart(2, "0")}`;
+  // datas "puras" (startDate, deliveryDate…) são gravadas à meia-noite UTC —
+  // ler pela data UTC evita o erro de dia-anterior quando o servidor roda em
+  // outro fuso; timestamps (17h, generatedAt…) usam a data local do servidor.
+  const pureDate = dt.getTime() % 86400000 === 0;
+  const d = pureDate ? dt.getUTCDate() : dt.getDate();
+  const m = pureDate ? dt.getUTCMonth() + 1 : dt.getMonth() + 1;
+  return `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
 }
 
 export function fmtBRFull(dt: Date): string {

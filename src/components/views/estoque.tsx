@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Boxes, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info } from "lucide-react";
+import { AlertTriangle, Boxes, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search } from "lucide-react";
 
 interface StockRow {
   id: string; name: string; unit: string; category: string; licitCode: string | null;
@@ -34,9 +34,11 @@ const TYPE_CLS: Record<string, string> = {
 
 export function EstoqueView() {
   const [data, setData] = useState<{ products: StockRow[]; movements: Movement[] } | null>(null);
-  const [dlg, setDlg] = useState<null | { type: "ENTRADA" | "INVENTARIO" | "PERDA" | "BAIXA" | "DEVOLUCAO" }>(null);
+  const [dlg, setDlg] = useState<null | "ENTRADA" | "INVENTARIO" | "PERDA" | "BAIXA" | "DEVOLUCAO">(null);
   const [form, setForm] = useState({ productId: "", quantity: "", nf: "", note: "" });
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [soPendentes, setSoPendentes] = useState(false);
 
   const load = async () => {
     try { setData(await api("/api/stock")); }
@@ -44,7 +46,7 @@ export function EstoqueView() {
   };
   useEffect(() => { load(); }, []);
 
-  const openDlg = (type: typeof dlg extends null ? never : NonNullable<typeof dlg>) => {
+  const openDlg = (type: NonNullable<typeof dlg>) => {
     setForm({ productId: "", quantity: "", nf: "", note: "" });
     setDlg(type);
   };
@@ -73,6 +75,15 @@ export function EstoqueView() {
   const totalDisp = data.products.reduce((s, p) => s + p.available, 0);
   const negativos = data.products.filter((p) => p.available <= 0);
 
+  // filtro: busca por nome/código/categoria + alternador "só pendências"
+  const term = search.trim().toLowerCase();
+  const visibleProducts = data.products.filter((p) => {
+    const hit = !term || p.name.toLowerCase().includes(term)
+      || (p.licitCode ?? "").toLowerCase().includes(term)
+      || p.category.toLowerCase().includes(term);
+    return hit && (!soPendentes || p.available <= 0);
+  });
+
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
       <div className="flex flex-wrap items-end gap-3">
@@ -100,6 +111,30 @@ export function EstoqueView() {
 
       <Card>
         <CardContent className="p-0">
+          {/* busca + filtro */}
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-b bg-muted/30">
+            <div className="relative flex-1 min-w-48">
+              <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={search} onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar item por nome, código ou categoria…"
+                className="pl-8 h-9"
+              />
+            </div>
+            <button
+              onClick={() => setSoPendentes((v) => !v)}
+              className={cn(
+                "h-9 px-3 rounded-lg border text-xs font-semibold transition-colors flex items-center gap-1.5",
+                soPendentes ? "bg-destructive text-destructive-foreground border-destructive" : "hover:bg-accent"
+              )}
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              só pendências {negativos.length > 0 ? `(${negativos.length})` : ""}
+            </button>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {visibleProducts.length} de {data.products.length} itens
+            </span>
+          </div>
           <div className="grid grid-cols-3 divide-x border-b text-center">
             <div className="py-3">
               <div className="text-xs text-muted-foreground">a despachar (comprometido)</div>
@@ -127,10 +162,11 @@ export function EstoqueView() {
                 </tr>
               </thead>
               <tbody>
-                {data.products.map((p) => (
+                {visibleProducts.map((p) => (
                   <tr key={p.id} className="border-b hover:bg-muted/40">
                     <td className="px-3 py-1.5 font-medium">
                       {p.name} <span className="text-xs text-muted-foreground font-normal">{p.unit}</span>
+                      <span className="block text-[10px] text-muted-foreground font-normal">{p.category}</span>
                     </td>
                     <td className="px-2 py-1.5 text-xs text-muted-foreground">{p.licitCode ?? "—"}</td>
                     <td className="px-3 py-1.5 text-right">{fmtQty(p.physical)}</td>
@@ -141,6 +177,11 @@ export function EstoqueView() {
                     </td>
                   </tr>
                 ))}
+                {visibleProducts.length === 0 && (
+                  <tr><td colSpan={6} className="p-8 text-center text-sm text-muted-foreground">
+                    Nenhum item encontrado{term ? ` para “${search.trim()}”` : ""}.
+                  </td></tr>
+                )}
               </tbody>
             </table>
           </div>

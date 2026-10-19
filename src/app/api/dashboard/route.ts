@@ -3,24 +3,192 @@ import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
 
-// Painel inicial — semanas vivas + pendências + semáforo contratos
-export async function GET() {
+// Painel inicial — todas as semanas + pendências + semáforo contratos
+// ?weekId= → detalhe da semana para o calendário:
+//   progresso, por escola (itens reais + quem entrega), por item (escolas +
+//   fornecedor de cada uma), guias CD por escola com estado e pedidos REV.
+export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
+  const url = new URL(req.url);
+  const detailId = url.searchParams.get("weekId");
+  if (detailId) {
+    const week = await db.week.findUnique({ where: { id: detailId } });
+    if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
+
+    const entries = await db.weekEntry.findMany({
+      where: { weekId: detailId },
+      include: {
+        school: { select: { id: true, name: true, phase: true } },
+        product: { select: { id: true, name: true, unit: true, isStockable: true } },
+      },
+    });
+    const schools = await db.school.findMany({ where: { active: true }, orderBy: { name: "asc" } });
+
+    // distribuição (quando já feita): fornecedor designado por item × escola
+    const fits = await db.fit.findMany({
+      where: { weekId: detailId },
+      include: {
+        supplier: { select: { name: true, isAF: true } },
+        product: { select: { name: true, unit: true } },
+        school: { select: { name: true } },
+      },
+    });
+    const fitSupplier = new Map<string, string>(); // "productId|schoolId" → fornecedor
+    for (const f of fits) fitSupplier.set(`${f.productId}|${f.schoolId}`, f.supplier.name);
+
+    // por escola — o que a escola pediu, item a item, com quem entrega
+    type SchoolOut = {
+      schoolId: string; name: string; phase: string; itens: number; qty: number;
+      items: { product: string; qty: number; unit: string; supplier: string | null; cd: boolean }[];
+    };
+    const bySchool = new Map<string, SchoolOut>();
+    for (const s of schools) {
+      bySchool.set(s.id, { schoolId: s.id, name: s.name, phase: s.phase, itens: 0, qty: 0, items: [] });
+    }
+    for (const e of entries) {
+      const agg = bySchool.get(e.schoolId);
+      if (!agg) continue;
+      agg.itens++;
+      agg.qty += e.quantity;
+      agg.items.push({
+        product: e.product.name,
+        qty: e.quantity,
+        unit: e.product.unit,
+        supplier: fitSupplier.get(`${e.productId}|${e.schoolId}`) ?? null,
+        cd: e.product.isStockable,
+      });
+    }
+    const escolas = [...bySchool.values()].sort((a, b) => (b.itens - a.itens) || a.name.localeCompare(b.name));
+
+    // por item — todas as escolas que pediram, com o fornecedor de cada uma
+    const byItem = new Map<string, {
+      productId: string; name: string; unit: string; cd: boolean; qty: number;
+      escolas: { school: string; qty: number; supplier: string | null }[];
+    }>();
+    for (const e of entries) {
+      let g = byItem.get(e.productId);
+      if (!g) {
+        g = { productId: e.productId, name: e.product.name, unit: e.product.unit, cd: e.product.isStockable, qty: 0, escolas: [] };
+        byItem.set(e.productId, g);
+      }
+      g.qty += e.quantity;
+      g.escolas.push({ school: e.school.name, qty: e.quantity, supplier: fitSupplier.get(`${e.productId}|${e.schoolId}`) ?? null });
+    }
+    for (const g of byItem.values()) g.escolas.sort((a, b) => a.school.localeCompare(b.school));
+    const porItem = [...byItem.values()].sort((a, b) => a.name.localeCompare(b.name));
+
+    // quem entrega (agregado por fornecedor) — visão do que cada um vai entregar
+    const bySupplier = new Map<string, {
+      supplierId: string; name: string; isAF: boolean; qty: number;
+      schools: Set<string>; items: { product: string; qty: number; unit: string }[];
+    }>();
+    for (const f of fits) {
+      let g = bySupplier.get(f.supplierId);
+      if (!g) {
+        g = { supplierId: f.supplierId, name: f.supplier.name, isAF: f.supplier.isAF, qty: 0, schools: new Set(), items: [] };
+        bySupplier.set(f.supplierId, g);
+      }
+      g.qty += f.quantity;
+      g.schools.add(f.school.name);
+      const it = g.items.find((x) => x.product === f.product.name);
+      if (it) it.qty += f.quantity;
+      else g.items.push({ product: f.product.name, qty: f.quantity, unit: f.product.unit });
+    }
+
+    // guias CD → escolas (estocáveis), com itens e estado de confirmação
+    const guides = await db.dispatchGuide.findMany({
+      where: { weekId: detailId },
+      include: { school: { select: { name: true } }, items: true },
+      orderBy: [{ confirmedAt: "asc" }, { generatedAt: "asc" }],
+    });
+
+    // pedidos REV aos fornecedores (a versão maior de cada fornecedor é a vigente)
+    const orders = await db.supplierOrder.findMany({
+      where: { weekId: detailId },
+      include: { supplier: { select: { name: true } }, items: true },
+      orderBy: { version: "desc" },
+    });
+
+    // lookup de nomes por productId — guias e REV guardam apenas o id
+    const prodMeta = new Map<string, { name: string; unit: string }>();
+    for (const e of entries) prodMeta.set(e.productId, { name: e.product.name, unit: e.product.unit });
+    const wanted = new Set<string>();
+    for (const g of guides) for (const i of g.items) wanted.add(i.productId);
+    for (const o of orders) for (const i of o.items) wanted.add(i.productId);
+    const missingIds = [...wanted].filter((id) => !prodMeta.has(id));
+    if (missingIds.length > 0) {
+      const extras = await db.product.findMany({ where: { id: { in: missingIds } }, select: { id: true, name: true, unit: true } });
+      for (const p of extras) prodMeta.set(p.id, { name: p.name, unit: p.unit });
+    }
+    const prodName = (id: string) => prodMeta.get(id)?.name ?? "—";
+
+    const pedidos: { supplier: string; version: number; generatedAt: Date; items: { product: string; qty: number; unit: string }[] }[] = [];
+    const seenSupplier = new Set<string>();
+    for (const o of orders) {
+      if (seenSupplier.has(o.supplierId)) continue; // só a versão vigente
+      seenSupplier.add(o.supplierId);
+      const agg = new Map<string, { product: string; qty: number; unit: string }>();
+      for (const i of o.items) {
+        const it = agg.get(i.productId);
+        if (it) it.qty += i.quantity;
+        else agg.set(i.productId, { product: prodName(i.productId), qty: i.quantity, unit: i.unit });
+      }
+      pedidos.push({
+        supplier: o.supplier.name,
+        version: o.version,
+        generatedAt: o.generatedAt,
+        items: [...agg.values()].sort((a, b) => a.product.localeCompare(b.product)),
+      });
+    }
+
+    return NextResponse.json({
+      week: {
+        id: week.id, label: `Semana ${fmtBR(week.startDate)}`, status: week.status,
+        startDate: week.startDate, closeDue: week.closeDue, closeLate: week.status === "ABERTA" && week.closeDue < new Date(),
+        dispatchFrom: week.dispatchFrom, dispatchTo: week.dispatchTo,
+        deliveryDate: week.deliveryDate, note: week.note,
+      },
+      progresso: {
+        escolasCom: escolas.filter((s) => s.itens > 0).length,
+        totalEscolas: escolas.length,
+        totalItens: entries.length,
+      },
+      escolas,
+      porItem,
+      fornecedores: [...bySupplier.values()].map((g) => ({
+        supplierId: g.supplierId, name: g.name, isAF: g.isAF, qty: g.qty,
+        schools: [...g.schools].sort((a, b) => a.localeCompare(b)),
+        items: g.items.sort((a, b) => a.product.localeCompare(b.product)),
+      })).sort((a, b) => b.qty - a.qty),
+      guias: {
+        total: guides.length,
+        confirmadas: guides.filter((g) => g.confirmedAt).length,
+        suplementares: guides.filter((g) => g.isSupplement).length,
+        porEscola: guides.map((g) => ({
+          school: g.school.name, number: g.number, isSupplement: g.isSupplement, reason: g.reason,
+          confirmed: !!g.confirmedAt, confirmedAt: g.confirmedAt, route: g.route,
+          items: g.items.map((i) => ({ product: prodName(i.productId), qty: i.quantity, unit: i.unit })),
+        })),
+      },
+      pedidos,
+    });
+  }
+
   const now = new Date();
-  const weeks = await db.week.findMany({
-    where: { startDate: { gte: new Date(now.getTime() - 35 * 86400000) } },
-    orderBy: { startDate: "asc" },
-  });
+  // todas as semanas — o calendário do painel navega qualquer mês sem falsos "sem registro"
+  const weeksAll = await db.week.findMany({ orderBy: { startDate: "asc" } });
+  // janela viva para pendências: 2 recentes + semanas a partir de now−35d
+  const cutoff = new Date(now.getTime() - 35 * 86400000);
   const recent = await db.week.findMany({
-    where: { startDate: { lt: new Date(now.getTime() - 35 * 86400000) } },
+    where: { startDate: { lt: cutoff } },
     orderBy: { startDate: "desc" },
     take: 2,
   });
-  const all = [...recent.reverse(), ...weeks];
+  const all = [...recent.reverse(), ...weeksAll.filter((w) => w.startDate >= cutoff)];
 
-  const live = all.map((w) => ({
+  const live = weeksAll.map((w) => ({
     id: w.id,
     label: `Semana ${fmtBR(w.startDate)}`,
     status: w.status,

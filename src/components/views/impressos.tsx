@@ -349,9 +349,9 @@ export function ImpressosView() {
         <div className="print-doc">
           {printMode.kind === "order" && <PrintOrder orders={orders} filterId={printMode.supplierId} />}
           {printMode.kind === "orders-all" && <PrintOrder orders={orders} filterId={null} />}
-          {printMode.kind === "guide" && <PrintGuide guides={guides.guides} onlyId={printMode.guideId} />}
-          {printMode.kind === "guides-all" && <PrintGuide guides={guides.guides} onlyId={null} />}
-          {printMode.kind === "guides-route" && <PrintGuide guides={guides.guides} onlyId={null} route={printMode.route} />}
+          {printMode.kind === "guide" && <PrintGuide guides={guides.guides} onlyId={printMode.guideId} weekLabel={guides.week.label} />}
+          {printMode.kind === "guides-all" && <PrintGuide guides={guides.guides} onlyId={null} weekLabel={guides.week.label} />}
+          {printMode.kind === "guides-route" && <PrintGuide guides={guides.guides} onlyId={null} route={printMode.route} weekLabel={guides.week.label} />}
         </div>
       )}
     </>
@@ -370,19 +370,23 @@ function PrintOrder({ orders, filterId }: { orders: OrderData; filterId: string 
         for (let i = 0; i < schoolCols.length; i += perPage) pages.push(schoolCols.slice(i, i + perPage));
         if (pages.length === 0) pages.push([]);
         return pages.map((cols, pageIdx) => (
-          <div key={`${o.supplier.id}-${pageIdx}`} className={pageIdx > 0 ? "page-break" : ""} style={{ padding: "2mm 1mm" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "2px solid #000", paddingBottom: 6, marginBottom: 8 }}>
+          <div key={`${o.supplier.id}-${pageIdx}`} className={pageIdx > 0 ? "page-break" : ""}>
+            <div className="brand-bar" style={{ paddingTop: 6, display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: "13pt" }}>PREFEITURA DE LUCAS DO RIO VERDE</div>
-                <div style={{ fontSize: "10pt" }}>Secretaria de Educação · Alimentação Escolar</div>
+                <span className="brand-mark">LRV ALIMENTA</span>
+                <div style={{ fontWeight: 700, fontSize: "12pt", marginTop: 4 }}>
+                  PREFEITURA DE LUCAS DO RIO VERDE · Secretaria de Educação
+                </div>
+                <div style={{ fontSize: "9.5pt" }}>Alimentação Escolar — Pedido semanal de insumos</div>
               </div>
               <div style={{ textAlign: "right" }}>
                 <div style={{ fontWeight: 700, fontSize: "13pt" }}>PEDIDO SEMANAL</div>
-                <div style={{ fontSize: "10pt" }}>{orders.week.label} · entrega {fmtBR(orders.week.delivery)}</div>
+                <div style={{ fontSize: "9.5pt" }}>{orders.week.label} · entrega {fmtBR(orders.week.delivery)}</div>
+                {pages.length > 1 && <div style={{ fontSize: "8pt" }}>folha {pageIdx + 1} de {pages.length}</div>}
               </div>
             </div>
-            <div style={{ display: "flex", gap: 16, fontSize: "10pt", margin: "6mm 0 3mm" }}>
-              <div><b>Fornecedor:</b> {o.supplier.name}{o.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
+            <div style={{ display: "flex", gap: 14, fontSize: "9.5pt", margin: "3mm 0 2.5mm", alignItems: "baseline" }}>
+              <div style={{ fontSize: "11pt" }}><b>Fornecedor:</b> {o.supplier.name}{o.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
               {o.supplier.phone && <div><b>Fone:</b> {o.supplier.phone}</div>}
               <div style={{ marginLeft: "auto" }}>
                 {o.version > 1 && <b>*** REV {o.version} — substitui a versão anterior ***</b>}
@@ -391,9 +395,13 @@ function PrintOrder({ orders, filterId }: { orders: OrderData; filterId: string 
             <table className="print-table">
               <thead>
                 <tr>
-                  <th style={{ minWidth: 130 }}>Produto</th>
+                  <th style={{ minWidth: 120 }}>Produto</th>
                   <th>un.</th>
-                  {cols.map((c) => <th key={c.schoolId} style={{ textAlign: "right" }}>{c.school}</th>)}
+                  {cols.map((c, i) => (
+                    <th key={c.schoolId} style={{ textAlign: "right" }} title={c.school}>
+                      {String(i + 1).padStart(2, "0")} {c.school.split(" ")[0].slice(0, 10)}
+                    </th>
+                  ))}
                   <th style={{ textAlign: "right" }}>TOTAL</th>
                 </tr>
               </thead>
@@ -406,29 +414,30 @@ function PrintOrder({ orders, filterId }: { orders: OrderData; filterId: string 
                       const hit = r.perSchool.find((x) => x.schoolId === c.schoolId);
                       return <td key={c.schoolId} style={{ textAlign: "right" }}>{hit && hit.quantity > 0 ? fmtQty(hit.quantity) : "—"}</td>;
                     })}
-                    <td style={{ textAlign: "right", fontWeight: 700 }}>
+                    <td className="t-strong" style={{ textAlign: "right" }}>
                       {cols.reduce((s, c) => s + (r.perSchool.find((x) => x.schoolId === c.schoolId)?.quantity ?? 0), 0)}
                     </td>
                   </tr>
                 ))}
-                <tr>
-                  <td colSpan={2} style={{ fontWeight: 700 }}>TOTAL GERAL</td>
+                <tr className="t-total">
+                  <td colSpan={2}>TOTAL GERAL</td>
                   {cols.map((c) => {
                     const tot = o.rows.reduce((s, r) => s + (r.perSchool.find((x) => x.schoolId === c.schoolId)?.quantity ?? 0), 0);
-                    return <td key={c.schoolId} style={{ textAlign: "right", fontWeight: 700 }}>{fmtQty(tot)}</td>;
+                    return <td key={c.schoolId} style={{ textAlign: "right" }}>{fmtQty(tot)}</td>;
                   })}
-                  <td style={{ textAlign: "right", fontWeight: 700 }}>
+                  <td style={{ textAlign: "right" }}>
                     {fmtQty(o.rows.reduce((s, r) => s + (cols.length ? cols.reduce((a, c) => a + (r.perSchool.find((x) => x.schoolId === c.schoolId)?.quantity ?? 0), 0) : r.total), 0))}
                   </td>
                 </tr>
               </tbody>
             </table>
-            <div style={{ marginTop: "8mm", fontSize: "9pt", display: "flex", justifyContent: "space-between" }}>
-              <div>Entrega direta na escola · conferir com a merendeira na chegada</div>
-              <div>___________________________________<br />Assinatura do recebedor</div>
+            <div style={{ marginTop: "7mm", fontSize: "9pt", display: "flex", justifyContent: "space-between", alignItems: "flex-end" }}>
+              <div style={{ maxWidth: "60%" }}>Entrega direta na escola · conferir com a merendeira na chegada · duvidas: Secretaria de Educação</div>
+              <div style={{ textAlign: "center" }}>___________________________________<br />Assinatura do recebedor</div>
             </div>
-            <div style={{ marginTop: "4mm", fontSize: "8pt", color: "#555" }}>
-              LRV Alimenta — documento gerado {new Date().toLocaleString("pt-BR")}
+            <div className="page-foot">
+              <span>LRV Alimenta — documento gerado {new Date().toLocaleString("pt-BR")}</span>
+              <span>Prefeitura de Lucas do Rio Verde · MT</span>
             </div>
           </div>
         ));
@@ -438,57 +447,61 @@ function PrintOrder({ orders, filterId }: { orders: OrderData; filterId: string 
 }
 
 // ─── Impressão: guia de despacho (2 vias na mesma página) ────────────────────
-function PrintGuide({ guides, onlyId, route }: { guides: Guide[]; onlyId: string | null; route?: string }) {
+function PrintGuide({ guides, onlyId, route, weekLabel }: { guides: Guide[]; onlyId: string | null; route?: string; weekLabel?: string }) {
   let list = onlyId ? guides.filter((g) => g.id === onlyId) : guides;
   if (route) list = list.filter((g) => (g.route ?? "—") === route);
   return (
     <div>
       {list.map((g, gi) => (
-        <div key={g.id} className={gi > 0 ? "page-break" : ""}>
+        <div key={g.id} className={cn(gi > 0 && "page-break", g.items.length > 18 && "dense")}>
           {(["1ª VIA — ESCOLA", "2ª VIA — CONFERENTE"] as const).map((via, vi) => (
             <div key={vi}>
               {vi === 1 && <div className="cut-line" />}
-              <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "2px solid #000", paddingBottom: 4 }}>
+              <div className={vi === 0 ? "brand-bar" : undefined} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", borderBottom: "2px solid #000", paddingBottom: 4 }}>
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: "12pt" }}>GUIA DE DESPACHO {String(g.number).padStart(2, "0")}</div>
-                  <div style={{ fontSize: "10pt" }}>
+                  {vi === 0 && <span className="brand-mark">LRV ALIMENTA</span>}
+                  <div style={{ fontWeight: 700, fontSize: "12pt", marginTop: vi === 0 ? 3 : 0 }}>
+                    GUIA DE DESPACHO {String(g.number).padStart(2, "0")}
+                    <span style={{ fontSize: "9pt", fontWeight: 400 }}>{weekLabel ? ` · ${weekLabel}` : ""}</span>
+                  </div>
+                  <div style={{ fontSize: "9.5pt" }}>
                     Escola: <b>{g.school}</b> · Rota {g.route ?? "—"} {g.isSupplement ? "· SUPLEMENTAR" : ""}
                   </div>
                 </div>
-                <div style={{ textAlign: "right", fontSize: "10pt" }}>
-                  <div>LRV Alimenta — Alimentação Escolar</div>
-                  <div>Lucas do Rio Verde · MT</div>
+                <div style={{ textAlign: "right", fontSize: "9pt" }}>
+                  <div>Prefeitura de Lucas do Rio Verde</div>
+                  <div>Alimentação Escolar · MT</div>
                 </div>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "9pt", margin: "2mm 0" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "8.5pt", margin: "1.5mm 0" }}>
                 <div><b>{via}</b>{vi === 1 ? " — marcar cada item na conferência" : " — fica na escola"}</div>
                 <div>Despacho do CD · {new Date().toLocaleDateString("pt-BR")}</div>
               </div>
               <table className="print-table">
                 <thead>
                   <tr>
-                    <th style={{ width: 28 }}>OK</th>
-                    <th style={{ width: 70 }}>Código</th>
+                    <th style={{ width: 26, textAlign: "center" }}>OK</th>
+                    <th style={{ width: 64 }}>Código</th>
                     <th>Produto</th>
                     <th>Marca aprovada</th>
-                    <th style={{ width: 80, textAlign: "right" }}>Qtd</th>
-                    <th style={{ width: 40 }}>un.</th>
+                    <th style={{ width: 74, textAlign: "right" }}>Qtd</th>
+                    <th style={{ width: 34 }}>un.</th>
                   </tr>
                 </thead>
                 <tbody>
                   {g.items.map((it) => (
                     <tr key={it.productId}>
                       <td style={{ textAlign: "center" }}>☐</td>
-                      <td>{it.licitCode ?? "—"}</td>
+                      <td className="t-strong">{it.licitCode ?? "—"}</td>
                       <td>{it.product}</td>
                       <td>{it.approvedBrand ?? "—"}</td>
-                      <td style={{ textAlign: "right", fontWeight: 600 }}>{fmtQty(it.quantity)}</td>
+                      <td className="t-strong" style={{ textAlign: "right" }}>{fmtQty(it.quantity)}</td>
                       <td style={{ textAlign: "center" }}>{it.unit}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <div style={{ display: "flex", gap: "10mm", marginTop: "6mm", fontSize: "9pt" }}>
+              <div style={{ display: "flex", gap: "10mm", marginTop: "5mm", fontSize: "8.5pt" }}>
                 <div style={{ flex: 1, borderTop: "1px solid #000", paddingTop: 2 }}>
                   Merendeira / recebedora da escola{g.contactName ? ` (${g.contactName})` : ""}
                 </div>
