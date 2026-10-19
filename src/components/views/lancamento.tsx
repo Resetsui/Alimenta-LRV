@@ -19,7 +19,7 @@ import { BlindCheckDialog } from "@/components/blind-check-dialog";
 import { PHASES, PHASE_ORDER, phaseOf, checkStateOf, CHECK_META } from "@/lib/phases";
 import {
   LoaderCircle, Star, AlertTriangle, Search, Package, Lock,
-  Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw, X,
+  Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw, X, Plus,
 } from "lucide-react";
 
 interface ProductCol {
@@ -50,6 +50,14 @@ interface SchoolCheckInfo {
   itens: number; conferidos: number; divergentes: number; state: ReturnType<typeof checkStateOf>;
 }
 
+// aviso de saldo da barra inferior — dois escopos (v0.5.1):
+// • grade: soma das escolas selecionadas (o número da coluna TOTAL) — vermelho, leva à linha
+// • fora:  semana inteira, excedente causado por escolas FORA da grade — âmbar, mostra quem
+interface BalanceOver { id: string; name: string; unit: string; total: number; balance: number }
+interface BalanceOverFora extends BalanceOver {
+  schools: { id: string; name: string; phase: string; qty: number; inGrade: boolean }[];
+}
+
 export function LancamentoView() {
   const me = useApp((s) => s.me);
   const activeWeekId = useApp((s) => s.activeWeekId);
@@ -66,6 +74,8 @@ export function LancamentoView() {
   const [savedFlash, setSavedFlash] = useState<Record<string, boolean>>({});
   const [closeOpen, setCloseOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  // aviso de saldo (barra inferior): qual detalhe está aberto — "grade" | "fora" | null
+  const [warnOpen, setWarnOpen] = useState<null | "grade" | "fora">(null);
 
   // v0.4 — crosshair, relançamento (2ª digitação) e prompt pós-lançamento
   const [focusCell, setFocusCell] = useState<{ pid: string; sid: string } | null>(null);
@@ -336,18 +346,48 @@ export function LancamentoView() {
     setBlindOpen(true);
   };
 
-  // déficit real da semana (todas as escolas × saldo) — o mesmo cálculo do fechamento
-  const weekDeficits = useMemo(() => {
-    if (!data) return [] as { id: string; name: string; total: number; balance: number; unit: string }[];
-    return data.products
+  // levar a linha do produto para o centro do sheet
+  const scrollRow = (pid: string) =>
+    document.getElementById(`row-${pid}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+  // aviso de saldo da barra inferior, em DOIS escopos (v0.5.1) — antes somava a
+  // semana inteira e o aviso acendia (e direcionava p/ uma linha não-vermelha)
+  // mesmo quando o excedente vinha de escola fora da grade:
+  // • grade — só as escolas selecionadas, ao vivo (qty), = coluna TOTAL: clicável
+  // • fora  — semana inteira (todas as escolas) MENOS o que já está na grade:
+  //   mostra as escolas que contribuíram; chip traz a escola para a grade
+  const balanceWarn = useMemo(() => {
+    if (!data) return { grade: [] as BalanceOver[], fora: [] as BalanceOverFora[] };
+    const inGrade = new Set(selSchools.map((s) => s.id));
+    const grade = data.products
       .map((p) => ({
         id: p.id, name: p.name, unit: p.unit,
-        total: data.schools.reduce((s, sc) => s + (data.cells[sc.id]?.[p.id] ?? 0), 0),
+        total: selSchools.reduce((s, sc) => s + (qty[`${sc.id}:${p.id}`] ?? 0), 0),
         balance: p.balance,
       }))
       .filter((p) => p.total > p.balance)
       .sort((a, b) => (b.total - b.balance) - (a.total - a.balance));
-  }, [data]);
+    const naGrade = new Set(grade.map((g) => g.id));
+    const fora = data.products
+      .filter((p) => !naGrade.has(p.id))
+      .map((p) => {
+        let total = 0;
+        const schools: BalanceOverFora["schools"] = [];
+        for (const sc of data.schools) {
+          // escolas na grade: valor ao vivo (qty); fora da grade: o que está salvo
+          const v = inGrade.has(sc.id) ? (qty[`${sc.id}:${p.id}`] ?? 0) : (data.cells[sc.id]?.[p.id] ?? 0);
+          if (v > 0) {
+            total += v;
+            schools.push({ id: sc.id, name: sc.name, phase: sc.phase, qty: v, inGrade: inGrade.has(sc.id) });
+          }
+        }
+        schools.sort((a, b) => b.qty - a.qty);
+        return { id: p.id, name: p.name, unit: p.unit, total, balance: p.balance, schools };
+      })
+      .filter((p) => p.total > p.balance)
+      .sort((a, b) => (b.total - b.balance) - (a.total - a.balance));
+    return { grade, fora };
+  }, [data, qty, selSchools]);
 
   if (!activeWeekId) {
     return <Empty hint="Escolha uma semana no topo para lançar pedidos." />;
@@ -678,27 +718,131 @@ export function LancamentoView() {
                   </table>
                 </div>
 
-                {/* barra inferior — só o essencial (déficits); o resto é o scroll do sheet */}
+                {/* barra inferior — aviso de saldo em DOIS escopos (v0.5.1):
+                    na grade (vermelho, cada item leva à linha dele) e fora da
+                    grade (âmbar, mostra as escolas que causaram o excedente) */}
                 <div id="above-bar" className={cn(
-                  "shrink-0 flex flex-wrap items-center gap-3 px-4 py-2 border-t text-sm",
-                  weekDeficits.length > 0 ? "bg-destructive/10" : "bg-muted/40"
+                  "shrink-0 px-4 py-2 border-t text-sm",
+                  balanceWarn.grade.length > 0
+                    ? "bg-destructive/10"
+                    : balanceWarn.fora.length > 0
+                      ? "bg-amber-500/10"
+                      : "bg-muted/40"
                 )}>
-                  {weekDeficits.length > 0 ? (
-                    <button
-                      className="flex items-center gap-2 text-destructive font-medium text-left"
-                      onClick={() => document.getElementById(`row-${weekDeficits[0].id}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
-                    >
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                      {weekDeficits.length} {weekDeficits.length === 1 ? "item acima do saldo" : "itens acima do saldo"}:
-                      <span className="font-normal truncate max-w-[40%] underline decoration-dotted underline-offset-2">
-                        {weekDeficits.slice(0, 3).map((a) => `${a.name} (${fmtQty(a.total)}/${fmtQty(a.balance)})`).join("; ")}
-                        {weekDeficits.length > 3 && ` +${weekDeficits.length - 3}`}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    {balanceWarn.grade.length > 0 && (() => {
+                      const g = balanceWarn.grade;
+                      return (
+                        <button
+                          className="flex items-center gap-2 text-destructive font-medium text-left"
+                          title="Abrir a lista completa — cada item leva à linha dele na grade"
+                          onClick={() => {
+                            const willOpen = warnOpen !== "grade";
+                            setWarnOpen(willOpen ? "grade" : null);
+                            // espera o painel abrir/ocupar espaço antes de rolar
+                            if (willOpen) requestAnimationFrame(() => requestAnimationFrame(() => scrollRow(g[0].id)));
+                          }}
+                        >
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          {g.length} {g.length === 1 ? "item acima do saldo na grade" : "itens acima do saldo na grade"}:
+                          <span className="font-normal truncate max-w-[30rem] underline decoration-dotted underline-offset-2">
+                            {g.slice(0, 3).map((a) => a.name).join("; ")}
+                            {g.length > 3 && ` +${g.length - 3}`}
+                          </span>
+                          {warnOpen === "grade"
+                            ? <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                            : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })()}
+
+                    {balanceWarn.fora.length > 0 && (() => {
+                      const f = balanceWarn.fora;
+                      return (
+                        <button
+                          className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-medium text-left"
+                          title="Excedente da semana causado por escolas fora desta grade — clique para ver quais"
+                          onClick={() => setWarnOpen((o) => (o === "fora" ? null : "fora"))}
+                        >
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          {f.length} {f.length === 1 ? "item acima do saldo" : "itens acima do saldo"} fora da grade
+                          {warnOpen === "fora"
+                            ? <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                            : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })()}
+
+                    {balanceWarn.grade.length === 0 && balanceWarn.fora.length === 0 && (
+                      <span className="flex items-center gap-2 text-muted-foreground">
+                        <Package className="w-4 h-4" /> tudo dentro do saldo
                       </span>
-                    </button>
-                  ) : (
-                    <span className="flex items-center gap-2 text-muted-foreground">
-                      <Package className="w-4 h-4" /> tudo dentro do saldo
-                    </span>
+                    )}
+                  </div>
+
+                  {/* detalhe (na grade): TODOS os itens excedidos — clique leva à linha */}
+                  {warnOpen === "grade" && balanceWarn.grade.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {balanceWarn.grade.map((d) => (
+                        <button
+                          key={d.id}
+                          onClick={() => scrollRow(d.id)}
+                          title={`Ver ${d.name} na grade`}
+                          className="h-7 px-2 rounded-md border border-destructive/30 bg-destructive/10 hover:bg-destructive/20 dark:hover:bg-destructive/30 flex items-center gap-1.5 text-xs"
+                        >
+                          <span className="font-medium">{d.name}</span>
+                          <span className="tabular-nums text-destructive">{fmtQty(d.total)}/{fmtQty(d.balance)} {d.unit}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* detalhe (fora da grade): soma da semana inteira + escolas que
+                      contribuíram — chip (+) traz a escola para a grade */}
+                  {warnOpen === "fora" && balanceWarn.fora.length > 0 && (
+                    <div className="mt-2 max-h-36 overflow-y-auto thin-scroll pr-1 space-y-1.5">
+                      <div className="text-[11px] text-muted-foreground">
+                        Soma de todas as escolas da semana — clique numa escola para colocá-la na grade e ver o item.
+                      </div>
+                      {balanceWarn.fora.map((d) => (
+                        <div key={d.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="text-xs font-medium">{d.name}</span>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            semana {fmtQty(d.total)}/{fmtQty(d.balance)} {d.unit}
+                          </span>
+                          <span className="flex flex-wrap gap-1">
+                            {d.schools.map((c) => {
+                              const ph = phaseOf(c.phase);
+                              return c.inGrade ? (
+                                <span
+                                  key={c.id}
+                                  title={`${c.name} — já está na grade (${fmtQty(c.qty)} ${d.unit} deste item)`}
+                                  className={cn("h-6 pl-2 pr-1.5 rounded-full border flex items-center gap-1 text-[11px] opacity-60", ph.chip)}
+                                >
+                                  <Check className="w-3 h-3" />
+                                  {shortName(c.name)}
+                                  <span className="tabular-nums font-semibold">{fmtQty(c.qty)}</span>
+                                </span>
+                              ) : (
+                                <button
+                                  key={c.id}
+                                  onClick={() => toggleSchool(c.id)}
+                                  title={`${c.name} — colocar na grade (${fmtQty(c.qty)} ${d.unit} deste item)`}
+                                  className={cn(
+                                    "h-6 pl-1.5 pr-1.5 rounded-full border flex items-center gap-1 text-[11px] font-medium transition-colors hover:brightness-95 dark:hover:brightness-125",
+                                    ph.chip,
+                                  )}
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  {shortName(c.name)}
+                                  <span className="tabular-nums opacity-80">{fmtQty(c.qty)}</span>
+                                </button>
+                              );
+                            })}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               </CardContent>

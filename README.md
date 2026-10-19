@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.5
+# LRV Alimenta · v0.5.1
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,38 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.5.1 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.5.1.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.5.1.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`. Só código de interface.
+
+## O que mudou na v0.5.1 (Lançamento — aviso de saldo em dois escopos)
+
+- **O aviso de “itens acima do saldo” agora respeita a sua grade.** Antes ele somava a
+  semana inteira: você lançava 6 escolas, nenhuma excedia, e o aviso acendia mesmo
+  assim — e ao clicar você caía numa linha que não estava vermelha na sua vista
+  (o excedente vinha de outra escola) e ficava perdido. Agora são **dois avisos**:
+- **Vermelho — “N itens acima do saldo na grade”**: soma **só das escolas que estão
+  na sua grade** (o mesmo número da coluna TOTAL, ao vivo enquanto você digita).
+  Clicar abre a **lista completa de itens** — cada um leva à linha dele, que estará
+  vermelha. Nada de “2 itens” com só o primeiro aparecendo (a lista fechada era
+  cortada por reticências).
+- **Âmbar — “N itens acima do saldo fora da grade”**: excedente da semana causado
+  por escolas que **não** estão na sua grade (não dá para resolver na vista atual).
+  Clicar abre a lista com a soma da semana e **quais escolas contribuíram**, cada
+  uma com a quantidade — clicar numa escola a traz para a grade na hora, e o item
+  aparece nela para você conferir/ajustar.
+- O fechamento da semana continua usando a soma de todas as escolas (nada mudou
+  lá) — a barra é que passou a dizer **onde** o excedente está.
 
 ## Atualizando para a v0.5 (patch — no Codespace, ~1 min)
 
