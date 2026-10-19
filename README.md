@@ -162,6 +162,21 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
   vira **“Ir para a distribuição”** e o fluxo segue; clicar em fechar de novo é recusado
   pelo servidor (409) e o diálogo se auto-corrige, sem erro na tela.
 
+### Ajustes finos da v0.4 (aplicados na v0.4.1)
+
+- **Rodapé da grade em uma linha**: o “✓ conferida / 0/2 conferidos” que aparecia em
+  duas linhas (e desalinhava a grade) saiu do rodapé — ele agora mostra só quantos itens
+  cada escola lançou.
+- **Conferência virou sinal binário no cabeçalho da coluna**: ✓ verde = conferida
+  (lançamento e relançamento bateram); pílula “relançar” âmbar = ainda não; ⚠ vermelha =
+  divergência aberta. Sem contagens no rosto da coluna — os detalhes (itens, conferidos,
+  divergências) ficam no passar o mouse.
+- **Scroll único**: a página de Lançamento agora ocupa a altura da tela — só a grade de
+  produtos rola (a página inteira não rola mais junto). Na aba Conferência, idem.
+- **Seletor de escolas começa recolhido** mostrando as escolas da grade como balões com
+  × (clique para tirar); “Expandir” abre a lista completa por fase. Sem escolas
+  selecionadas, ele abre sozinho.
+
 ## Atualizando para a v0.3 (no Codespace, ~1 min)
 
 1. Faça upload do zip novo e descompacte **por cima** (substitui os arquivos, mantém o `.env`):
