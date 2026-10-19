@@ -130,7 +130,12 @@ export function MainApp() {
   }
 
   return (
-    <div className="min-h-screen flex bg-background">
+    // app-shell de altura fixa: o documento NUNCA rola (acaba com o "scroll da
+    // página"); quem rola é o <main> (views longas) ou a área interna de cada
+    // view (grade de lançamento). h-dvh acompanha a barra de endereço no mobile.
+    // A impressão não é afetada: .print-doc é position:absolute relativo ao
+    // bloco inicial (fora do shell), então o overflow-hidden não o recorta.
+    <div className="h-dvh overflow-hidden flex bg-background">
       {/* ─── Sidebar ─────────────────────────────────────────────────────── */}
       <aside
         className={cn(

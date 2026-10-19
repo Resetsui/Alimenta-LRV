@@ -18,8 +18,8 @@ import { CloseWeekDialog } from "@/components/close-week-dialog";
 import { BlindCheckDialog } from "@/components/blind-check-dialog";
 import { PHASES, PHASE_ORDER, phaseOf, checkStateOf, CHECK_META } from "@/lib/phases";
 import {
-  LoaderCircle, Star, AlertTriangle, Search, Package, TrendingUp, Lock, Info,
-  Check, ChevronDown, ChevronUp, School, Split, Eye, ShieldCheck, RefreshCw, X,
+  LoaderCircle, Star, AlertTriangle, Search, Package, Lock,
+  Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw, X,
 } from "lucide-react";
 
 interface ProductCol {
@@ -364,9 +364,11 @@ export function LancamentoView() {
         <div className="flex-1 min-w-[220px]">
           <h1 className="text-2xl font-bold tracking-tight">Lançamento</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            {data.week.label} — {isAberta
-              ? "até 7 escolas na grade · Enter/↓↑ produto · ←→ escola · linha e coluna ativas em destaque"
-              : `semana ${data.week.status === "FECHADA" ? "fechada" : "enviada"} — conferência somente leitura`}
+            {data.week.label} · {isAberta ? "aberta" : data.week.status === "FECHADA" ? "fechada" : "enviada"}
+            {!isAberta && " — grade em modo leitura"}
+            {!isAberta && (isAdmin
+              ? " · para corrigir, reabra em Cadastros › Calendário"
+              : " · peça ao gestor para reabrir")}
           </p>
         </div>
         {isAberta && isAdmin && (
@@ -380,19 +382,6 @@ export function LancamentoView() {
           </Button>
         )}
       </div>
-
-      {/* Semana não aberta: conferência em modo leitura (não precisa reabrir para ver) */}
-      {!isAberta && (
-        <div className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-2.5 text-sm flex items-center gap-2 shrink-0">
-          <Eye className="w-4 h-4 text-primary shrink-0" />
-          <span>
-            Semana <b>{data.week.status === "FECHADA" ? "fechada" : "enviada aos fornecedores"}</b> — grade em modo leitura.
-            {isAdmin
-              ? " Para corrigir, reabra em Cadastros › Calendário (com motivo) ou use lançamento extra em Impressos."
-              : " Peça ao gestor para reabrir ou lançar extra."}
-          </span>
-        </div>
-      )}
 
       <Tabs defaultValue="grade" className="flex-1 min-h-0 flex flex-col">
         <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -411,20 +400,39 @@ export function LancamentoView() {
 
         {/* ── GRADE MULTI-ESCOLA ─────────────────────────────────────── */}
         <TabsContent value="grade" className="flex-1 min-h-0 flex flex-col gap-3 mt-3">
-          {/* seletor de escolas — recolhido mostra as escolas da grade (chips com ×) */}
+          {/* seletor de escolas — UMA linha quando recolhido (chips da grade inline);
+              expandido vira uma lista com scroll próprio (tipo dropdown) */}
           <Card className="shrink-0">
-            <CardContent className="p-3 space-y-2.5">
+            <CardContent className="px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
-                <School className="w-4 h-4 text-muted-foreground" />
-                <span className="text-sm font-semibold">Escolas na grade</span>
+                <School className="w-4 h-4 text-muted-foreground shrink-0" />
+                <span className="text-sm font-semibold whitespace-nowrap">Escolas na grade</span>
                 <Badge variant="secondary" className={cn(sel.length > 0 && "bg-primary/15 text-primary")}>
                   {sel.length}/{MAX_SCHOOLS}
                 </Badge>
+                {/* recolhido: escolas atuais da grade na MESMA linha (clique remove) */}
+                {!selectorOpen && selSchools.map((s) => {
+                  const ph = phaseOf(s.phase);
+                  return (
+                    <button
+                      key={s.id}
+                      onClick={() => toggleSchool(s.id)}
+                      title={`${s.name} — remover da grade`}
+                      className={cn(
+                        "h-6 pl-2 pr-1 rounded-full border flex items-center gap-1 text-[11px] font-medium transition-colors hover:brightness-95 dark:hover:brightness-125",
+                        ph.chip
+                      )}
+                    >
+                      {shortName(s.name)}
+                      <X className="w-3 h-3 opacity-60" />
+                    </button>
+                  );
+                })}
                 <div className="relative ml-auto">
                   <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={schoolSearch} onChange={(e) => setSchoolSearch(e.target.value)}
-                    placeholder="Buscar escola…" className="pl-8 h-8 w-40 sm:w-52"
+                    placeholder="Buscar escola…" className="pl-8 h-8 w-36 sm:w-52"
                   />
                 </div>
                 <Button size="sm" variant="outline" className="h-8" onClick={selectMine}>
@@ -439,31 +447,8 @@ export function LancamentoView() {
                 </Button>
               </div>
 
-              {/* recolhido: escolas atuais da grade, clicáveis para remover */}
-              {!selectorOpen && selSchools.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 -mt-0.5">
-                  {selSchools.map((s) => {
-                    const ph = phaseOf(s.phase);
-                    return (
-                      <button
-                        key={s.id}
-                        onClick={() => toggleSchool(s.id)}
-                        title={`${s.name} — remover da grade`}
-                        className={cn(
-                          "h-6 pl-2 pr-1 rounded-full border flex items-center gap-1 text-[11px] font-medium transition-colors hover:brightness-95 dark:hover:brightness-125",
-                          ph.chip
-                        )}
-                      >
-                        {shortName(s.name)}
-                        <X className="w-3 h-3 opacity-60" />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
               {selectorOpen && (
-                <div className="space-y-2 max-h-56 overflow-y-auto thin-scroll pr-0.5">
+                <div className="mt-2 space-y-2 max-h-56 overflow-y-auto thin-scroll pr-0.5">
                   {selectorGroups.map(([phKey, list]) => {
                     const ph = PHASES[phKey];
                     return (
@@ -515,17 +500,6 @@ export function LancamentoView() {
                   )}
                 </div>
               )}
-
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground pt-0.5">
-                <span className="flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" /> balão com número = escola já lançada · relance na coluna da grade</span>
-                <span className="ml-auto flex items-center gap-2 flex-wrap">
-                  {PHASE_ORDER.map((k) => (
-                    <span key={k} className="flex items-center gap-1">
-                      <span className={cn("w-1.5 h-1.5 rounded-full", PHASES[k].dot)} />{PHASES[k].label.replace(" (padaria)", "")}
-                    </span>
-                  ))}
-                </span>
-              </div>
             </CardContent>
           </Card>
 
@@ -543,65 +517,48 @@ export function LancamentoView() {
                   >
                     <thead className="sticky top-0 z-20">
                       <tr className="bg-muted">
-                        <th className="text-left font-semibold px-3 py-2 border-r border-b sticky left-0 bg-muted z-30 min-w-[230px]">
-                          Produto
+                        <th className="text-left font-semibold px-3 py-1 border-r border-b sticky left-0 bg-muted z-30 min-w-[230px]">
+                          <div className="h-5 flex items-center">Produto</div>
                         </th>
                         {selSchools.map((s) => {
                           const ph = phaseOf(s.phase);
                           const chk = checkInfo(s.id);
                           const activeCol = focusCell?.sid === s.id;
-                          // sinalização binária: conferida (✓ verde) ou não (relançar);
-                          // contagem e detalhes ficam no tooltip, não no rosto da coluna
-                          const tip = `${s.name} · ${chk.itens} ${chk.itens === 1 ? "item" : "itens"}${chk.itens > 0 ? ` · ${chk.conferidos} conferido${chk.conferidos === 1 ? "" : "s"}${chk.divergentes > 0 ? ` · ${chk.divergentes} divergência${chk.divergentes === 1 ? "" : "s"}` : ""}` : ""}`;
+                          // binário, sem contagem: ✓ conferida (1ª = 2ª) · ⚠ divergência ·
+                          // ● lançada sem conferência · nada = sem lançamento.
+                          // Clique na coluna = relançar (2ª digitação cega).
+                          const label = chk.state === "conferida"
+                            ? "conferida — 1ª e 2ª digitação batem"
+                            : chk.state === "divergente"
+                              ? "divergência aberta — relance para resolver"
+                              : chk.state === "vazia"
+                                ? "sem lançamento"
+                                : isAberta ? "lançada — relançar (2ª digitação cega)" : "lançada, sem conferência";
                           return (
-                            <th key={s.id} className={cn("relative px-1.5 py-1.5 border-r border-b text-xs whitespace-nowrap", activeCol && "bg-primary/10")}>
+                            <th
+                              key={s.id}
+                              onClick={() => isAberta && chk.state !== "vazia" && openBlind(s)}
+                              title={`${s.name} — ${label}`}
+                              className={cn(
+                                "relative px-1.5 py-1 border-r border-b text-xs whitespace-nowrap select-none",
+                                isAberta && chk.state !== "vazia" && "cursor-pointer",
+                                activeCol && "bg-primary/10"
+                              )}
+                            >
                               <div className={cn("absolute top-0 inset-x-0 h-[3px] rounded-t", ph.bar)} />
-                              <div className="flex flex-col items-center justify-center gap-0.5 min-w-[86px] h-10">
-                                <span className="inline-block max-w-[96px] truncate align-bottom font-semibold h-4 leading-4" title={tip}>
-                                  {shortName(s.name)}
-                                </span>
-                                <div className="h-5 flex items-center">
-                                  {isAberta ? (
-                                    chk.state === "vazia" ? null : (
-                                      <button
-                                        onClick={() => openBlind(s)}
-                                        title={chk.state === "conferida"
-                                          ? "Conferida — 1ª e 2ª digitação batem. Clique para refazer a conferência"
-                                          : chk.state === "divergente"
-                                            ? `Divergência aberta (${chk.divergentes}) — relançar para resolver`
-                                            : "Relançar — 2ª digitação (cega) desta escola"}
-                                        className={cn(
-                                          "flex items-center gap-1 h-5 px-1.5 rounded-full text-[10px] font-bold border transition-colors",
-                                          chk.state === "conferida"
-                                            ? "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 border-emerald-600/30 hover:bg-emerald-600/25"
-                                            : chk.state === "divergente"
-                                              ? "bg-destructive/10 text-destructive border-destructive/40 hover:bg-destructive/20"
-                                              : "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
-                                        )}
-                                      >
-                                        {chk.state === "conferida"
-                                          ? <Check className="w-3 h-3" />
-                                          : chk.state === "divergente"
-                                            ? <AlertTriangle className="w-3 h-3" />
-                                            : <RefreshCw className="w-3 h-3" />}
-                                        {chk.state === "conferida" ? "" : "relançar"}
-                                      </button>
-                                    )
-                                  ) : (
-                                    <span className="flex items-center h-3" title={CHECK_META[chk.state].label}>
-                                      {chk.state === "conferida" ? <Check className={cn("w-3 h-3", CHECK_META.conferida.text)} />
-                                        : chk.state === "divergente" ? <AlertTriangle className={cn("w-3 h-3", CHECK_META.divergente.text)} />
-                                          : chk.state === "vazia" ? null
-                                            : <span className={cn("w-2 h-2 rounded-full", CHECK_META[chk.state].dot)} />}
-                                    </span>
-                                  )}
-                                </div>
+                              <div className="flex items-center justify-center gap-1 h-5 min-w-[86px]">
+                                <span className="max-w-[110px] truncate font-semibold">{shortName(s.name)}</span>
+                                {chk.state === "conferida" && <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                                {chk.state === "divergente" && <AlertTriangle className="w-3 h-3 text-destructive shrink-0" />}
+                                {(chk.state === "rascunho" || chk.state === "conferindo") && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                                )}
                               </div>
                             </th>
                           );
                         })}
-                        <th className="px-2 py-2 border-r border-b text-right text-xs bg-primary/10 whitespace-nowrap">TOTAL</th>
-                        <th className="px-2 py-2 border-b text-right text-xs whitespace-nowrap">saldo</th>
+                        <th className="px-2 py-1 border-r border-b text-right text-xs bg-primary/10 whitespace-nowrap">TOTAL</th>
+                        <th className="px-2 py-1 border-b text-right text-xs whitespace-nowrap">saldo</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -610,7 +567,9 @@ export function LancamentoView() {
                           <tr>
                             <td
                               colSpan={selSchools.length + 3}
-                              className="sticky top-[53px] z-10 bg-muted/90 backdrop-blur px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground border-b"
+                              // o thead tem 29px (py-1 = 8 + h-5 = 20 + border-b 1):
+                              // a faixa de categoria congela colada sob ele
+                              className="sticky top-[29px] z-10 bg-muted/90 backdrop-blur px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground border-b"
                             >
                               {cat}
                             </td>
@@ -716,28 +675,12 @@ export function LancamentoView() {
                         </td></tr>
                       )}
                     </tbody>
-                    {/* rodapé: uma linha só — quantos itens cada escola tem;
-                        o estado de conferência (✓/relançar) vive no cabeçalho da coluna */}
-                    <tfoot className="sticky bottom-0">
-                      <tr className="bg-muted">
-                        <td className="px-3 py-2 text-xs font-semibold sticky left-0 bg-muted z-10">itens lançados</td>
-                        {selSchools.map((sc) => (
-                          <td key={sc.id} className="px-2 py-2 text-center text-xs font-semibold border-r bg-muted">
-                            {Object.entries(qty).filter(([k, v]) => k.startsWith(`${sc.id}:`) && v > 0).length || "—"}
-                          </td>
-                        ))}
-                        <td className="px-2 py-2 text-right text-xs font-bold text-primary border-r bg-muted">
-                          {Object.entries(qty).filter(([k, v]) => v > 0 && sel.some((sid) => k.startsWith(`${sid}:`))).length}
-                        </td>
-                        <td className="bg-muted" />
-                      </tr>
-                    </tfoot>
                   </table>
                 </div>
 
-                {/* barra inferior */}
+                {/* barra inferior — só o essencial (déficits); o resto é o scroll do sheet */}
                 <div id="above-bar" className={cn(
-                  "shrink-0 flex flex-wrap items-center gap-3 px-4 py-2.5 border-t text-sm",
+                  "shrink-0 flex flex-wrap items-center gap-3 px-4 py-2 border-t text-sm",
                   weekDeficits.length > 0 ? "bg-destructive/10" : "bg-muted/40"
                 )}>
                   {weekDeficits.length > 0 ? (
@@ -757,11 +700,6 @@ export function LancamentoView() {
                       <Package className="w-4 h-4" /> tudo dentro do saldo
                     </span>
                   )}
-                  <div className="ml-auto flex items-center gap-2 flex-wrap">
-                    <span className="text-xs text-muted-foreground hidden sm:flex items-center gap-1">
-                      <Info className="w-3.5 h-3.5" /> Enter/↓↑ produto · ←→ escola · crosshair segue o cursor
-                    </span>
-                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -947,7 +885,7 @@ function ConferenceTab({
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground mt-1.5">
-              {stats.conferidos} células idênticas na 2ª digitação
+              conferida = lançamento e relançamento batem
             </p>
           </CardContent>
         </Card>
@@ -978,7 +916,7 @@ function ConferenceTab({
               </span>
             ))}
             <span className="ml-auto hidden sm:block">
-              {isAberta ? "clique no nome da escola para relançar (2ª digitação)" : "conferência em modo leitura"}
+              {isAberta ? "clique na escola para relançar" : "conferência em modo leitura"}
             </span>
           </div>
 
@@ -1005,6 +943,11 @@ function ConferenceTab({
                     const chk = bySchool.get(s.id) ?? { itens: 0, conferidos: 0, divergentes: 0 };
                     const state = checkStateOf(chk.itens, chk.conferidos, chk.divergentes);
                     const active = hoverCol === s.id;
+                    // binário, sem contagem (regra: conferida só se 1ª = 2ª)
+                    const label = state === "conferida" ? "conferida — 1ª e 2ª digitação batem"
+                      : state === "divergente" ? "divergência aberta — relance para resolver"
+                        : state === "vazia" ? "sem lançamento"
+                          : "lançada, sem conferência";
                     return (
                       <th
                         key={s.id}
@@ -1016,16 +959,13 @@ function ConferenceTab({
                           isAberta && "cursor-pointer"
                         )}
                         onClick={() => isAberta && onRelaunch(s)}
-                        title={isAberta ? `${s.name} — relançar (2ª digitação cega)` : s.name}
+                        title={`${s.name} — ${label}${isAberta && state !== "vazia" ? " · clique para relançar (2ª digitação)" : ""}`}
                       >
                         <div className={cn("absolute top-0 inset-x-0 h-[3px] rounded-t", phaseOf(s.phase).bar)} />
                         <div className="pt-0.5 flex flex-col items-center gap-0.5 min-w-[74px]">
-                          <span className="inline-block max-w-[82px] truncate align-bottom font-semibold" title={s.name}>{shortName(s.name)}</span>
+                          <span className="inline-block max-w-[82px] truncate align-bottom font-semibold">{shortName(s.name)}</span>
                           {/* binário: ✓ conferida · ⚠ divergência · ● lançada sem conferir · nada = sem lançamento */}
-                          <span
-                            className={cn("flex items-center h-3", CHECK_META[state].text)}
-                            title={`${s.name} · ${chk.itens} ${chk.itens === 1 ? "item" : "itens"}${chk.itens > 0 ? ` · ${chk.conferidos} conferido${chk.conferidos === 1 ? "" : "s"}${chk.divergentes > 0 ? ` · ${chk.divergentes} divergência${chk.divergentes === 1 ? "" : "s"}` : ""}` : " · sem lançamento"}`}
-                          >
+                          <span className={cn("flex items-center h-3", CHECK_META[state].text)}>
                             {state === "conferida" ? <Check className="w-3 h-3" />
                               : state === "divergente" ? <AlertTriangle className="w-3 h-3" />
                                 : chk.itens === 0 ? null
@@ -1085,19 +1025,6 @@ function ConferenceTab({
                 )}
               </tbody>
               <tfoot className="sticky bottom-0 bg-muted">
-                <tr className="border-t">
-                  <td className="px-3 py-1.5 font-semibold text-xs sticky left-0 bg-muted z-10 flex items-center gap-1.5">
-                    <TrendingUp className="w-3.5 h-3.5" /> itens/escola
-                  </td>
-                  {confSchools.map((sc) => (
-                    <td key={sc.id} className={cn("px-2 py-1.5 text-right text-xs font-semibold border-r", hoverCol === sc.id && "bg-primary/10")}>
-                      {Object.keys(data.cells[sc.id] ?? {}).length || "—"}
-                    </td>
-                  ))}
-                  <td className="px-3 py-1.5 text-right font-bold text-primary border-r" colSpan={2}>
-                    {stats.itens} itens
-                  </td>
-                </tr>
                 <tr>
                   <td className="px-3 py-1.5 font-semibold text-xs sticky left-0 bg-muted z-10">R$ estimado</td>
                   {confSchools.map((sc) => (
@@ -1112,8 +1039,8 @@ function ConferenceTab({
               </tfoot>
             </table>
           </div>
-          <div className="px-4 py-2.5 border-t text-[11px] text-muted-foreground leading-relaxed shrink-0">
-            ✓ conferida · ⚠ divergência (relance a escola para resolver) · ● lançada, sem conferência ainda · célula âmbar: divergência aberta entre 1ª e 2ª digitação · célula vermelha: total acima do saldo · R$ estimado usa o preço de referência do item licitado.
+          <div className="px-4 py-2 border-t text-[11px] text-muted-foreground leading-relaxed shrink-0">
+            ✓ conferida (1ª = 2ª digitação) · ⚠ divergência — relance a escola · ● lançada, sem conferência · R$ estimado usa o preço de referência do item licitado.
           </div>
         </CardContent>
       </Card>

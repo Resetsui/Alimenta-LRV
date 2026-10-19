@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.4
+# LRV Alimenta · v0.5
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,50 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.5 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.5.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.5.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial
+> (serve para recomeçar do zero, não para atualizar).
+> Este patch **não muda o schema** — não precisa de `bun run db:push`. Só código de interface.
+
+## O que mudou na v0.5 (Lançamentos — fim do scroll duplo)
+
+- **Acabou o scroll da página**: a casca do app agora tem altura fixa — o documento
+  nunca mais rola. Na página de Lançamento, **só a grade (sheet) rola**; nas outras
+  páginas, quem rola é a área de conteúdo (menu e topo ficam parados). Era o último
+  pedaço do “scroll duplo”: a grade rolava dentro de uma página que também rolava.
+- **Sheet do jeito planilha**: o cabeçalho (produto + escolas + total/saldo) fica
+  **congelado no topo** enquanto você desce — sempre se sabe em que coluna está
+  digitando; a coluna do produto fica congelada na lateral ao rolar para o lado; as
+  faixas de categoria (Carnes, Frutas…) colam coladas sob o cabeçalho. Com ~10 linhas
+  visíveis, o resto fica no scroll interno — nada de página puxando junto.
+- **Conferência só com sinal binário, em uma linha**: o cabeçalho da coluna da escola
+  agora é o nome + um ícone — ✓ verde (conferida: **lançamento e relançamento bateram**),
+  ⚠ vermelha (divergência aberta), ● âmbar (lançada, ainda sem conferência). Saiu o
+  texto “relançar” e todas as contagens (“2 ✓ conferida”, “0/2 conferidos”) que
+  desalinhavam e sobrepunham a primeira coluna. Clique na coluna da escola para
+  relançar (2ª digitação cega); o estado completo aparece no passar do mouse.
+- **Contagens de itens removidas**: rodapé “itens lançados” da grade e linha
+  “itens/escola” da Conferência saíram (o rodapé **R$ estimado** continua). Regra
+  única em todo o sistema: **conferida = as duas digitações bateram** — sem isso,
+  não está conferida.
+- **Textos de dica removidos**: a linha “até 7 escolas na grade · Enter/↓↑ produto ·
+  ←→ escola…” do cabeçalho, o “balão com número = escola já lançada…” e o
+  “Enter/↓↑ produto · crosshair…” da barra de baixo saíram — o cabeçalho agora mostra
+  só `Semana 02/11 · aberta` (e, fechada, o aviso de modo leitura no mesmo lugar, sem
+  bloco extra).
+- **“Escolas na grade” compactado**: quando recolhido é **uma linha só** — os balões
+  das escolas da grade entraram na mesma linha do título (clique no balão tira a
+  escola), sem espaços inúteis. Expandido, continua a lista por fase com busca.
 
 ## Atualizando para a v0.4 (patch — no Codespace, ~2 min)
 
