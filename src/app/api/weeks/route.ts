@@ -84,9 +84,16 @@ export async function POST(req: Request) {
 
     // v0.2 — checagem pré-fechamento: nunca mais fecha no escuro.
     // v0.4 — a tela de checagem também abre quando há escolas sem conferência
-    // cega (info azul), mesmo sem nenhum aviso vermelho.
+    //        cega, mesmo sem nenhum aviso vermelho.
+    // v0.6.1 — escolas com lançamento não conferidas TRAVAM o fechamento:
+    //        trava dura, o acknowledge não passa por cima (regra do gestor).
+    //        Itens acima do saldo / sem saldo (empenho pendente) seguem como
+    //        aviso contornável — "fechar mesmo assim".
     const check = await closeCheck(week.id);
-    if (!body.acknowledge && (check.warnings > 0 || check.escolasNaoConferidas.length > 0)) {
+    if (check.escolasNaoConferidas.length > 0) {
+      return NextResponse.json({ requiresAck: true, blocked: true, check });
+    }
+    if (!body.acknowledge && check.warnings > 0) {
       return NextResponse.json({ requiresAck: true, check });
     }
 

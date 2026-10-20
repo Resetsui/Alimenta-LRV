@@ -875,6 +875,9 @@ export function LancamentoView() {
         weekId={activeWeekId}
         school={blindSchool}
         products={data.products.map((p) => ({ id: p.id, name: p.name, unit: p.unit, category: p.category, licitName: p.licitName }))}
+        // v0.6.1 — a 2ª digitação submetida fica salva (quantity2); reabrir o
+        // diálogo retoma esses valores em vez de zerar o formulário
+        initial={blindSchool ? (data.cells2[blindSchool.id] ?? {}) : {}}
         open={blindOpen}
         onOpenChange={setBlindOpen}
         onDone={() => setReloadKey((k) => k + 1)}
@@ -1079,8 +1082,13 @@ function ConferenceTab({
                       </span>
                     </th>
                   ))}
-                  <th rowSpan={2} className="px-3 py-2 text-right font-bold bg-primary/10 border-b whitespace-nowrap">TOTAL</th>
-                  <th rowSpan={2} className="px-2 py-2 text-right font-semibold text-xs border-b whitespace-nowrap">saldo</th>
+                  {/* v0.6.1 — TOTAL e saldo congeladas à direita: com 26 escolas a
+                      tabela rola ~2500px e o total da semana sumia da vista */}
+                  <th rowSpan={2} className="relative px-3 py-2 text-right font-bold bg-muted border-b border-r border-l border-border/60 sticky right-[88px] z-30 w-[104px] whitespace-nowrap">
+                    <span className="absolute inset-0 bg-primary/10" />
+                    <span className="relative">TOTAL</span>
+                  </th>
+                  <th rowSpan={2} className="px-2 py-2 text-right font-semibold text-xs bg-muted border-b sticky right-0 z-30 w-[88px] whitespace-nowrap">saldo</th>
                 </tr>
                 <tr className="bg-muted">
                   {confSchools.map((s) => {
@@ -1153,10 +1161,19 @@ function ConferenceTab({
                           </td>
                         );
                       })}
-                      <td className={cn("px-3 py-1.5 text-right font-bold bg-primary/5 border-r", over && "text-destructive")}>
-                        {fmtQty(total)}
+                      <td className={cn(
+                        "relative px-3 py-1.5 text-right font-bold border-r border-l border-border/60 sticky right-[88px] z-10 w-[104px]",
+                        i % 2 === 1 ? "bg-muted" : "bg-card",
+                        over && "text-destructive",
+                      )}>
+                        <span className="absolute inset-0 bg-primary/5" />
+                        <span className="relative">{fmtQty(total)}</span>
                       </td>
-                      <td className={cn("px-2 py-1.5 text-right text-xs", over ? "text-destructive font-semibold" : "text-muted-foreground")}>
+                      <td className={cn(
+                        "px-2 py-1.5 text-right text-xs sticky right-0 z-10 w-[88px]",
+                        i % 2 === 1 ? "bg-muted" : "bg-card",
+                        over ? "text-destructive font-semibold" : "text-muted-foreground",
+                      )}>
                         {fmtQty(p.balance)}
                       </td>
                     </tr>
@@ -1176,7 +1193,7 @@ function ConferenceTab({
                       {schoolValue(sc.id) > 0 ? fmtMoney(schoolValue(sc.id)) : "—"}
                     </td>
                   ))}
-                  <td className="px-3 py-1.5 text-right text-xs font-bold text-primary border-r" colSpan={2}>
+                  <td className="px-3 py-1.5 text-right text-xs font-bold text-primary border-r bg-muted sticky right-0 z-20 w-[192px]" colSpan={2}>
                     {totalValue > 0 ? fmtMoney(totalValue) : "—"}
                   </td>
                 </tr>

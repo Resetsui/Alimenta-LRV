@@ -189,11 +189,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, conferidos: conferidos.length, divergentes, faltaram });
     }
 
-    // nada digitado: zera a conferência da escola
+    // nada digitado (v0.6.1): zera a conferência da escola, mas NUNCA devolve
+    // "tudo certo" — todo item da 1ª digitação volta como "não digitado na 2ª",
+    // senão a tela mostra "Tudo confere" para uma conferência que não houve
+    const faltaramVazios: { productId: string; name: string; unit: string; q1: number }[] = [];
     for (const row of rows) {
-      await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
+      if (row.quantity > 0) {
+        faltaramVazios.push({
+          productId: row.productId, name: prodName(row.productId), unit: prodUnit(row.productId), q1: row.quantity,
+        });
+        await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
+      } else {
+        // resíduo de conferência antiga sem valor → limpa
+        await db.weekEntry.delete({ where: { id: row.id } }).catch(() => void 0);
+      }
     }
-    return NextResponse.json({ ok: true, conferidos: 0, divergentes: [], faltaram: [] });
+    await sign({
+      userId: me.id, userName: me.name, action: "CONFERIR", entity: "lancamento",
+      entityId: `${body.weekId}:${body.schoolId}`,
+      detail: { escola: school.name, conferidos: 0, divergentes: 0, faltaram: faltaramVazios.length, vazio: true },
+    });
+    return NextResponse.json({ ok: true, conferidos: 0, divergentes: [], faltaram: faltaramVazios });
   }
 
   // ── resolução das divergências: valor final por item ────────────────────────

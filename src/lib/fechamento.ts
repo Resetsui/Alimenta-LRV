@@ -2,15 +2,20 @@ import { db } from "./db";
 import { stockLayers } from "./estoque";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LRV Alimenta — Checagem de fechamento (v0.2)
+// LRV Alimenta — Checagem de fechamento (v0.2 · v0.6.1)
 //
 // O bug v0.1: a semana fechava sem nenhum aviso mesmo com itens acima do saldo
 // ou escolas sem lançar — o admin só descobria o erro na distribuição e tinha
 // que reabrir para investigar. Agora o fechamento mostra TUDO antes de fechar:
 //
 //   ⚠ déficit de estocável     total pedido > disponível do CD
-//   ⚠ déficit de fornecedor    total pedido > soma dos saldos empenhados
-//   ⚠ sem licitação ativa      perecível pedido sem fornecedor com saldo
+//   ⚠ déficit de fornecedor    total pedido > soma dos saldos empenhados — com
+//                              saldo 0 (empenho ainda não saiu) é AVISO, não
+//                              trava: o pedido sai na distribuição com aviso
+//   ⚠ sem licitação ativa      perecível pedido sem NENHUM fornecedor licitado
+//                              (esses sim não geram pedido na distribuição)
+//   ⚠ escolas não conferidas   lançaram mas não fizeram a 2ª digitação (v0.6.1:
+//                              passa a TRAVAR o fechamento — regra do gestor)
 //   ℹ escolas sem lançamento   unidades sem nenhum item na semana
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -53,12 +58,19 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
   const layers = await stockLayers(stockableIds);
 
   // fornecedor-direto: saldo = soma dos saldos empenhados das licitações ativas
+  // v0.6.1 — licitHas distingue "sem fornecedor licitado" (não gera pedido) de
+  // "tem fornecedor, saldo 0" (empenho pendente — só aviso, a distribuição gera
+  // o pedido com os sliders livres)
   const directIds = [...byProduct.entries()].filter(([, p]) => !p.isStockable).map(([id]) => id);
   const licits = directIds.length
     ? await db.licitation.findMany({ where: { productId: { in: directIds }, active: true } })
     : [];
   const licitSum = new Map<string, number>();
-  for (const l of licits) licitSum.set(l.productId, (licitSum.get(l.productId) ?? 0) + l.balance);
+  const licitHas = new Set<string>();
+  for (const l of licits) {
+    licitSum.set(l.productId, (licitSum.get(l.productId) ?? 0) + l.balance);
+    licitHas.add(l.productId);
+  }
 
   const deficits: CloseDeficit[] = [];
   const semLicitacao: CloseDeficit[] = [];
@@ -71,14 +83,17 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
           total: p.total, balance: available, deficit: p.total - available,
         });
       }
+    } else if (!licitHas.has(productId)) {
+      // sem NENHUM fornecedor licitado ativo — de verdade não gera pedido
+      semLicitacao.push({
+        productId, name: p.name, unit: p.unit, isStockable: false,
+        total: p.total, balance: 0, deficit: p.total,
+      });
     } else {
+      // tem fornecedor licitado (saldo pode ser 0 — empenho pendente):
+      // só aviso, nunca trava — a distribuição gera o pedido com aviso
       const balance = licitSum.get(productId) ?? 0;
-      if (balance <= 0.001) {
-        semLicitacao.push({
-          productId, name: p.name, unit: p.unit, isStockable: false,
-          total: p.total, balance: 0, deficit: p.total,
-        });
-      } else if (p.total > balance + 0.001) {
+      if (p.total > balance + 0.001) {
         deficits.push({
           productId, name: p.name, unit: p.unit, isStockable: false,
           total: p.total, balance, deficit: p.total - balance,
@@ -98,6 +113,7 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
     .sort((a, b) => a.name.localeCompare(b.name));
 
   // conferência cega (v0.4): quem lançou mas ainda não fez a 2ª digitação — ou tem divergência aberta
+  // v0.6.1 — esse bloco passa a TRAVAR o fechamento (antes era só lembrete)
   const schoolName = new Map(allSchools.map((s) => [s.id, s.name]));
   const bySchoolCheck = new Map<string, { itens: number; conferidos: number; divergentes: number; naoConferidos: number }>();
   for (const e of entries) {
@@ -107,6 +123,9 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
       if (e.quantity2 === null || e.quantity2 === undefined) cur.naoConferidos++;
       else if (Math.abs(e.quantity2 - e.quantity) < 0.001) cur.conferidos++;
       else cur.divergentes++;
+    } else if (e.quantity2 != null && e.quantity2 > 0) {
+      // "só na 2ª" (1ª = 0): divergência aberta — mesma regra que a tela usa
+      cur.divergentes++;
     }
     bySchoolCheck.set(e.schoolId, cur);
   }

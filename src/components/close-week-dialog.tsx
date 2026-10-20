@@ -12,6 +12,9 @@ import { AlertTriangle, CheckCircle2, Info, LoaderCircle, PackageX, School, Shie
 // Fechamento com checagem (v0.2): a 1ª chamada devolve os avisos (déficits,
 // sem licitação, escolas sem lançar); o admin vê TUDO e confirma com os olhos abertos.
 // v0.4: também mostra o estado da conferência cega (2ª digitação) por escola.
+// v0.6.1: escola com lançamento não conferida TRAVA o fechamento (não há
+// "fechar mesmo assim" para isso); itens acima do saldo / sem saldo
+// (empenho pendente) seguem como aviso contornável.
 interface CloseCheck {
   deficits: { name: string; unit: string; total: number; balance: number; deficit: number; isStockable: boolean }[];
   semLicitacao: { name: string; unit: string; total: number }[];
@@ -131,7 +134,7 @@ export function CloseWeekDialog({
               <div className="rounded-lg border border-amber-400/60 bg-amber-500/5 p-3 space-y-1.5">
                 <div className="text-xs font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
                   <PackageX className="w-3.5 h-3.5" />
-                  {check.semLicitacao.length} {check.semLicitacao.length === 1 ? "item sem fornecedor com saldo" : "itens sem fornecedor com saldo"} — não geram pedido
+                  {check.semLicitacao.length} {check.semLicitacao.length === 1 ? "item sem fornecedor licitado" : "itens sem fornecedor licitado"} — não geram pedido
                 </div>
                 {check.semLicitacao.slice(0, 4).map((d) => (
                   <div key={d.name} className="text-xs">
@@ -146,10 +149,10 @@ export function CloseWeekDialog({
             )}
 
             {check.escolasNaoConferidas.length > 0 && (
-              <div className="rounded-lg border border-sky-400/50 bg-sky-500/5 p-3 space-y-1.5">
-                <div className="text-xs font-semibold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
+              <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-destructive flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  {check.escolasNaoConferidas.length} {check.escolasNaoConferidas.length === 1 ? "escola sem conferência cega" : "escolas sem conferência cega"} (2ª digitação)
+                  {check.escolasNaoConferidas.length} {check.escolasNaoConferidas.length === 1 ? "escola sem conferência" : "escolas sem conferência"} (2ª digitação) — bloqueia o fechamento
                 </div>
                 <div className="text-xs text-muted-foreground leading-relaxed">
                   {check.escolasNaoConferidas.slice(0, 6).map((s) => (
@@ -165,7 +168,7 @@ export function CloseWeekDialog({
                   )}
                 </div>
                 <div className="text-[11px] text-muted-foreground">
-                  Não bloqueia o fechamento — é o lembrete de que o relançamento dessas escolas ainda não foi feito (ou tem divergência a resolver).
+                  Relance essas escolas no Lançamento e volte para fechar.
                 </div>
               </div>
             )}
@@ -183,7 +186,7 @@ export function CloseWeekDialog({
               </div>
             )}
 
-            {check.warnings === 0 && check.escolasSemLancamento.length === 0 && (
+            {check.warnings === 0 && check.escolasSemLancamento.length === 0 && check.escolasNaoConferidas.length === 0 && (
               <div className="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400">
                 <Info className="w-4 h-4" /> Tudo certo — nenhum aviso. Pode fechar tranquilo.
               </div>
@@ -193,12 +196,17 @@ export function CloseWeekDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Voltar</Button>
-          <Button onClick={() => attempt(!!check)} disabled={busy}>
+          <Button
+            onClick={() => attempt(!!check)}
+            disabled={busy || (check ? check.escolasNaoConferidas.length > 0 : false)}
+          >
             {busy && <LoaderCircle className="w-4 h-4 animate-spin" />}
             {check
-              ? check.warnings > 0
-                ? `Fechar mesmo assim (${check.warnings} ${check.warnings === 1 ? "aviso" : "avisos"})`
-                : "Confirmar fechamento"
+              ? check.escolasNaoConferidas.length > 0
+                ? "Conferir as escolas primeiro"
+                : check.warnings > 0
+                  ? `Fechar mesmo assim (${check.warnings} ${check.warnings === 1 ? "aviso" : "avisos"})`
+                  : "Confirmar fechamento"
               : "Fechar a semana"}
           </Button>
         </DialogFooter>

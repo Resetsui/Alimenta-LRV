@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6
+# LRV Alimenta · v0.6.1
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,43 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.6.1 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.6.1.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.6.1.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+## O que mudou na v0.6.1 (conferência e fechamento)
+
+- **Concluir a 2ª digitação sem digitar não dá “tudo certo”** — antes, apertar
+  “Concluir conferência” com o formulário vazio retornava zero divergências e a
+  tela dizia “Tudo confere” para uma conferência que não houve. Agora o botão só
+  liga com ao menos 1 item digitado; e se uma submissão vazia chegar ao servidor
+  (outra aba, API), ele devolve **todos os itens da 1ª como “não digitados na 2ª”**.
+- **A 2ª digitação fica salva.** O servidor já gravava os valores (`quantity2`) no
+  submit, mas reabrir o diálogo zerava o formulário “como se não tivesse salvo”.
+  Agora reabrir **retoma os valores digitados** — dá para conferir metade hoje e
+  continuar amanhã de onde parou.
+- **Colunas TOTAL e saldo congeladas na Conferência.** Com as 26 escolas lado a
+  lado a tabela rola ~2500 px e o total da semana sumia da vista. As duas últimas
+  colunas agora ficam presas à direita (cabeçalho, corpo e rodapé de R$).
+- **Escola sem conferência TRAVA o fechamento.** “Não deixar fechar o pedido sem
+  que toda escola com quantidade esteja conferida”: passou de lembrete para
+  trava dura — não existe “fechar mesmo assim” para isso (o `acknowledge` não
+  passa por cima no servidor). O botão vira “Conferir as escolas primeiro”.
+- **Item sem saldo é aviso, não trava.** “Com avisos, deve poder gerar pedido de
+  item que ainda não tem saldo” (empenho ainda não saiu): o fechamento mostra o
+  aviso e o pedido sai na distribuição com os sliders livres. Só não gera pedido
+  quem não tem **nenhum fornecedor licitado** — o texto do aviso agora distingue
+  os dois casos (“sem fornecedor licitado” × “acima do saldo”).
 
 ## Atualizando para a v0.6 (patch — no Codespace, ~1 min)
 

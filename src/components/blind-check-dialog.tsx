@@ -40,11 +40,12 @@ interface CheckResult {
 type Step = "typing" | "result";
 
 export function BlindCheckDialog({
-  weekId, school, products, open, onOpenChange, onDone,
+  weekId, school, products, initial, open, onOpenChange, onDone,
 }: {
   weekId: string;
   school: { id: string; name: string; phase: string } | null;
   products: BlindProduct[];
+  initial?: Record<string, number>; // 2ª digitação já salva (quantity2) — retoma de onde parou
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onDone: () => void;
@@ -61,11 +62,14 @@ export function BlindCheckDialog({
   useEffect(() => {
     if (open) {
       setStep("typing");
-      setValues({});
+      // v0.6.1 — retoma o que já foi digitado: o submit grava quantity2 no banco,
+      // mas reabrir zerava o formulário "como se não tivesse salvo"
+      setValues({ ...(initial ?? {}) });
       setSearch("");
       setResult(null);
       setFixes({});
     }
+    // initial fica fora dos deps: a identidade muda a cada render do pai
   }, [open, school?.id]);
 
   const ph = phaseOf(school?.phase);
@@ -220,7 +224,9 @@ export function BlindCheckDialog({
               </span>
               <div className="ml-auto flex gap-2">
                 <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancelar</Button>
-                <Button onClick={submit} disabled={busy}>
+                {/* v0.6.1 — nada digitado não conclui: antes o submit vazio voltava
+                    "tudo certo" e a escola entrava como conferida sem 2ª digitação */}
+                <Button onClick={submit} disabled={busy || typedCount === 0}>
                   {busy && <LoaderCircle className="w-4 h-4 animate-spin" />}
                   <ShieldCheck className="w-4 h-4" /> Concluir conferência
                 </Button>
