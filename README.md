@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.1
+# LRV Alimenta · v0.6.2
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,40 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.6.2 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.6.2.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.6.2.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+## O que mudou na v0.6.2 (fresta das colunas congeladas + “remover item”)
+
+- **Fresta entre TOTAL e saldo sumiu.** O cálculo da largura mínima da tabela
+  não contava as duas colunas congeladas; o navegador espremia a coluna saldo
+  para menos de 88 px e a TOTAL (pregada em `right: 88px`) descolava dela —
+  abria uma fresta por onde a tabela rolava por trás, “meio bugada”. Agora a
+  largura mínima inclui as duas colunas e nenhuma delas pode encolher abaixo
+  do tamanho do encaixe (104 + 88 px).
+- **O botão “remover item” funciona.** Bug de variável sombreada: o clique
+  gravava a escolha na chave `undefined` em vez do produto — o botão nunca
+  ficava selecionado e o item nunca saía. Corrigido (o mesmo bug podia afetar
+  qualquer escolha nos itens “fora da 2ª digitação”).
+- **Resolução de divergências mais clara.** A lista agora vem em dois grupos
+  com cabeçalho (“valores diferentes — escolha o valor final” e “digitados só
+  na 1ª — ficaram de fora da 2ª digitação”) e a escolha virou um segmento de
+  chips com o **valor na frente** e a origem do lado (1ª / 2ª / manter):
+  selecionado fica preenchido com ✓, “remover item” aparece com lixeira em
+  vermelho, e “outro valor…” abre o campo **sem zerar** a escolha atual.
+  Item digitado só na 2ª (não existia na 1ª) agora oferece “remover item”
+  em vez de um confuso “usar 1ª · 0”.
 
 ## Atualizando para a v0.6.1 (patch — no Codespace, ~1 min)
 

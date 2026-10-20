@@ -1,6 +1,6 @@
 "use client";
 
-// LRV Alimenta v0.4 — Relançamento (conferência cega / 2ª digitação)
+// LRV Alimenta v0.6.2 — Relançamento (conferência cega / 2ª digitação)
 //
 // O fluxo da checagem dupla da planilha, agora com o sistema segurando a régua:
 //   1. a pessoa digita o pedido da escola UMA vez (1ª digitação, grade normal);
@@ -22,7 +22,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  CheckCircle2, Clock, EyeOff, LoaderCircle, Search, ShieldCheck, TriangleAlert, X,
+  Check, CheckCircle2, Clock, EyeOff, LoaderCircle, Search, ShieldCheck, Trash2, TriangleAlert, X,
 } from "lucide-react";
 import { phaseOf } from "@/lib/phases";
 
@@ -262,47 +262,60 @@ export function BlindCheckDialog({
             </div>
 
             {pendentes > 0 && (
-              <div className="flex-1 min-h-0 overflow-y-auto thin-scroll space-y-1.5 border rounded-lg p-2">
-                {result.divergentes.map((d) => (
-                  <div key={d.productId} className="rounded-lg border border-destructive/30 bg-destructive/[0.04] px-3 py-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <TriangleAlert className="w-4 h-4 text-destructive shrink-0" />
-                      <span className="text-sm font-medium flex-1 min-w-0 truncate" title={d.name}>{d.name}</span>
-                      <span className="text-[11px] text-muted-foreground tabular-nums">
-                        1ª: {d.q1 > 0 ? fmtQty(d.q1) : "—"} · 2ª: {fmtQty(d.q2)} {d.unit}
-                      </span>
+              <div className="flex-1 min-h-0 overflow-y-auto thin-scroll border rounded-lg p-2 space-y-2.5">
+                {/* v0.6.2 — grupos com cabeçalho: antes a lista misturava os dois
+                    casos e os 3 botões soltos não deixavam claro o que estava
+                    escolhido (e o "remover" era morto — shadowing do setFixes) */}
+                {result.divergentes.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="px-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-destructive">
+                      <TriangleAlert className="w-3 h-3" /> valores diferentes — escolha o valor final
                     </div>
-                    <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                      <span className="text-[11px] text-muted-foreground mr-1">valor final:</span>
-                      <FixChoice
-                        a={d.q1} b={d.q2} unit={d.unit} showB
-                        value={fixes[d.productId]}
-                        onChange={(v) => setFixes((f) => ({ ...f, [d.productId]: v }))}
-                        labelA="usar 1ª"
-                        labelB="usar 2ª"
-                      />
-                    </div>
+                    {result.divergentes.map((d) => (
+                      <div key={d.productId} className="rounded-lg border border-destructive/30 bg-destructive/[0.04] px-3 py-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-medium flex-1 min-w-0 truncate" title={d.name}>{d.name}</span>
+                          <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                            1ª: {d.q1 > 0 ? fmtQty(d.q1) : "—"} · 2ª: {fmtQty(d.q2)} {d.unit}
+                          </span>
+                        </div>
+                        <div className="mt-1.5">
+                          <ValuePicker
+                            unit={d.unit}
+                            value={fixes[d.productId]}
+                            onChange={(v) => setFixes((prev) => ({ ...prev, [d.productId]: v }))}
+                            options={d.q1 > 0
+                              ? [{ value: d.q1, sub: "1ª" }, { value: d.q2, sub: "2ª" }]
+                              : [{ value: d.q2, sub: "2ª" }, { value: 0, label: "remover item", destructive: true }]}
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-                {result.faltaram.map((f) => (
-                  <div key={f.productId} className="rounded-lg border border-amber-500/40 bg-amber-500/[0.05] px-3 py-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span className="text-sm font-medium flex-1 min-w-0 truncate" title={f.name}>{f.name}</span>
-                      <span className="text-[11px] text-muted-foreground tabular-nums">1ª: {fmtQty(f.q1)} {f.unit} · fora da 2ª</span>
+                )}
+                {result.faltaram.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="px-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                      <Clock className="w-3 h-3" /> digitados só na 1ª — ficaram de fora da 2ª digitação
                     </div>
-                    <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                      <span className="text-[11px] text-muted-foreground mr-1">valor final:</span>
-                      <FixChoice
-                        a={f.q1} b={0} unit={f.unit} showB={false}
-                        value={fixes[f.productId]}
-                        onChange={(v) => setFixes((f) => ({ ...f, [f.productId]: v }))}
-                        labelA="manter 1ª"
-                        labelB="remover item"
-                      />
-                    </div>
+                    {result.faltaram.map((f) => (
+                      <div key={f.productId} className="rounded-lg border border-amber-500/40 bg-amber-500/[0.05] px-3 py-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-medium flex-1 min-w-0 truncate" title={f.name}>{f.name}</span>
+                          <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">1ª: {fmtQty(f.q1)} {f.unit} · fora da 2ª</span>
+                        </div>
+                        <div className="mt-1.5">
+                          <ValuePicker
+                            unit={f.unit}
+                            value={fixes[f.productId]}
+                            onChange={(v) => setFixes((prev) => ({ ...prev, [f.productId]: v }))}
+                            options={[{ value: f.q1, sub: "manter 1ª" }, { value: 0, label: "remover item", destructive: true }]}
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             )}
 
@@ -329,54 +342,67 @@ export function BlindCheckDialog({
   );
 }
 
-// escolha do valor final: botão A (1ª) · botão B (2ª/zerar) · campo livre
-function FixChoice({
-  a, b, unit, value, onChange, labelA, labelB, showB,
+// v0.6.2 — escolha do valor final: segmento de chips com o VALOR na frente e
+// a origem (1ª/2ª/manter) do lado; selecionado fica preenchido com ✓; "remover
+// item" é destructive com lixeira; "outro valor…" abre campo livre SEM zerar a
+// escolha atual (o FixChoice anterior zerava ao abrir e o callback com
+// parâmetro "f" sombreado gravava na chave "undefined" — remover nunca pegava)
+type PickOpt = { value: number; label?: string; sub?: string; destructive?: boolean };
+
+function ValuePicker({
+  unit, options, value, onChange,
 }: {
-  a: number; b: number; unit: string; value: number | undefined;
-  onChange: (v: number) => void; labelA: string; labelB: string; showB: boolean;
+  unit: string; options: PickOpt[]; value: number | undefined; onChange: (v: number) => void;
 }) {
   const [custom, setCustom] = useState(false);
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
-      <button
-        onClick={() => { setCustom(false); onChange(a); }}
-        className={cn(
-          "h-7 px-2 rounded-md border text-xs font-semibold tabular-nums transition-colors",
-          !custom && value === a ? "bg-primary text-primary-foreground border-primary" : "hover:bg-accent"
-        )}
-      >
-        {labelA} · {fmtQty(a)}
-      </button>
-      <button
-        onClick={() => { setCustom(false); onChange(b); }}
-        className={cn(
-          "h-7 px-2 rounded-md border text-xs font-semibold tabular-nums transition-colors",
-          !custom && value === b ? "bg-primary text-primary-foreground border-primary" : "hover:bg-accent"
-        )}
-      >
-        {showB ? `${labelB} · ${fmtQty(b)}` : labelB}
-      </button>
-      {!custom ? (
-        <button
-          onClick={() => { setCustom(true); onChange(0); }}
-          className="h-7 px-2 rounded-md border text-xs text-muted-foreground hover:bg-accent transition-colors"
-        >
-          outro valor…
-        </button>
-      ) : (
+      <span className="text-[11px] text-muted-foreground shrink-0">valor final:</span>
+      <div className="flex h-7 rounded-md border overflow-hidden divide-x">
+        {options.map((o) => {
+          const sel = !custom && value === o.value;
+          return (
+            <button
+              key={`${o.value}-${o.label ?? ""}`}
+              type="button"
+              onClick={() => { setCustom(false); onChange(o.value); }}
+              className={cn(
+                "px-2.5 flex items-center gap-1 text-xs font-bold tabular-nums transition-colors",
+                sel
+                  ? o.destructive ? "bg-destructive text-white" : "bg-primary text-primary-foreground"
+                  : o.destructive ? "text-destructive hover:bg-destructive/10" : "hover:bg-accent",
+              )}
+            >
+              {o.destructive && <Trash2 className="w-3 h-3" />}
+              {o.label ?? fmtQty(o.value)}
+              {o.sub && <span className={cn("text-[9px] font-semibold", sel ? "opacity-75" : "text-muted-foreground")}>{o.sub}</span>}
+              {sel && <Check className="w-3 h-3" />}
+            </button>
+          );
+        })}
+      </div>
+      {custom ? (
         <div className="flex items-center gap-1">
           <Input
             autoFocus
             type="number" inputMode="decimal" min={0} step="any"
             className="qty-input h-7 w-20 text-xs text-right font-semibold"
             value={value ?? ""}
+            onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
           />
-          <button onClick={() => setCustom(false)} className="text-muted-foreground hover:text-foreground" title="voltar">
+          <button type="button" onClick={() => setCustom(false)} className="text-muted-foreground hover:text-foreground" title="voltar às opções">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setCustom(true)}
+          className="h-7 px-2 rounded-md border text-xs text-muted-foreground hover:bg-accent transition-colors"
+        >
+          outro valor…
+        </button>
       )}
       <span className="text-[10px] text-muted-foreground">{unit}</span>
     </div>

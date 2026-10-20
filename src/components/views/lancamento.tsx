@@ -1068,7 +1068,10 @@ function ConferenceTab({
           </div>
 
           <div className="flex-1 min-h-0 overflow-auto thin-scroll">
-            <table className="text-sm tabular-nums" style={{ minWidth: Math.max(680, 150 + confSchools.length * 92) }}>
+            {/* v0.6.2 — minWidth conta as 2 colunas congeladas (104+88): antes o
+                layout espremia o saldo p/ baixo de 88px e abria uma fresta entre
+                ele e o TOTAL, com a tabela rolando por trás */}
+            <table className="text-sm tabular-nums" style={{ minWidth: Math.max(680, 342 + confSchools.length * 92) }}>
               <thead className="sticky top-0 z-20">
                 <tr className="bg-muted">
                   <th rowSpan={2} className="text-left font-semibold px-3 py-2 border-r border-b sticky left-0 bg-muted z-30 min-w-[150px]">
@@ -1084,11 +1087,11 @@ function ConferenceTab({
                   ))}
                   {/* v0.6.1 — TOTAL e saldo congeladas à direita: com 26 escolas a
                       tabela rola ~2500px e o total da semana sumia da vista */}
-                  <th rowSpan={2} className="relative px-3 py-2 text-right font-bold bg-muted border-b border-r border-l border-border/60 sticky right-[88px] z-30 w-[104px] whitespace-nowrap">
+                  <th rowSpan={2} className="relative px-3 py-2 text-right font-bold bg-muted border-b border-r border-l border-border/60 sticky right-[88px] z-30 w-[104px] min-w-[104px] whitespace-nowrap">
                     <span className="absolute inset-0 bg-primary/10" />
                     <span className="relative">TOTAL</span>
                   </th>
-                  <th rowSpan={2} className="px-2 py-2 text-right font-semibold text-xs bg-muted border-b sticky right-0 z-30 w-[88px] whitespace-nowrap">saldo</th>
+                  <th rowSpan={2} className="px-2 py-2 text-right font-semibold text-xs bg-muted border-b sticky right-0 z-30 w-[88px] min-w-[88px] whitespace-nowrap">saldo</th>
                 </tr>
                 <tr className="bg-muted">
                   {confSchools.map((s) => {
@@ -1162,7 +1165,7 @@ function ConferenceTab({
                         );
                       })}
                       <td className={cn(
-                        "relative px-3 py-1.5 text-right font-bold border-r border-l border-border/60 sticky right-[88px] z-10 w-[104px]",
+                        "relative px-3 py-1.5 text-right font-bold border-r border-l border-border/60 sticky right-[88px] z-10 w-[104px] min-w-[104px]",
                         i % 2 === 1 ? "bg-muted" : "bg-card",
                         over && "text-destructive",
                       )}>
@@ -1170,7 +1173,7 @@ function ConferenceTab({
                         <span className="relative">{fmtQty(total)}</span>
                       </td>
                       <td className={cn(
-                        "px-2 py-1.5 text-right text-xs sticky right-0 z-10 w-[88px]",
+                        "px-2 py-1.5 text-right text-xs sticky right-0 z-10 w-[88px] min-w-[88px]",
                         i % 2 === 1 ? "bg-muted" : "bg-card",
                         over ? "text-destructive font-semibold" : "text-muted-foreground",
                       )}>
@@ -1193,7 +1196,7 @@ function ConferenceTab({
                       {schoolValue(sc.id) > 0 ? fmtMoney(schoolValue(sc.id)) : "—"}
                     </td>
                   ))}
-                  <td className="px-3 py-1.5 text-right text-xs font-bold text-primary border-r bg-muted sticky right-0 z-20 w-[192px]" colSpan={2}>
+                  <td className="px-3 py-1.5 text-right text-xs font-bold text-primary border-r bg-muted sticky right-0 z-20 w-[192px] min-w-[192px]" colSpan={2}>
                     {totalValue > 0 ? fmtMoney(totalValue) : "—"}
                   </td>
                 </tr>
