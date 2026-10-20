@@ -58,6 +58,17 @@ interface BalanceOverFora extends BalanceOver {
   schools: { id: string; name: string; phase: string; qty: number; inGrade: boolean }[];
 }
 
+// células do banco → estado de digitação (chave "schoolId:productId") — pura,
+// no escopo do módulo: identidade estável p/ callbacks/effects que a usam
+const buildQty = (d: MatrixData, schoolIds: string[]): Record<string, number> => {
+  const next: Record<string, number> = {};
+  for (const sid of schoolIds) {
+    const cells = d.cells[sid] ?? {};
+    for (const [pid, q] of Object.entries(cells)) next[`${sid}:${pid}`] = q;
+  }
+  return next;
+};
+
 export function LancamentoView() {
   const me = useApp((s) => s.me);
   const activeWeekId = useApp((s) => s.activeWeekId);
@@ -95,15 +106,69 @@ export function LancamentoView() {
   useEffect(() => { blindOpenRef.current = blindOpen; }, [blindOpen]);
   useEffect(() => { dataRef.current = data; }, [data]);
 
-  // células do banco → estado de digitação (chave "schoolId:productId")
-  const buildQty = (d: MatrixData, schoolIds: string[]): Record<string, number> => {
-    const next: Record<string, number> = {};
-    for (const sid of schoolIds) {
-      const cells = d.cells[sid] ?? {};
-      for (const [pid, q] of Object.entries(cells)) next[`${sid}:${pid}`] = q;
-    }
-    return next;
-  };
+  // v0.6.3 — MULTIUSUÁRIO: o que uma pessoa lança aparece para a outra sem
+  // sair e entrar da página. Refresh silencioso da matriz a cada 15s (+ na
+  // hora em que a janela/aba volta ao foco), com guardas para NUNCA
+  // atrapalhar quem está lançando:
+  // • não roda com a aba oculta, campo de quantidade focado ou diálogo aberto
+  // • rascunhos locais (qty ≠ célula salva) vencem o servidor no merge —
+  //   nada digitado é sobrescrito
+  // • não toca seleção de escolas, busca, scroll nem foco — só os dados
+  //   (balões, badges de conferência, TOTAL/saldo e aba Conferência)
+  const promptSchoolRef = useRef(false);
+  const closeOpenRef = useRef(false);
+  const activeWeekIdRef = useRef(activeWeekId);
+  const fetchingRef = useRef(false);
+  const savingRef = useRef(0);
+  useEffect(() => { promptSchoolRef.current = promptSchool !== null; }, [promptSchool]);
+  useEffect(() => { closeOpenRef.current = closeOpen; }, [closeOpen]);
+  useEffect(() => { activeWeekIdRef.current = activeWeekId; }, [activeWeekId]);
+
+  const silentRefresh = useCallback(async () => {
+    const weekId = activeWeekIdRef.current;
+    if (!weekId || !dataRef.current) return;
+    if (fetchingRef.current || savingRef.current > 0) return;
+    // não atrapalhar: aba oculta, alguém digitando quantidade ou diálogo aberto
+    if (document.visibilityState !== "visible") return;
+    const ae = document.activeElement as HTMLElement | null;
+    if (ae?.classList.contains("qty-input")) return;
+    if (blindOpenRef.current || promptSchoolRef.current || closeOpenRef.current) return;
+    fetchingRef.current = true;
+    try {
+      const r = await api<MatrixData>(`/api/entries?weekId=${weekId}&matrix=1`);
+      // trocou de semana, começou a digitar/salvar durante o fetch → descarta
+      if (activeWeekIdRef.current !== weekId || savingRef.current > 0) return;
+      const old = dataRef.current;
+      if (!old) return;
+      setData(r);
+      // grade: células já salvas acompanham o servidor; rascunho não-salvo vence
+      setQty((q) => {
+        const dirty = new Set<string>();
+        for (const [k, v] of Object.entries(q)) {
+          const [sid, pid] = k.split(":");
+          if (v !== (old.cells[sid]?.[pid] ?? 0)) dirty.add(k);
+        }
+        const next = buildQty(r, selRef.current);
+        for (const k of dirty) next[k] = q[k];
+        return next;
+      });
+    } catch { /* silencioso: rede oscilou, o próximo tick tenta de novo */ }
+    finally { fetchingRef.current = false; }
+  }, []);
+
+  // tick a cada 15s + imediato ao trazer a janela/aba de volta
+  useEffect(() => {
+    if (!activeWeekId) return;
+    const t = window.setInterval(() => { void silentRefresh(); }, 15000);
+    const onWake = () => { if (document.visibilityState === "visible") void silentRefresh(); };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+    };
+  }, [activeWeekId, silentRefresh]);
 
   // dados + atribuição + preferência salva de escolas
   useEffect(() => {
@@ -247,6 +312,7 @@ export function LancamentoView() {
     if (!activeWeekId) return;
     const prev = cellOf(schoolId, productId);
     if (value === prev) return;
+    savingRef.current++;
     try {
       await api("/api/entries", {
         method: "POST",
@@ -270,6 +336,8 @@ export function LancamentoView() {
       setTimeout(() => setSavedFlash((f) => ({ ...f, [key]: false })), 900);
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      savingRef.current--;
     }
   }, [activeWeekId, data]);
 
@@ -1086,12 +1154,15 @@ function ConferenceTab({
                     </th>
                   ))}
                   {/* v0.6.1 — TOTAL e saldo congeladas à direita: com 26 escolas a
-                      tabela rola ~2500px e o total da semana sumia da vista */}
-                  <th rowSpan={2} className="relative px-3 py-2 text-right font-bold bg-muted border-b border-r border-l border-border/60 sticky right-[88px] z-30 w-[104px] min-w-[104px] whitespace-nowrap">
+                      tabela rola ~2500px e o total da semana sumia da vista.
+                      v0.6.3 — separador opaco no saldo (border-l): a border-r do
+                      TOTAL era translúcida (/60) e o arredondamento subpixel da
+                      tabela abria uma fresta por onde o rolamento aparecia */}
+                  <th rowSpan={2} className="relative px-3 py-2 text-right font-bold bg-muted border-b border-l sticky right-[88px] z-30 w-[104px] min-w-[104px] whitespace-nowrap">
                     <span className="absolute inset-0 bg-primary/10" />
                     <span className="relative">TOTAL</span>
                   </th>
-                  <th rowSpan={2} className="px-2 py-2 text-right font-semibold text-xs bg-muted border-b sticky right-0 z-30 w-[88px] min-w-[88px] whitespace-nowrap">saldo</th>
+                  <th rowSpan={2} className="px-2 py-2 text-right font-semibold text-xs bg-muted border-b border-l sticky right-0 z-30 w-[88px] min-w-[88px] whitespace-nowrap">saldo</th>
                 </tr>
                 <tr className="bg-muted">
                   {confSchools.map((s) => {
@@ -1165,7 +1236,7 @@ function ConferenceTab({
                         );
                       })}
                       <td className={cn(
-                        "relative px-3 py-1.5 text-right font-bold border-r border-l border-border/60 sticky right-[88px] z-10 w-[104px] min-w-[104px]",
+                        "relative px-3 py-1.5 text-right font-bold border-l sticky right-[88px] z-10 w-[104px] min-w-[104px]",
                         i % 2 === 1 ? "bg-muted" : "bg-card",
                         over && "text-destructive",
                       )}>
@@ -1173,7 +1244,7 @@ function ConferenceTab({
                         <span className="relative">{fmtQty(total)}</span>
                       </td>
                       <td className={cn(
-                        "px-2 py-1.5 text-right text-xs sticky right-0 z-10 w-[88px] min-w-[88px]",
+                        "px-2 py-1.5 text-right text-xs border-l sticky right-0 z-10 w-[88px] min-w-[88px]",
                         i % 2 === 1 ? "bg-muted" : "bg-card",
                         over ? "text-destructive font-semibold" : "text-muted-foreground",
                       )}>

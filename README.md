@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.2
+# LRV Alimenta · v0.6.3
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,40 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.6.3 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.6.3.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.6.3.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+## O que mudou na v0.6.3 (fresta definitiva + lançamento em equipe)
+
+- **A fresta entre TOTAL e saldo acabou de vez.** Restava um fio entre as duas
+  colunas congeladas: o separador do TOTAL era uma borda **translúcida** (60% de
+  opacidade) exatamente na fronteira com o saldo — a tabela passava por trás
+  dele — e o arredondamento subpixel da tabela abria ainda um resquício. Agora
+  o separador é uma borda **opaca** própria da coluna saldo, que cobre a
+  fronteira em qualquer cenário de largura/zoom.
+- **Lançamento em equipe: o que um lança aparece para o outro.** Testando com 2
+  logins ao mesmo tempo, o que uma pessoa lançava só aparecia para a outra
+  depois de sair e entrar na página. Agora o Lançamento se atualiza
+  **silenciosamente a cada 15 segundos** (e na hora em que a janela volta ao
+  foco) — balões de escolas, badges de conferência, TOTAL/saldo e a aba
+  Conferência (todas as escolas) inclusive.
+- **E sem atrapalhar quem está digitando** (a preocupação com “atualizar
+  constante”): a atualização **não roda** enquanto alguém digita uma
+  quantidade (campo focado), enquanto um diálogo está aberto (conferência
+  cega, fechamento) ou com a aba oculta; o que foi digitado e ainda não salvou
+  **sempre vence** o servidor (nada é sobrescrito); e a atualização não toca
+  na seleção de escolas, na busca, no scroll nem no foco — só nos dados.
 
 ## Atualizando para a v0.6.2 (patch — no Codespace, ~1 min)
 
