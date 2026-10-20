@@ -34,7 +34,7 @@ interface Product {
   licitations: Licitation[];
 }
 interface Supplier {
-  id: string; name: string; isAF: boolean; cnpj: string | null; email: string | null; phone: string | null; active: boolean;
+  id: string; name: string; isAF: boolean; cnpj: string | null; email: string | null; phone: string | null; contractNumber: string | null; active: boolean;
   licitations: { id: string; productId: string; product: string; unit: string; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null; active: boolean }[];
 }
 interface UserRow { id: string; name: string; email: string; role: string; active: boolean; lastSeenAt: string | null }
@@ -288,7 +288,7 @@ function FornecedoresTab() {
   const [editLicit, setEditLicit] = useState<(Supplier["licitations"][number] & { supplier: string }) | null>(null);
   const [form, setForm] = useState<Record<string, unknown>>({});
   const [newOpen, setNewOpen] = useState(false);
-  const [newSup, setNewSup] = useState({ name: "", isAF: false });
+  const [newSup, setNewSup] = useState({ name: "", isAF: false, contractNumber: "" });
 
   const load = () => api<{ suppliers: Supplier[] }>("/api/suppliers").then((r) => setSuppliers(r.suppliers)).catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
@@ -308,10 +308,20 @@ function FornecedoresTab() {
   const create = async () => {
     if (!newSup.name) return;
     try {
-      await api("/api/suppliers", { method: "POST", body: JSON.stringify(newSup) });
+      await api("/api/suppliers", { method: "POST", body: JSON.stringify({ name: newSup.name, isAF: newSup.isAF, contractNumber: newSup.contractNumber.trim() || null }) });
       toast.success("Fornecedor criado");
       setNewOpen(false);
-      setNewSup({ name: "", isAF: false });
+      setNewSup({ name: "", isAF: false, contractNumber: "" });
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
+  const saveContract = async (s: Supplier, value: string) => {
+    const v = value.trim() || null;
+    if (v === s.contractNumber) return;
+    try {
+      await api("/api/suppliers", { method: "PATCH", body: JSON.stringify({ id: s.id, contractNumber: v }) });
+      toast.success(`Contrato nº ${v ?? "removido"} — ${s.name}`);
       load();
     } catch (e) { toast.error((e as Error).message); }
   };
@@ -334,6 +344,16 @@ function FornecedoresTab() {
                 {s.isAF && <Badge className="h-5 bg-emerald-600 text-white text-[10px]"><Leaf className="w-3 h-3" /> AF</Badge>}
                 {!s.active && <Badge variant="outline" className="h-5 text-[10px]">inativo</Badge>}
                 <span className="ml-auto text-xs text-muted-foreground">{s.licitations.filter((l) => l.active).length} itens</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Label className="text-xs text-muted-foreground shrink-0">Contrato nº</Label>
+                <Input
+                  defaultValue={s.contractNumber ?? ""}
+                  placeholder="ex.: 123/2025 — sai no pedido impresso"
+                  className="qty-input h-7 text-xs"
+                  onBlur={(e) => saveContract(s, e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                />
               </div>
               <div className="max-h-56 overflow-y-auto thin-scroll divide-y rounded-lg border">
                 {s.licitations.map((l) => (
@@ -383,6 +403,10 @@ function FornecedoresTab() {
           <DialogHeader><DialogTitle>Novo fornecedor</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5"><Label>Nome</Label><Input value={newSup.name} onChange={(e) => setNewSup((s) => ({ ...s, name: e.target.value }))} /></div>
+            <div className="space-y-1.5">
+              <Label>Contrato nº</Label>
+              <Input value={newSup.contractNumber} placeholder="ex.: 123/2025" onChange={(e) => setNewSup((s) => ({ ...s, contractNumber: e.target.value }))} />
+            </div>
             <div className="flex items-center gap-2">
               <Switch id="af" checked={newSup.isAF} onCheckedChange={(v) => setNewSup((s) => ({ ...s, isAF: v }))} />
               <Label htmlFor="af">Agricultura Familiar</Label>

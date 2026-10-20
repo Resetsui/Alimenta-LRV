@@ -30,7 +30,7 @@ export async function GET(req: Request) {
 
   // agrupar por fornecedor, mantendo apenas a MAIOR versão (a atual; anteriores = histórico REV)
   const bySupplier = new Map<string, {
-    supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null };
+    supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null };
     version: number; generatedAt: string;
     rows: { productId: string; product: string; licitName: string | null; unit: string; perSchool: { schoolId: string; school: string; quantity: number }[]; total: number }[];
   }>();
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
         })
         .sort((a, b) => (a.licitName ?? a.product).localeCompare(b.licitName ?? b.product));
       bySupplier.set(o.supplierId, {
-        supplier: { id: o.supplierId, name: o.supplier.name, isAF: o.supplier.isAF, email: o.supplier.email, phone: o.supplier.phone },
+        supplier: { id: o.supplierId, name: o.supplier.name, isAF: o.supplier.isAF, email: o.supplier.email, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
         version: o.version, generatedAt: o.generatedAt.toISOString(), rows,
       });
     }

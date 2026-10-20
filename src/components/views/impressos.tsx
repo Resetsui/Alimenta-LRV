@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, useApp, fmtBR, fmtQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -21,7 +22,7 @@ import {
 interface OrderRow { productId: string; product: string; licitName: string | null; unit: string; total: number; perSchool: { schoolId: string; school: string; quantity: number }[] }
 interface OrderData {
   week: { id: string; label: string; delivery: string; status: string };
-  orders: { supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null }; version: number; generatedAt: string; rows: OrderRow[] }[];
+  orders: { supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null }; version: number; generatedAt: string; rows: OrderRow[] }[];
   schools: { id: string; name: string }[];
 }
 interface GuideItem { productId: string; product: string; licitCode: string | null; approvedBrand: string | null; quantity: number; unit: string }
@@ -31,6 +32,38 @@ interface Guide {
   contactName: string | null; items: GuideItem[];
 }
 interface GuideData { week: { id: string; label: string; status: string; dispatchFrom: string | null; dispatchTo: string | null }; guides: Guide[] }
+
+// ─── Helpers puros (pedido por fornecedor) ─────────────────────────────────
+
+// TODAS as escolas do pedido = união das escolas de todos os produtos
+// (nem toda escola pede todos os produtos — o cabeçalho antigo usava só o
+// 1º produto e as colunas desalinhavam das células)
+function orderSchools(o: OrderData["orders"][number]): { schoolId: string; school: string }[] {
+  const map = new Map<string, string>();
+  for (const r of o.rows) for (const ps of r.perSchool) if (!map.has(ps.schoolId)) map.set(ps.schoolId, ps.school);
+  return [...map.entries()]
+    .map(([schoolId, school]) => ({ schoolId, school }))
+    .sort((a, b) => a.school.localeCompare(b.school));
+}
+
+function qtyOf(r: OrderRow, schoolId: string): number {
+  return r.perSchool.find((x) => x.schoolId === schoolId)?.quantity ?? 0;
+}
+
+// nome curto p/ coluna vertical e grade de assinatura (prefixos abreviados)
+const SCHOOL_ABBR: [RegExp, string][] = [
+  [/^Fund\. Integral /i, "F.Int. "],
+  [/^Fund\. Regular /i, "F.Reg. "],
+  [/^Pré[- ]Escola /i, "Pré-Esc. "],
+  [/^Creche /i, "Cr. "],
+  [/^Interior /i, "Int. "],
+];
+function shortSchool(name: string, max: number): string {
+  let n = name.replace(/\s+/g, " ").trim();
+  for (const [re, rep] of SCHOOL_ABBR) n = n.replace(re, rep);
+  if (n.length <= max) return n;
+  return n.slice(0, max - 1).trimEnd() + "…";
+}
 
 type PrintMode =
   | { kind: "order"; supplierId: string }
@@ -169,53 +202,71 @@ export function ImpressosView() {
                 </Button>
               </div>
             )}
-            {orders.orders.map((o) => (
+            {orders.orders.map((o) => {
+              const cols = orderSchools(o);
+              return (
               <Card key={o.supplier.id}>
                 <CardContent className="p-4 space-y-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="font-bold tracking-tight">{o.supplier.name}</div>
                     {o.supplier.isAF && <Badge className="bg-emerald-600 text-white h-5"><Leaf className="w-3 h-3" /> agricultura familiar</Badge>}
                     {o.version > 1 && <Badge variant="outline" className="text-amber-600 border-amber-400/60"><RotateCcw className="w-3 h-3" /> REV {o.version}</Badge>}
+                    {o.supplier.contractNumber && (
+                      <Badge variant="outline" className="h-5 text-[10px] tabular-nums">Contrato nº {o.supplier.contractNumber}</Badge>
+                    )}
                     <span className="text-xs text-muted-foreground ml-auto tabular-nums">
-                      {o.rows.length} produtos · {o.rows[0]?.perSchool.length ?? 0} escolas · entrega {fmtBR(orders.week.delivery)}
+                      {o.rows.length} produtos · {cols.length} escolas · entrega {fmtBR(orders.week.delivery)}
                     </span>
                     <Button size="sm" onClick={() => doPrint({ kind: "order", supplierId: o.supplier.id })}>
                       <Printer className="w-3.5 h-3.5" /> Imprimir
                     </Button>
                   </div>
-                  <div className="overflow-x-auto thin-scroll rounded-lg border max-h-64">
-                    <table className="text-xs tabular-nums">
-                      <thead className="bg-muted sticky top-0">
+                  <div className="overflow-x-auto thin-scroll rounded-lg border max-h-72">
+                    <table className="text-xs tabular-nums" style={{ minWidth: 240 + cols.length * 78 }}>
+                      <thead className="bg-muted sticky top-0 z-10">
                         <tr>
-                          <th className="text-left px-3 py-1.5 border-r min-w-40">Produto</th>
-                          <th className="px-2 py-1.5 border-r">un.</th>
-                          {o.rows[0]?.perSchool.map((ps) => (
-                            <th key={ps.schoolId} className="px-2 py-1.5 border-r whitespace-nowrap">
-                              <span className="inline-block max-w-[70px] truncate align-bottom" title={ps.school}>{ps.school}</span>
+                          <th className="text-left px-3 py-1.5 border-r sticky left-0 z-20 bg-muted min-w-[176px]">Produto</th>
+                          <th className="px-2 py-1.5 border-r w-9">un.</th>
+                          {cols.map((c) => (
+                            <th key={c.schoolId} className="px-1.5 py-1.5 border-r align-bottom min-w-[78px]" title={c.school}>
+                              <span className="block text-[10px] leading-[1.2] text-center line-clamp-3">{c.school}</span>
                             </th>
                           ))}
-                          <th className="px-3 py-1.5 text-right bg-primary/10">TOTAL</th>
+                          <th className="px-3 py-1.5 text-right bg-muted sticky right-0 z-20 border-l min-w-[64px]">TOTAL</th>
                         </tr>
                       </thead>
                       <tbody>
                         {o.rows.map((r) => (
                           <tr key={r.productId} className="border-t">
-                            <td className="px-3 py-1 border-r font-medium">{r.licitName ?? r.product}</td>
-                            <td className="px-2 py-1 border-r text-muted-foreground">{r.unit}</td>
-                            {r.perSchool.map((ps) => (
-                              <td key={ps.schoolId} className="px-2 py-1 border-r text-right">
-                                {ps.quantity > 0 ? fmtQty(ps.quantity) : "·"}
-                              </td>
-                            ))}
-                            <td className="px-3 py-1 text-right font-bold bg-primary/5">{fmtQty(r.total)}</td>
+                            <td className="px-3 py-1 border-r font-medium sticky left-0 z-10 bg-card">{r.licitName ?? r.product}</td>
+                            <td className="px-2 py-1 border-r text-center text-muted-foreground">{r.unit}</td>
+                            {cols.map((c) => {
+                              const q = qtyOf(r, c.schoolId);
+                              return <td key={c.schoolId} className="px-2 py-1 border-r text-right">{q > 0 ? fmtQty(q) : "·"}</td>;
+                            })}
+                            <td className="px-3 py-1 text-right font-bold sticky right-0 z-10 bg-card border-l">{fmtQty(r.total)}</td>
                           </tr>
                         ))}
                       </tbody>
+                      <tfoot>
+                        <tr className="border-t-2 font-bold bg-muted/70">
+                          <td colSpan={2} className="px-3 py-1.5 sticky left-0 bg-muted/70 text-[10px] uppercase tracking-wide">Total por escola</td>
+                          {cols.map((c) => (
+                            <td key={c.schoolId} className="px-2 py-1 border-r text-right">
+                              {fmtQty(o.rows.reduce((s, r) => s + qtyOf(r, c.schoolId), 0))}
+                            </td>
+                          ))}
+                          <td className="px-3 py-1 text-right sticky right-0 bg-muted/70">
+                            {fmtQty(o.rows.reduce((s, r) => s + r.total, 0))}
+                          </td>
+                        </tr>
+                      </tfoot>
                     </table>
                   </div>
                 </CardContent>
               </Card>
-            ))}
+              );
+            })}
           </TabsContent>
 
           {/* ── GUIAS ─────────────────────────────────────────────────── */}
@@ -345,104 +396,149 @@ export function ImpressosView() {
       </Dialog>
 
       {/* ── DOCUMENTO DE IMPRESSÃO (A4) ───────────────────────────────── */}
-      {printMode && (
+      {/* Portal no body: o print-doc sai da árvore do app para que o CSS de
+          impressão possa esconder a tela inteira (body > *:not(.print-doc)) —
+          sem isso, células sticky (z-10+) e fundos da view vazam por cima
+          do documento impresso */}
+      {printMode && createPortal(
         <div className="print-doc">
           {printMode.kind === "order" && <PrintOrder orders={orders} filterId={printMode.supplierId} />}
           {printMode.kind === "orders-all" && <PrintOrder orders={orders} filterId={null} />}
           {printMode.kind === "guide" && <PrintGuide guides={guides.guides} onlyId={printMode.guideId} weekLabel={guides.week.label} />}
           {printMode.kind === "guides-all" && <PrintGuide guides={guides.guides} onlyId={null} weekLabel={guides.week.label} />}
           {printMode.kind === "guides-route" && <PrintGuide guides={guides.guides} onlyId={null} route={printMode.route} weekLabel={guides.week.label} />}
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
 }
 
-// ─── Impressão: pedido por fornecedor ────────────────────────────────────────
+// ─── Impressão: pedido por fornecedor (A4 paisagem, 1 folha, P&B) ────────────
+// Layout: cabeçalho institucional com brasão + nº do contrato · matriz
+// produtos × escolas (nomes verticais, todas as escolas do pedido) · grade
+// de assinatura + data por escola no pé da folha. Tons de cinza (impressora
+// preto e branco). Com 26-27 escolas continua em 1 folha (colunas dinâmicas).
 function PrintOrder({ orders, filterId }: { orders: OrderData; filterId: string | null }) {
   const list = filterId ? orders.orders.filter((o) => o.supplier.id === filterId) : orders.orders;
-  const perPage = 14; // escolas por página (colunas)
   return (
     <div>
-      {list.map((o) => {
-        const schoolCols = o.rows[0]?.perSchool ?? [];
-        const pages: typeof schoolCols[] = [];
-        for (let i = 0; i < schoolCols.length; i += perPage) pages.push(schoolCols.slice(i, i + perPage));
-        if (pages.length === 0) pages.push([]);
-        return pages.map((cols, pageIdx) => (
-          <div key={`${o.supplier.id}-${pageIdx}`} className={pageIdx > 0 ? "page-break" : ""}>
-            <div className="brand-bar" style={{ paddingTop: 6, display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-              <div>
-                <span className="brand-mark">LRV ALIMENTA</span>
-                <div style={{ fontWeight: 700, fontSize: "12pt", marginTop: 4 }}>
-                  PREFEITURA DE LUCAS DO RIO VERDE · Secretaria de Educação
-                </div>
-                <div style={{ fontSize: "9.5pt" }}>Alimentação Escolar — Pedido semanal de insumos</div>
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontWeight: 700, fontSize: "13pt" }}>PEDIDO SEMANAL</div>
-                <div style={{ fontSize: "9.5pt" }}>{orders.week.label} · entrega {fmtBR(orders.week.delivery)}</div>
-                {pages.length > 1 && <div style={{ fontSize: "8pt" }}>folha {pageIdx + 1} de {pages.length}</div>}
-              </div>
+      {/* o pedido do fornecedor sai em PAISAGEM para comportar todas as escolas */}
+      <style>{`@media print { @page { size: A4 landscape; margin: 6mm 6mm; } }`}</style>
+      {list.map((o, i) => (
+        <div key={o.supplier.id} className={i > 0 ? "page-break" : ""}>
+          <PrintOrderSheet o={o} week={orders.week} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: OrderData["week"] }) {
+  const cols = orderSchools(o);
+  // com todas as escolas na folha, a matriz ganha corpo: >9 produtos ativa o
+  // modo denso (linha menor) para manter o pedido + assinaturas em 1 folha
+  const dense = o.rows.length > 9;
+  const perPage = dense ? 20 : 14; // produtos por folha; mais que isso → folhas extras
+  const pages: OrderRow[][] = [];
+  for (let i = 0; i < o.rows.length; i += perPage) pages.push(o.rows.slice(i, i + perPage));
+  if (pages.length === 0) pages.push([]);
+  // largura de coluna dinâmica: poucas escolas → colunas folgadas; 27 escolas
+  // → ~8mm (a soma das colunas tem que caber nos 285mm úteis do A4 paisagem,
+  // margem 6mm de cada lado)
+  const avail = 285 - 62 - 9 - 12;
+  const colW = cols.length ? Math.max(7.4, Math.min(22, avail / cols.length)) : 12;
+  const last = pages.length - 1;
+
+  return (
+    <>
+      {pages.map((pageRows, pi) => (
+        <div key={pi} className={pi > 0 ? "page-break" : ""}>
+          <div className="po-head">
+            <img src="/brasao-lrv.png" alt="" className="po-brasao" />
+            <div>
+              <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
+              <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
             </div>
-            <div style={{ display: "flex", gap: 14, fontSize: "9.5pt", margin: "3mm 0 2.5mm", alignItems: "baseline" }}>
-              <div style={{ fontSize: "11pt" }}><b>Fornecedor:</b> {o.supplier.name}{o.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
-              {o.supplier.phone && <div><b>Fone:</b> {o.supplier.phone}</div>}
-              <div style={{ marginLeft: "auto" }}>
-                {o.version > 1 && <b>*** REV {o.version} — substitui a versão anterior ***</b>}
-              </div>
-            </div>
-            <table className="print-table">
-              <thead>
-                <tr>
-                  <th style={{ minWidth: 120 }}>Produto</th>
-                  <th>un.</th>
-                  {cols.map((c, i) => (
-                    <th key={c.schoolId} style={{ textAlign: "right" }} title={c.school}>
-                      {String(i + 1).padStart(2, "0")} {c.school.split(" ")[0].slice(0, 10)}
-                    </th>
-                  ))}
-                  <th style={{ textAlign: "right" }}>TOTAL</th>
-                </tr>
-              </thead>
-              <tbody>
-                {o.rows.map((r) => (
-                  <tr key={r.productId}>
-                    <td>{r.licitName ?? r.product}</td>
-                    <td style={{ textAlign: "center" }}>{r.unit}</td>
-                    {cols.map((c) => {
-                      const hit = r.perSchool.find((x) => x.schoolId === c.schoolId);
-                      return <td key={c.schoolId} style={{ textAlign: "right" }}>{hit && hit.quantity > 0 ? fmtQty(hit.quantity) : "—"}</td>;
-                    })}
-                    <td className="t-strong" style={{ textAlign: "right" }}>
-                      {cols.reduce((s, c) => s + (r.perSchool.find((x) => x.schoolId === c.schoolId)?.quantity ?? 0), 0)}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="t-total">
-                  <td colSpan={2}>TOTAL GERAL</td>
-                  {cols.map((c) => {
-                    const tot = o.rows.reduce((s, r) => s + (r.perSchool.find((x) => x.schoolId === c.schoolId)?.quantity ?? 0), 0);
-                    return <td key={c.schoolId} style={{ textAlign: "right" }}>{fmtQty(tot)}</td>;
-                  })}
-                  <td style={{ textAlign: "right" }}>
-                    {fmtQty(o.rows.reduce((s, r) => s + (cols.length ? cols.reduce((a, c) => a + (r.perSchool.find((x) => x.schoolId === c.schoolId)?.quantity ?? 0), 0) : r.total), 0))}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <div style={{ marginTop: "7mm", fontSize: "9pt", display: "flex", justifyContent: "space-between", alignItems: "flex-end" }}>
-              <div style={{ maxWidth: "60%" }}>Entrega direta na escola · conferir com a merendeira na chegada · duvidas: Secretaria de Educação</div>
-              <div style={{ textAlign: "center" }}>___________________________________<br />Assinatura do recebedor</div>
-            </div>
-            <div className="page-foot">
-              <span>LRV Alimenta — documento gerado {new Date().toLocaleString("pt-BR")}</span>
-              <span>Prefeitura de Lucas do Rio Verde · MT</span>
+            <div className="po-right">
+              <div style={{ fontWeight: 700, fontSize: "11pt", letterSpacing: "0.3px" }}>PEDIDO SEMANAL DE INSUMOS</div>
+              <div>{week.label} · entrega {fmtBR(week.delivery)}</div>
+              {pages.length > 1 && <div>folha {pi + 1} de {pages.length}</div>}
             </div>
           </div>
-        ));
-      })}
-    </div>
+
+          <div className="po-suprow">
+            <div><span className="po-sup-name">{o.supplier.name}</span>{o.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
+            {o.supplier.phone && <div>Fone: {o.supplier.phone}</div>}
+            <div style={{ marginLeft: "auto" }}>
+              <span className="po-contract">Contrato nº {o.supplier.contractNumber || "____________"}</span>
+            </div>
+          </div>
+          {o.version > 1 && <div className="po-rev">*** REV {o.version} — SUBSTITUI A VERSÃO ANTERIOR ***</div>}
+
+          <table className={cn("po-matrix", dense && "dense")}>
+            <colgroup>
+              <col style={{ width: "62mm" }} />
+              <col style={{ width: "9mm" }} />
+              {cols.map((c) => <col key={c.schoolId} style={{ width: `${colW}mm` }} />)}
+              <col style={{ width: "12mm" }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th className="po-th-left">Produto</th>
+                <th style={{ textAlign: "center" }}>un.</th>
+                {cols.map((c) => (
+                  <th key={c.schoolId} className="po-vname" title={c.school}>{shortSchool(c.school, 34)}</th>
+                ))}
+                <th style={{ textAlign: "right" }}>TOTAL</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pageRows.map((r) => (
+                <tr key={r.productId}>
+                  <td className="po-td-left">{r.licitName ?? r.product}</td>
+                  <td style={{ textAlign: "center" }}>{r.unit}</td>
+                  {cols.map((c) => {
+                    const q = qtyOf(r, c.schoolId);
+                    return <td key={c.schoolId}>{q > 0 ? fmtQty(q) : ""}</td>;
+                  })}
+                  <td className="po-col-total">{fmtQty(r.total)}</td>
+                </tr>
+              ))}
+              {pi === last && cols.length > 0 && (
+                <tr className="po-tr-total">
+                  <td colSpan={2} className="po-td-left" style={{ fontSize: "6.8pt", letterSpacing: "0.3px" }}>TOTAL POR ESCOLA</td>
+                  {cols.map((c) => (
+                    <td key={c.schoolId}>{fmtQty(o.rows.reduce((s, r) => s + qtyOf(r, c.schoolId), 0))}</td>
+                  ))}
+                  <td>{fmtQty(o.rows.reduce((s, r) => s + r.total, 0))}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+
+          {pi === last && cols.length > 0 && (
+            <>
+              <div className="po-sign-title">Recebimento — a escola assina no ato da entrega</div>
+              <div className="po-sign-grid">
+                {cols.map((c) => (
+                  <div className="po-sign-cell" key={c.schoolId}>
+                    <div className="po-sign-name" title={c.school}>{shortSchool(c.school, 30)}</div>
+                    <div className="po-sign-line"><span className="po-sign-ass" /><span className="po-sign-date" /></div>
+                    <div className="po-sign-labels"><span className="l1">Assinatura</span><span className="l2">Data</span></div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          <div className="page-foot">
+            <span>Entrega direta na escola — conferir com a merendeira na chegada</span>
+            <span>Documento gerado em {new Date().toLocaleString("pt-BR")} · Prefeitura de Lucas do Rio Verde · MT</span>
+          </div>
+        </div>
+      ))}
+    </>
   );
 }
 

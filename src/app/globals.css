@@ -154,6 +154,10 @@
   @page { size: A4; margin: 9mm 8mm; }
   html, body { background: #fff !important; color: #000 !important; }
   .no-print { display: none !important; }
+  /* o print-doc é renderizado num PORTAL como filho direto do body —
+     na impressão a tela inteira some e só sai o documento (sem isso,
+     células sticky (z-10+) e fundos das views vazam por cima da folha) */
+  body > *:not(.print-doc) { display: none !important; }
   .print-doc { display: block !important; position: absolute; inset: 0; margin: 0; padding: 0; background: #fff; color: #000; }
   .print-doc * { color: #000 !important; border-color: #999 !important; }
   .print-only { display: block !important; }
@@ -183,6 +187,72 @@
 
   .print-doc .page-break { break-before: page; }
   .print-doc .page-foot { display: flex; justify-content: space-between; font-size: 7.5pt; color: #555 !important; margin-top: 3mm; }
+
+  /* ─── Pedido do fornecedor — A4 PAISAGEM, preto e branco ────────────────
+     1 folha: matriz produtos × escolas (nomes verticais) + grade de
+     assinatura/data por escola. Tudo em tons de cinza (impressora P&B). */
+  .print-doc .po-head { display: flex; align-items: center; gap: 3.5mm; border-bottom: 1.6pt solid #000; padding-bottom: 1.2mm; }
+  .print-doc .po-brasao { width: 12.5mm; height: auto; flex: none; }
+  .print-doc .po-pref { font-size: 11.5pt; font-weight: 700; letter-spacing: 0.2px; line-height: 1.15; }
+  .print-doc .po-secret { font-size: 8pt; line-height: 1.2; }
+  .print-doc .po-right { margin-left: auto; text-align: right; font-size: 8.5pt; line-height: 1.35; flex: none; }
+  .print-doc .po-contract {
+    display: inline-block; border: 1.2pt solid #000; padding: 0.8mm 2.2mm;
+    font-weight: 700; font-size: 9pt; margin-top: 1mm; white-space: nowrap;
+  }
+  .print-doc .po-suprow { display: flex; gap: 6mm; font-size: 9pt; margin: 1mm 0 1mm; align-items: baseline; }
+  .print-doc .po-sup-name { font-size: 11pt; font-weight: 700; }
+  .print-doc .po-rev {
+    border: 1.2pt solid #000; font-weight: 700; font-size: 9.5pt; text-align: center;
+    padding: 0.8mm 0; margin-bottom: 1.2mm; letter-spacing: 0.5px;
+  }
+
+  .print-doc table.po-matrix { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 7.5pt; }
+  .print-doc table.po-matrix th, .print-doc table.po-matrix td {
+    border: 0.9pt solid #000; padding: 1.6px 2px; overflow: hidden;
+  }
+  .print-doc table.po-matrix th { background: #e8e8e8 !important; }
+  .print-doc table.po-matrix td { text-align: right; white-space: nowrap; }
+  .print-doc table.po-matrix th.po-th-left, .print-doc table.po-matrix td.po-td-left { text-align: left; }
+  .print-doc table.po-matrix .po-col-total { background: #ececec !important; font-weight: 700; }
+  .print-doc table.po-matrix tr.po-tr-total td { background: #e0e0e0 !important; font-weight: 700; }
+  .print-doc table.po-matrix.dense { font-size: 6.8pt; }
+  .print-doc table.po-matrix.dense th, .print-doc table.po-matrix.dense td { padding: 1px 1.5px; }
+
+  /* nome da escola na vertical (lê de baixo para cima; quebra em colunas
+     verticais quando o nome é comprido) */
+  .print-doc .po-vname {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    height: 18mm;
+    padding: 2px 0;
+    font-size: 6.4pt;
+    line-height: 1.2;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  /* grade de assinatura + data por escola (a escola assina no recebimento) —
+     auto-fill: 4 colunas com poucas escolas, 5 colunas quando são 21+ →
+     26-27 escolas em 6 linhas. break-inside: a grade nunca é cortada ao
+     meio — se não couber, vai inteira para a folha seguinte */
+  .print-doc .po-sign-title {
+    font-size: 7.6pt; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.4px; margin: 2mm 0 1mm; break-after: avoid;
+  }
+  .print-doc .po-sign-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(50mm, 1fr)); gap: 1.2mm 2.2mm; break-inside: avoid; }
+  .print-doc .po-sign-cell { border: 0.9pt solid #000; padding: 0.6mm 1.2mm 0.4mm; }
+  .print-doc .po-sign-name {
+    font-size: 6.3pt; font-weight: 700; text-transform: uppercase;
+    white-space: nowrap; overflow: hidden; line-height: 1.05;
+  }
+  .print-doc .po-sign-line { display: flex; gap: 2.2mm; align-items: flex-end; margin-top: 2mm; }
+  .print-doc .po-sign-ass { flex: 1; border-bottom: 0.7pt solid #000; min-height: 3mm; }
+  .print-doc .po-sign-date { width: 15mm; flex: none; border-bottom: 0.7pt solid #000; text-align: center; min-height: 3mm; font-size: 6.2pt; }
+  .print-doc .po-sign-labels { display: flex; gap: 2.2mm; font-size: 5.4pt; color: #333 !important; margin-top: 0.2mm; line-height: 1; }
+  .print-doc .po-sign-labels .l1 { flex: 1; }
+  .print-doc .po-sign-labels .l2 { width: 15mm; flex: none; text-align: center; }
 }
 
 /* fora do print, o documento fica oculto */

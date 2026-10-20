@@ -126,6 +126,7 @@ model Supplier {
   cnpj   String?
   email  String?
   phone  String?
+  contractNumber String? // nº do contrato/pregão/ata — impresso no cabeçalho do pedido
   active Boolean @default(true)
 
   licitations Licitation[]

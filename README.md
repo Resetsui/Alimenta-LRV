@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.3
+# LRV Alimenta · v0.7
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,57 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.7 (patch — no Codespace, ~2 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.7.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.7.zip
+   ```
+2. **Este patch muda o schema** (coluna nova "contrato nº" no fornecedor) — rode:
+   ```bash
+   bun run db:push
+   ```
+   (só adiciona a coluna — nenhum dado é perdido nem alterado)
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+
+## O que mudou na v0.7 (pedido do fornecedor: tela + guia de impressão nova)
+
+- **Tabela de pedidos na tela consertada.** O cabeçalho era montado com as
+  escolas do primeiro produto da lista — quando uma escola não pedia esse
+  produto, as colunas desalinhavam (número sem nome, como você viu). Agora a
+  tabela mostra **todas as escolas do pedido** (união dos produtos), com o
+  nome em até 3 linhas (passe o mouse para ver o completo), coluna Produto e
+  TOTAL congeladas na rolagem e uma linha de total por escola no pé.
+- **Guia de impressão do fornecedor redesenhada — 1 folha, deitada (A4
+  paisagem), preto e branco.** Feita para comportar as 26/27 escolas numa
+  única folha:
+  - **Brasão da prefeitura** + cabeçalho institucional no topo (ar de
+    documento oficial);
+  - **Contrato nº** em destaque no canto direito (vem do cadastro do
+    fornecedor; se estiver vazio, sai uma linha para preencher à mão);
+  - matriz **produtos × escolas** com o nome das escolas na vertical,
+    completo (acabou o “02 APAE” — sem números na frente), TOTAL por
+    produto e linha TOTAL POR ESCOLA;
+  - embaixo, quadro de **RECEBIMENTO** com um campo de assinatura + data
+    para **cada escola** — pequenos, organizados em colunas;
+  - se um pedido tiver muitos produtos (>14), a matriz compacta sozinha;
+    se ainda assim não couber, o quadro de assinaturas vai inteiro para a
+    folha seguinte — nunca é cortado no meio.
+- **Contrato nº por fornecedor**: Cadastros → Fornecedores → campo "Contrato
+  nº" em cada card (salva ao sair do campo). Sai no cabeçalho do pedido
+  impresso e como selo no card da tela.
+- **Brasão**: `public/brasao-lrv.png` (versão oficial, fundo transparente,
+  boa para P&B). Se a assessoria tiver um arquivo melhor, é só substituir
+  esse arquivo com o mesmo nome.
+- **Correção invisível na impressão**: o documento de impressão agora é
+  montado fora da tela do sistema — nada da interface (tabelas, colunas
+  congeladas) vaza para o papel em nenhuma impressão (pedidos, guias e
+  relatórios).
 
 ## Atualizando para a v0.6.3 (patch — no Codespace, ~1 min)
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, fmtQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -303,8 +304,8 @@ export function RelatoriosView() {
         )}
       </div>
 
-      {/* print doc */}
-      {data && (
+      {/* print doc — portal no body (o CSS de impressão esconde o app inteiro) */}
+      {data && createPortal(
         <div className="print-doc">
           <div style={{ padding: "2mm 1mm" }}>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "2px solid #000", paddingBottom: 6, marginBottom: 8 }}>
@@ -367,7 +368,8 @@ export function RelatoriosView() {
               <div>LRV Alimenta — {new Date().toLocaleString("pt-BR")}</div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
