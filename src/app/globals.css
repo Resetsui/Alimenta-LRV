@@ -173,17 +173,14 @@
   .cut-line { border-top: 1px dashed #666; margin: 5mm 0; position: relative; }
   .cut-line::after { content: "✂ corte aqui"; position: absolute; right: 0; top: -9px; font-size: 8pt; color: #666 !important; background: #fff; padding: 0 4px; }
 
-  /* tabela compacta: mais itens na folha sem apertar demais */
-  table.print-table { width: 100%; border-collapse: collapse; font-size: 8.6pt; }
+  /* tabela compacta: mais itens na folha sem apertar demais (line-height
+     controlado — o reset do Tailwind usa 1.5 e infla a linha da tabela) */
+  table.print-table { width: 100%; border-collapse: collapse; font-size: 8.6pt; line-height: 1.3; }
   table.print-table th, table.print-table td { border: 1px solid #999; padding: 2.5px 4px; }
   table.print-table th { background: #ececec !important; text-align: left; font-size: 8.2pt; text-transform: uppercase; letter-spacing: 0.3px; }
   table.print-table tbody tr:nth-child(even) td { background: #f6f6f6 !important; }
   table.print-table td.t-strong { font-weight: 700; }
   table.print-table tr.t-total td { background: #e8e8e8 !important; font-weight: 700; }
-
-  /* guias com muitos itens: encolhe um degrau para caber as 2 vias */
-  .print-doc .dense table.print-table { font-size: 7.8pt; }
-  .print-doc .dense table.print-table th, .print-doc .dense table.print-table td { padding: 2px 3px; }
 
   .print-doc .page-break { break-before: page; }
   .print-doc .page-foot { display: flex; justify-content: space-between; font-size: 7.5pt; color: #555 !important; margin-top: 3mm; }
@@ -214,6 +211,14 @@
   .print-doc table.po-matrix th { background: #e8e8e8 !important; }
   .print-doc table.po-matrix td { text-align: right; white-space: nowrap; }
   .print-doc table.po-matrix th.po-th-left, .print-doc table.po-matrix td.po-td-left { text-align: left; }
+  /* coluna de produto estreita (35mm): nome comprido quebra em 2-3 linhas
+     em vez de ser cortado — fonte um degrau menor que a matriz */
+  .print-doc table.po-matrix td.po-td-left {
+    white-space: normal;
+    overflow-wrap: break-word;
+    font-size: 7pt;
+    line-height: 1.15;
+  }
   .print-doc table.po-matrix .po-col-total { background: #ececec !important; font-weight: 700; }
   .print-doc table.po-matrix tr.po-tr-total td { background: #e0e0e0 !important; font-weight: 700; }
   .print-doc table.po-matrix.dense { font-size: 6.8pt; }
@@ -253,6 +258,31 @@
   .print-doc .po-sign-labels { display: flex; gap: 2.2mm; font-size: 5.4pt; color: #333 !important; margin-top: 0.2mm; line-height: 1; }
   .print-doc .po-sign-labels .l1 { flex: 1; }
   .print-doc .po-sign-labels .l2 { width: 15mm; flex: none; text-align: center; }
+
+  /* ─── Guia de despacho — mesma identidade do pedido (A4 retrato) ────────
+     2 vias na mesma folha (1ª fica na escola, 2ª volta ao CD) separadas
+     por linha de corte. Tudo preto e branco. */
+  .print-doc .po-via { break-inside: avoid; } /* uma via nunca é cortada ao meio */
+
+  /* tarja que identifica a via (fundo preto, texto branco — sai bem em P&B) */
+  .print-doc .po-via-tag {
+    display: inline-block; background: #000 !important; color: #fff !important;
+    font-weight: 700; font-size: 8.5pt; letter-spacing: 0.4px;
+    padding: 0.7mm 3mm; white-space: nowrap;
+  }
+  .print-doc .po-via-tag * { color: #fff !important; }
+
+  /* linha de assinaturas da guia (merendeira · conferente · data/hora) */
+  .print-doc .po-ass { display: flex; gap: 8mm; margin-top: 5mm; font-size: 8.5pt; }
+  .print-doc .po-ass > div { flex: 1; border-top: 0.9pt solid #000; padding-top: 1.5px; }
+
+  /* guia com muitos itens (dense no container da via): fonte menor, linha
+     mais justa e espaçamentos reduzidos — as 2 vias seguem cabendo na folha */
+  .print-doc .dense table.print-table { font-size: 7.5pt; line-height: 1.15; }
+  .print-doc .dense table.print-table th, .print-doc .dense table.print-table td { padding: 1.5px 2.5px; }
+  .print-doc .dense .cut-line { margin: 2mm 0; }
+  .print-doc .dense .po-ass { margin-top: 3mm; }
+  .print-doc .dense .po-rev { font-size: 8.5pt; padding: 0.5mm 0; margin-bottom: 0.8mm; }
 }
 
 /* fora do print, o documento fica oculto */

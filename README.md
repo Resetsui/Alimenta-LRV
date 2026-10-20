@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.7
+# LRV Alimenta · v0.7.1
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,43 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.7.1 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.7.1.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.7.1.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+   (Este patch **não mexe no banco** — nada de `db:push` desta vez.)
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+
+## O que mudou na v0.7.1 (medidas da guia do fornecedor + guia de despacho com a mesma cara)
+
+- **Medidas da guia do fornecedor no milímetro** (como você pediu): coluna
+  **Produto com 3,5 cm** (era 6,2 cm) — nome comprido agora quebra em 2-3
+  linhas em vez de ser cortado — e **colunas de escola com 0,8 cm**, com as
+  quantidades alinhadas ao centro, logo abaixo do nome vertical.
+- **Pedido com poucas escolas** (fornecedor pequeno): as colunas de escola
+  esticam um pouco (até 1,8 cm) para a matriz preencher a folha em vez de
+  ficar amontoada num canto — com 26/27 escolas a coluna sai exatamente
+  0,8 cm, como você mediu na régua.
+- **Guia de despacho com a mesma identidade do pedido**: brasão + PREFEITURA
+  MUNICIPAL DE LUCAS DO RIO VERDE no cabeçalho, 100% preto e branco, título
+  GUIA DE DESPACHO com a data de despacho, escola e rota em destaque, e a via
+  identificada numa **tarja preta** (1ª VIA — ESCOLA / 2ª VIA — CONFERENTE
+  DO CD). Continua sendo 2 vias na mesma folha, com linha de corte para
+  recortar.
+- **Guia com muitos itens** (escola que pede quase tudo do estoque): a partir
+  de 17 itens a guia compacta sozinha (letra um degrau menor, linha mais
+  justa) para as 2 vias continuarem cabendo na mesma folha — testada com 22
+  itens em 1 página.
+- O rodapé duplicado da guia saiu (a identidade ficou por conta do
+  cabeçalho, que já traz prefeitura e data) — a folha ganhou espaço para os
+  itens.
 
 ## Atualizando para a v0.7 (patch — no Codespace, ~2 min)
 

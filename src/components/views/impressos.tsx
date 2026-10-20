@@ -443,11 +443,17 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
   const pages: OrderRow[][] = [];
   for (let i = 0; i < o.rows.length; i += perPage) pages.push(o.rows.slice(i, i + perPage));
   if (pages.length === 0) pages.push([]);
-  // largura de coluna dinâmica: poucas escolas → colunas folgadas; 27 escolas
-  // → ~8mm (a soma das colunas tem que caber nos 285mm úteis do A4 paisagem,
-  // margem 6mm de cada lado)
-  const avail = 285 - 62 - 9 - 12;
-  const colW = cols.length ? Math.max(7.4, Math.min(22, avail / cols.length)) : 12;
+  // larguras conforme o gestor mediu na régua: produto 35mm, escola 8mm.
+  // A4 paisagem tem 285mm úteis (margem 6mm) — com 26+ escolas a coluna
+  // trava em 8mm e a partir de 29 encolhe na conta justa para caber na
+  // mesma folha. Com poucas escolas (fornecedor pequeno) a coluna estica
+  // (até 18mm) para a matriz preencher a folha em vez de ficar amontoada
+  // à esquerda com 2/3 de branco.
+  const avail = 283 - 35 - 9 - 12; // espaço sobrando para as colunas de escola
+  const colW = cols.length
+    ? Math.min(cols.length >= 26 ? 8 : 18, avail / cols.length)
+    : 8;
+  const tblW = 35 + 9 + 12 + colW * cols.length;
   const last = pages.length - 1;
 
   return (
@@ -476,9 +482,9 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
           </div>
           {o.version > 1 && <div className="po-rev">*** REV {o.version} — SUBSTITUI A VERSÃO ANTERIOR ***</div>}
 
-          <table className={cn("po-matrix", dense && "dense")}>
+          <table className={cn("po-matrix", dense && "dense")} style={{ width: `${tblW}mm` }}>
             <colgroup>
-              <col style={{ width: "62mm" }} />
+              <col style={{ width: "35mm" }} />
               <col style={{ width: "9mm" }} />
               {cols.map((c) => <col key={c.schoolId} style={{ width: `${colW}mm` }} />)}
               <col style={{ width: "12mm" }} />
@@ -500,7 +506,7 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
                   <td style={{ textAlign: "center" }}>{r.unit}</td>
                   {cols.map((c) => {
                     const q = qtyOf(r, c.schoolId);
-                    return <td key={c.schoolId}>{q > 0 ? fmtQty(q) : ""}</td>;
+                    return <td key={c.schoolId} style={{ textAlign: "center" }}>{q > 0 ? fmtQty(q) : ""}</td>;
                   })}
                   <td className="po-col-total">{fmtQty(r.total)}</td>
                 </tr>
@@ -509,7 +515,7 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
                 <tr className="po-tr-total">
                   <td colSpan={2} className="po-td-left" style={{ fontSize: "6.8pt", letterSpacing: "0.3px" }}>TOTAL POR ESCOLA</td>
                   {cols.map((c) => (
-                    <td key={c.schoolId}>{fmtQty(o.rows.reduce((s, r) => s + qtyOf(r, c.schoolId), 0))}</td>
+                    <td key={c.schoolId} style={{ textAlign: "center" }}>{fmtQty(o.rows.reduce((s, r) => s + qtyOf(r, c.schoolId), 0))}</td>
                   ))}
                   <td>{fmtQty(o.rows.reduce((s, r) => s + r.total, 0))}</td>
                 </tr>
@@ -543,36 +549,42 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
 }
 
 // ─── Impressão: guia de despacho (2 vias na mesma página) ────────────────────
+// Mesma identidade do pedido do fornecedor: brasão + cabeçalho institucional,
+// preto e branco. 1ª via fica na escola, 2ª via com o conferente do CD —
+// separadas por linha de corte. A4 retrato.
 function PrintGuide({ guides, onlyId, route, weekLabel }: { guides: Guide[]; onlyId: string | null; route?: string; weekLabel?: string }) {
   let list = onlyId ? guides.filter((g) => g.id === onlyId) : guides;
   if (route) list = list.filter((g) => (g.route ?? "—") === route);
+  const today = new Date().toLocaleDateString("pt-BR");
   return (
     <div>
       {list.map((g, gi) => (
-        <div key={g.id} className={cn(gi > 0 && "page-break", g.items.length > 18 && "dense")}>
-          {(["1ª VIA — ESCOLA", "2ª VIA — CONFERENTE"] as const).map((via, vi) => (
-            <div key={vi}>
+        <div key={g.id} className={gi > 0 ? "page-break" : ""}>
+          {(["1ª VIA — ESCOLA", "2ª VIA — CONFERENTE DO CD"] as const).map((via, vi) => (
+            <div key={vi} className={cn("po-via", g.items.length > 16 && "dense")}>
               {vi === 1 && <div className="cut-line" />}
-              <div className={vi === 0 ? "brand-bar" : undefined} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", borderBottom: "2px solid #000", paddingBottom: 4 }}>
+              <div className="po-head">
+                <img src="/brasao-lrv.png" alt="" className="po-brasao" style={{ width: "11mm" }} />
                 <div>
-                  {vi === 0 && <span className="brand-mark">LRV ALIMENTA</span>}
-                  <div style={{ fontWeight: 700, fontSize: "12pt", marginTop: vi === 0 ? 3 : 0 }}>
-                    GUIA DE DESPACHO {String(g.number).padStart(2, "0")}
-                    <span style={{ fontSize: "9pt", fontWeight: 400 }}>{weekLabel ? ` · ${weekLabel}` : ""}</span>
-                  </div>
-                  <div style={{ fontSize: "9.5pt" }}>
-                    Escola: <b>{g.school}</b> · Rota {g.route ?? "—"} {g.isSupplement ? "· SUPLEMENTAR" : ""}
-                  </div>
+                  <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
+                  <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
                 </div>
-                <div style={{ textAlign: "right", fontSize: "9pt" }}>
-                  <div>Prefeitura de Lucas do Rio Verde</div>
-                  <div>Alimentação Escolar · MT</div>
+                <div className="po-right">
+                  <div style={{ fontWeight: 700, fontSize: "11pt", letterSpacing: "0.3px" }}>GUIA DE DESPACHO {String(g.number).padStart(2, "0")}</div>
+                  <div>{weekLabel ? `${weekLabel} · ` : ""}despacho {today}</div>
                 </div>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "8.5pt", margin: "1.5mm 0" }}>
-                <div><b>{via}</b>{vi === 1 ? " — marcar cada item na conferência" : " — fica na escola"}</div>
-                <div>Despacho do CD · {new Date().toLocaleDateString("pt-BR")}</div>
+
+              <div className="po-suprow">
+                <div>
+                  Escola: <span className="po-sup-name">{g.school}</span>
+                  {" · "}Rota {g.route ?? "—"}
+                  {g.contactName ? ` · contato ${g.contactName}` : ""}
+                </div>
+                <div style={{ marginLeft: "auto" }}><span className="po-via-tag">{via}</span></div>
               </div>
+              {g.isSupplement && <div className="po-rev">*** GUIA SUPLEMENTAR — {g.reason ?? "acréscimo pós-despacho"} ***</div>}
+
               <table className="print-table">
                 <thead>
                   <tr>
@@ -597,16 +609,11 @@ function PrintGuide({ guides, onlyId, route, weekLabel }: { guides: Guide[]; onl
                   ))}
                 </tbody>
               </table>
-              <div style={{ display: "flex", gap: "10mm", marginTop: "5mm", fontSize: "8.5pt" }}>
-                <div style={{ flex: 1, borderTop: "1px solid #000", paddingTop: 2 }}>
-                  Merendeira / recebedora da escola{g.contactName ? ` (${g.contactName})` : ""}
-                </div>
-                <div style={{ flex: 1, borderTop: "1px solid #000", paddingTop: 2 }}>
-                  Conferente do CD
-                </div>
-                <div style={{ flex: 1, borderTop: "1px solid #000", paddingTop: 2 }}>
-                  Data / hora
-                </div>
+
+              <div className="po-ass">
+                <div>Merendeira / recebedora da escola</div>
+                <div>Conferente do CD</div>
+                <div>Data / hora</div>
               </div>
             </div>
           ))}
