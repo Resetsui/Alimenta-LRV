@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.10
+# LRV Alimenta · v0.11
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -109,6 +109,64 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.11 (patch — no Codespace, ~2 min + deploy)
+
+> **Repaginação completa dos Relatórios** — a página foi refeita de cima a baixo
+> com o que realmente importa: consumo e **custo** por item, por categoria e por
+> escola, para mês, semestre e ano — com filtro de 1, várias ou todas as unidades.
+
+1. Faça upload do `lrv-alimenta-patch-v0.11.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.11.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o banco não mudou) nem seed.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.11: relatórios novos — consumo, custos, categorias e ranking" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+
+**O que a página de Relatórios tem agora:**
+
+- **Mensal** — quantitativo de cada item no geral (colunas por semana) · matriz
+  **Produto × Unidade** (quanto cada escola usou de cada item, com o custo por
+  escola na última linha) · **custo por aluno/dia** e **custo por refeição**
+  de cada escola no ranking
+- **Semestral** — total de cada item no semestre (colunas por mês) · por escola,
+  todas juntas ou consulta separada · **% de uso por categoria** (Hortaliças e
+  Legumes, Frutas e Polpas, Doces e Manteiga…)
+- **Anual** — custo financeiro estimado (com o valor de cada semestre) ·
+  investimento por categoria · quantidade de cada item no ano (1º/2º sem) ·
+  consumo de cada escola por item · **ranking de escolas por gasto** com custo
+  por refeição, custo por aluno/dia e custo total por semestre e no ano
+- **Agricultura Familiar** — quanto (R$ e %) foi investido em AF, com a régua do
+  **mínimo legal de 30%** (FNDE) — em destaque no resumo e dentro das barras de
+  categoria (parte verde = AF)
+- **Custo por semana/mês** — gráfico de barras com o valor estimado de cada
+  semana (no mensal) ou de cada mês (no semestral e anual)
+- **Filtro de unidades** — o seletor ao lado do período agora deixa marcar **uma,
+  várias ou todas** as escolas (antes era só uma ou todas); clicar numa linha do
+  ranking também filtra só aquela escola
+- **XLSX** — exporta 4 abas (Por produto, Produto × escola, Por escola, Por
+  categoria) · **Imprimir** — relatório A4 **paisagem** com a mesma identidade
+  dos pedidos (brasão, cabeçalho oficial), ranking, tabela por produto e a
+  matriz produto × unidade
+- **Bugs das tabelas antigas corrigidos**: colunas de semana desalinhadas (cada
+  linha só tinha as próprias semanas — os números podiam aparecer na coluna
+  errada); valor estimado calculado com o preço do semestre errado no relatório
+  anual; "quantidade total" que somava kg com unidade com litro (número sem
+  sentido — saiu, como no Estoque CD). Os custos são **estimados**:
+  quantidade × preço licitado (média das licitações ativas do item; preço de
+  referência do cadastro quando o item não tem licitação).
+
+> 💡 **Como os números são calculados** (bom saber ao apresentar para a Secretaria):
+> custo/aluno/dia = custo ÷ (alunos × dias letivos da escola) — contando só as
+> semanas em que aquela escola lançou pedido; custo/refeição = custo ÷ refeições
+> (refeições/dia da escola × dias letivos). A padaria aparece no custo e no
+> custo/refeição, mas não no custo/aluno/dia (não tem alunos).
 
 ---
 

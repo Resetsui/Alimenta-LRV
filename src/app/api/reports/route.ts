@@ -2,127 +2,274 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
+import { PHASE_ORDER } from "@/lib/phases";
 
-// /api/reports — mensal, semestral, anual e por escola (export XLSX + impressão PDF)
-// ?type=month|semester|year|school &year= &month= &semester= &schoolId= &value=1
+// /api/reports — v0.11 (repaginação completa do relatório de consumo)
+//
+// Uma única agregação sobre WeekEntry do período responde TUDO o que o gestor
+// pediu: quantitativo por produto (geral, por escola, por semana/mês), custo
+// estimado (qtd × preço licitado), custo/aluno/dia e custo/refeição por
+// escola, investimento por categoria (com % e Agricultura Familiar), ranking
+// de escolas por gasto e split por semestre.
+//
+//   ?type=month|semester|year &year= &month=2..12 &semester=1|2
+//   &schoolIds=id1,id2   (ausente/vazio = todas as unidades)
+//
+// Bugs da versão anterior corrigidos aqui:
+//   • colunas por semana desalinhadas (cada linha só tinha as próprias
+//     semanas) → agora existe UMA lista canônica de colunas (timeCols) e
+//     every row.byTime é indexado nela, com 0 onde não houve lançamento
+//   • preço inconsistente (tabela usava o semestre da 1ª semana, comparativo
+//     usava o semestre de cada semana) → valor calculado POR ENTRADA com o
+//     semestre da própria semana, sempre
+//   • "quantidade total" somava kg + un + L (número sem sentido) → não existe
+//     mais; o ranking e os % são por CUSTO
+//   • type=school virou filtro schoolIds (1, várias ou todas — antes só 1)
+
+const MESES = ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+const MES_CURTO = ["", "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+// dias úteis (seg–sex) entre duas datas de calendário (armazenadas à
+// meia-noite UTC — operar em UTC evita o shift de fuso do v0.3)
+function weekdays(from: Date, to: Date): number {
+  const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
+  const end = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate()));
+  let n = 0;
+  while (d <= end) {
+    const dow = d.getUTCDay();
+    if (dow >= 1 && dow <= 5) n++;
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return n;
+}
+
+// ordem da rede: Creche → Infantil → Regular → Integral → Interior → Produção
+// (FUNDAMENTAL é o legado v0.1–v0.3 e conta como Regular)
+const phaseRank = (phase: string) => {
+  const key = phase === "FUNDAMENTAL" ? "REGULAR" : phase;
+  const i = PHASE_ORDER.indexOf(key);
+  return i < 0 ? 99 : i;
+};
+
 export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const url = new URL(req.url);
-  const type = url.searchParams.get("type") ?? "year";
+  const type = url.searchParams.get("type") ?? "month";
   const year = Number(url.searchParams.get("year") ?? new Date().getFullYear());
   const month = Number(url.searchParams.get("month") ?? 0);
   const semester = Number(url.searchParams.get("semester") ?? 0);
-  const schoolId = url.searchParams.get("schoolId") ?? "";
-  const includeValue = url.searchParams.get("value") === "1";
+  const schoolIdsParam = (url.searchParams.get("schoolIds") ?? "")
+    .split(",").map((s) => s.trim()).filter(Boolean);
 
-  // filtro de semanas
-  const weeks = (await db.week.findMany({ where: { startDate: { gte: new Date(year, 0, 1), lt: new Date(year + 1, 0, 1) } } }))
-    .sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
+  if (!["month", "semester", "year"].includes(type)) {
+    return NextResponse.json({ error: "type inválido (month | semester | year)" }, { status: 422 });
+  }
+  if (type === "month" && (month < 2 || month > 12)) {
+    return NextResponse.json({ error: "month inválido (2..12)" }, { status: 422 });
+  }
+  if (type === "semester" && semester !== 1 && semester !== 2) {
+    return NextResponse.json({ error: "semester inválido (1 | 2)" }, { status: 422 });
+  }
 
-  let sel = weeks;
-  if (type === "month") sel = weeks.filter((w) => w.monthIndex === month);
-  if (type === "semester") sel = weeks.filter((w) => w.semester === semester);
-  const weekIds = sel.map((w) => w.id);
+  // ── 1. semanas do ano → recorte do período ────────────────────────────────
+  const weeksOfYear = (await db.week.findMany({
+    where: { startDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } },
+  })).sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
+
+  const sel =
+    type === "month" ? weeksOfYear.filter((w) => w.monthIndex === month) :
+    type === "semester" ? weeksOfYear.filter((w) => w.semester === semester) :
+    weeksOfYear;
   const weekById = new Map(sel.map((w) => [w.id, w]));
 
-  // entradas do período (todas as escolas, ou a escola específica)
-  const entries = await db.weekEntry.findMany({
-    where: { weekId: { in: weekIds }, ...(schoolId ? { schoolId } : {}) },
+  // ── 2. lançamentos do período (com filtro de unidades) ───────────────────
+  const weekIds = sel.map((w) => w.id);
+  const entries = weekIds.length === 0 ? [] : await db.weekEntry.findMany({
+    where: {
+      weekId: { in: weekIds },
+      ...(schoolIdsParam.length ? { schoolId: { in: schoolIdsParam } } : {}),
+    },
+    select: { weekId: true, schoolId: true, productId: true, quantity: true },
   });
-  const productIds = [...new Set(entries.map((e) => e.productId))];
-  const products = await db.product.findMany({ where: { id: { in: productIds } } });
-  const prodById = new Map(products.map((p) => [p.id, p]));
 
-  // preço: licitação ativa → referência
-  const licits = await db.licitation.findMany({ where: { productId: { in: productIds }, active: true } });
-  const priceOf = (pid: string, semesterOfProduct: number): number => {
+  // só as semanas com lançamento contam como período efetivo (e nos dias
+  // letivos — semana sem pedido não dilui o custo/aluno/dia)
+  const weekWithData = new Set(entries.map((e) => e.weekId));
+  const weeksUsed = sel.filter((w) => weekWithData.has(w.id));
+
+  // ── 3. catálogos ──────────────────────────────────────────────────────────
+  const productIds = [...new Set(entries.map((e) => e.productId))];
+  const [products, schoolsAll, licits] = await Promise.all([
+    db.product.findMany({ where: { id: { in: productIds } } }),
+    db.school.findMany(),
+    db.licitation.findMany({ where: { productId: { in: productIds }, active: true } }),
+  ]);
+  const prodById = new Map(products.map((p) => [p.id, p]));
+  const schoolById = new Map(schoolsAll.map((s) => [s.id, s]));
+
+  // preço estimado por produto × semestre: MÉDIA das licitações ativas do
+  // produto (determinístico — antes era "a primeira que viesse"); sem
+  // licitação → preço de referência do cadastro (price / price2)
+  const priceOf = (pid: string, sem: number): number => {
     const ls = licits.filter((l) => l.productId === pid);
+    if (ls.length) {
+      const vals = ls.map((l) => (sem === 2 ? (l.price2 ?? l.price) : l.price)).filter((v) => v > 0);
+      if (vals.length) return vals.reduce((a, b) => a + b, 0) / vals.length;
+    }
     const p = prodById.get(pid);
     if (!p) return 0;
-    const ref = semesterOfProduct === 2 ? (p.price2 ?? p.price) : p.price;
-    return ls.length ? (semesterOfProduct === 2 ? (ls[0].price2 ?? ls[0].price) : ls[0].price) : ref;
+    return sem === 2 ? (p.price2 ?? p.price) : p.price;
   };
 
-  // agregação por produto × semana
-  interface Row {
-    productId: string; name: string; unit: string; category: string; origin: string;
-    licitName: string | null; isStockable: boolean;
-    byWeek: { weekId: string; label: string; qty: number }[];
-    total: number; value: number;
-  }
-  const rowMap = new Map<string, Row>();
+  // ── 4. colunas de tempo (canônicas — o fix do desalinhamento) ────────────
+  // mensal = semanas com dados · semestral/anual = meses com dados
+  const timeCols: { key: string; label: string; custo: number }[] =
+    type === "month"
+      ? weeksUsed.map((w) => ({ key: w.id, label: fmtBR(w.startDate), custo: 0 }))
+      : [...new Set(weeksUsed.map((w) => w.monthIndex))].sort((a, b) => a - b)
+          .map((m) => ({ key: String(m), label: MES_CURTO[m], custo: 0 }));
+  const timeIdx = new Map(timeCols.map((tc, i) => [tc.key, i]));
+
+  // dias letivos por semana (seg–sex; semana pós-feriado que começa na
+  // terça conta 4 dias)
+  const daysOf = new Map(sel.map((w) => [w.id, weekdays(w.startDate, w.endDate)]));
+
+  // ── 5. uma passada sobre os lançamentos agrega tudo ──────────────────────
+  interface ProdAgg { total: number; value: number; sem1: number; sem2: number; byTime: number[]; bySchool: Map<string, number> }
+  const prodAgg = new Map<string, ProdAgg>();
+  interface SchoolAgg { custo: number; sem1: number; sem2: number; prods: Set<string>; weeks: Set<string> }
+  const schoolAgg = new Map<string, SchoolAgg>();
+  const catAgg = new Map<string, { value: number; af: number; prods: Map<string, number> }>();
+  let custo = 0, custoSem1 = 0, custoSem2 = 0, afValor = 0;
+
   for (const e of entries) {
     const w = weekById.get(e.weekId);
     const p = prodById.get(e.productId);
     if (!w || !p) continue;
-    let r = rowMap.get(e.productId);
-    if (!r) {
-      r = {
-        productId: p.id, name: p.name, unit: p.unit, category: p.category, origin: p.origin,
-        licitName: licits.find((l) => l.productId === p.id)?.licitName ?? null, isStockable: p.isStockable,
-        byWeek: [], total: 0, value: 0,
-      };
-      rowMap.set(e.productId, r);
-    }
-    const label = `Semana ${fmtBR(w.startDate)}`;
-    let bw = r.byWeek.find((x) => x.weekId === e.weekId);
-    if (!bw) { bw = { weekId: e.weekId, label, qty: 0 }; r.byWeek.push(bw); }
-    bw.qty += e.quantity;
-    r.total += e.quantity;
-  }
-  for (const r of rowMap.values()) {
-    r.byWeek.sort((a, b) => (weekById.get(a.weekId)!.startDate.getTime() - weekById.get(b.weekId)!.startDate.getTime()));
-    if (includeValue) {
-      r.value = r.total * priceOf(r.productId, sel[0]?.semester ?? 1);
-    }
-  }
-  const rows = [...rowMap.values()].sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+    const price = priceOf(e.productId, w.semester);
+    const val = e.quantity * price;
 
-  // quando por escola: totais gerais também
-  const schools = schoolId ? await db.school.findMany({ where: { id: { in: [schoolId] } } }) : [];
-  const school = schools[0] ?? null;
-
-  // v0.2 — comparativo por escola no período (para o modo "todas as escolas")
-  let bySchool: { schoolId: string; name: string; phase: string; itens: number; qty: number; value: number }[] = [];
-  if (!schoolId) {
-    const allSchools = await db.school.findMany({ orderBy: { name: "asc" } });
-    const schoolById = new Map(allSchools.map((s) => [s.id, s]));
-    const agg = new Map<string, { itens: number; qty: number; value: number }>();
-    for (const e of entries) {
-      const s = schoolById.get(e.schoolId);
-      if (!s) continue;
-      const cur = agg.get(e.schoolId) ?? { itens: 0, qty: 0, value: 0 };
-      cur.itens++;
-      cur.qty += e.quantity;
-      if (includeValue) cur.value += e.quantity * priceOf(e.productId, weekById.get(e.weekId)?.semester ?? 1);
-      agg.set(e.schoolId, cur);
+    let pa = prodAgg.get(e.productId);
+    if (!pa) {
+      pa = { total: 0, value: 0, sem1: 0, sem2: 0, byTime: new Array(timeCols.length).fill(0), bySchool: new Map() };
+      prodAgg.set(e.productId, pa);
     }
-    bySchool = allSchools
-      .filter((s) => agg.has(s.id))
-      .map((s) => ({ schoolId: s.id, name: s.name, phase: s.phase, ...(agg.get(s.id)!) }))
-      .sort((a, b) => b.qty - a.qty);
+    pa.total += e.quantity;
+    pa.value += val;
+    if (w.semester === 2) pa.sem2 += e.quantity; else pa.sem1 += e.quantity;
+    pa.bySchool.set(e.schoolId, (pa.bySchool.get(e.schoolId) ?? 0) + e.quantity);
+    const ti = timeIdx.get(type === "month" ? w.id : String(w.monthIndex));
+    if (ti !== undefined) { pa.byTime[ti] += e.quantity; timeCols[ti].custo += val; }
+
+    let sa = schoolAgg.get(e.schoolId);
+    if (!sa) { sa = { custo: 0, sem1: 0, sem2: 0, prods: new Set(), weeks: new Set() }; schoolAgg.set(e.schoolId, sa); }
+    sa.custo += val;
+    if (w.semester === 2) sa.sem2 += val; else sa.sem1 += val;
+    sa.prods.add(e.productId);
+    sa.weeks.add(e.weekId);
+
+    let ca = catAgg.get(p.category);
+    if (!ca) { ca = { value: 0, af: 0, prods: new Map() }; catAgg.set(p.category, ca); }
+    ca.value += val;
+    if (p.origin === "AF") ca.af += val;
+    ca.prods.set(e.productId, (ca.prods.get(e.productId) ?? 0) + val);
+
+    custo += val;
+    if (w.semester === 2) custoSem2 += val; else custoSem1 += val;
+    if (p.origin === "AF") afValor += val;
   }
 
-  // resumo de período (todas as escolas) para o card do topo
-  const totalEntries = entries.length;
-  const totalQty = entries.reduce((s, e) => s + e.quantity, 0);
+  // ── 6. por escola (ranking por custo) ────────────────────────────────────
+  // custo/aluno/dia usa os dias letivos das semanas EM QUE AQUELA escola
+  // lançou (escola que só lançou 2 semanas não é diluída pelas outras);
+  // padaria (PRODUCAO) não tem alunos → custo/aluno/dia null, só refeição
+  const bySchool = [...schoolAgg.entries()].map(([sid, sa]) => {
+    const s = schoolById.get(sid);
+    const dias = [...sa.weeks].reduce((n, wid) => n + (daysOf.get(wid) ?? 0), 0);
+    const students = s?.totalStudents ?? 0;
+    const meals = s?.mealsPerDay ?? 0;
+    return {
+      schoolId: sid, name: s?.name ?? sid, phase: s?.phase ?? "REGULAR",
+      isProduction: s?.isProduction ?? false,
+      students, mealsPerDay: meals, dias, itens: sa.prods.size,
+      custo: sa.custo, custoSem1: sa.sem1, custoSem2: sa.sem2,
+      custoAlunoDia: students > 0 && dias > 0 ? sa.custo / (students * dias) : null,
+      custoRefeicao: meals > 0 && dias > 0 ? sa.custo / (meals * dias) : null,
+    };
+  }).sort((a, b) => b.custo - a.custo);
+
+  // rede: denominador ponderado Σ(alunos × dias da escola) — o mesmo critério
+  // por escola, somado (não é alunos × dias do período, que assumiria que
+  // toda escola lançou em toda semana)
+  const denomAlunoDia = bySchool.reduce((n, s) => (s.isProduction ? n : n + s.students * s.dias), 0);
+  const refeicoes = bySchool.reduce((n, s) => n + s.mealsPerDay * s.dias, 0);
+
+  // ── 7. por produto (categoria → valor desc) ──────────────────────────────
+  const rows = [...prodAgg.entries()].map(([pid, pa]) => {
+    const p = prodById.get(pid)!;
+    return {
+      productId: pid, name: p.name, unit: p.unit, category: p.category,
+      origin: p.origin, isStockable: p.isStockable,
+      total: pa.total, value: pa.value,
+      avgPrice: pa.total > 0 ? pa.value / pa.total : 0,
+      sem1: pa.sem1, sem2: pa.sem2,
+      byTime: pa.byTime, // alinhado com timeCols (índice a índice)
+      bySchool: Object.fromEntries(pa.bySchool), // { schoolId: qty }
+    };
+  }).sort((a, b) => a.category.localeCompare(b.category, "pt-BR") || b.value - a.value);
+
+  // ── 8. por categoria (valor desc) ────────────────────────────────────────
+  const byCategory = [...catAgg.entries()].map(([cat, ca]) => {
+    const top = [...ca.prods.entries()].sort((a, b) => b[1] - a[1])[0];
+    return {
+      category: cat, value: ca.value,
+      pct: custo > 0 ? (ca.value / custo) * 100 : 0,
+      af: ca.af, itens: ca.prods.size,
+      top: top ? (prodById.get(top[0])?.name ?? null) : null,
+    };
+  }).sort((a, b) => b.value - a.value);
+
+  // ── 9. unidades com dados (colunas da matriz, ordem da rede) ─────────────
+  const schools = [...schoolAgg.keys()]
+    .map((sid) => schoolById.get(sid))
+    .filter((s): s is NonNullable<typeof s> => !!s)
+    .sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || a.name.localeCompare(b.name, "pt-BR"))
+    .map((s) => ({
+      id: s.id, name: s.name, phase: s.phase,
+      students: s.totalStudents, mealsPerDay: s.mealsPerDay, isProduction: s.isProduction,
+    }));
+
+  const diasLetivos = weeksUsed.reduce((n, w) => n + (daysOf.get(w.id) ?? 0), 0);
 
   return NextResponse.json({
     type, year, month, semester,
     period: {
       label:
-        type === "month" ? `${["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"][month]}/${year}` :
-        type === "semester" ? `${semester}º semestre ${year}` :
-        type === "school" ? `${school?.name ?? "Escola"} — ${year}` : `${year}`,
+        type === "month" ? `${MESES[month]}/${year}` :
+        type === "semester" ? `${semester}º semestre ${year}` : `${year}`,
       semanas: sel.length,
+      semanasComDados: weeksUsed.length,
+      abertas: weeksUsed.filter((w) => w.status === "ABERTA").length,
+      diasLetivos,
+      de: weeksUsed.length ? fmtBR(weeksUsed[0].startDate) : null,
+      ate: weeksUsed.length ? fmtBR(weeksUsed[weeksUsed.length - 1].endDate) : null,
     },
-    school,
-    includeValue,
-    rows,
+    // unidades selecionadas com lançamento no período
+    schools,
+    totals: {
+      custo, custoSem1, custoSem2,
+      afValor, afPct: custo > 0 ? (afValor / custo) * 100 : 0,
+      alunos: bySchool.reduce((n, s) => (s.isProduction ? n : n + s.students), 0),
+      refeicoes,
+      custoAlunoDia: denomAlunoDia > 0 ? custo / denomAlunoDia : null,
+      custoRefeicao: refeicoes > 0 ? custo / refeicoes : null,
+    },
+    timeCols,
+    byCategory,
     bySchool,
-    resumo: { entradas: totalEntries, quantidade: totalQty },
-    valorTotal: includeValue ? rows.reduce((s, r) => s + r.value, 0) : null,
+    rows,
+    rodape: "Valores estimados: quantidade × preço licitado (média das licitações ativas; referência do cadastro quando não licitado).",
   });
 }
