@@ -15,10 +15,11 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   FileBarChart, LoaderCircle, FileSpreadsheet, Printer, School, LayoutGrid,
-  Search, X, TrendingUp, Leaf, Wallet, CalendarDays, UtensilsCrossed, ChevronDown,
+  Search, X, TrendingUp, Activity, Wallet, CalendarDays, UtensilsCrossed, ChevronDown,
+  ArrowUp, ArrowDown, ChevronsUpDown,
 } from "lucide-react";
 
-// Relatórios v0.11 — repaginação completa.
+// Relatórios v0.12 — repaginação v0.11 + ajustes pedidos pelo gestor.
 // O que o gestor pediu, e onde está nesta tela:
 //   MENSAL    · quantitativo de cada item (geral) ........ tabela "Por produto"
 //            · quantitativo + custo por item × escola .... matriz "Produto × unidade"
@@ -32,9 +33,21 @@ import {
 //            · consumo por escola por item .............. matriz + ranking
 //            · ranking de escolas com custo por refeição
 //              e custo total por semestre e anual ....... ranking (colunas por semestre)
-//   BÔNUS     · % Agricultura Familiar (mínimo legal 30% FNDE) — card + parte verde das barras
-//            · custo por semana (mensal) / mês (semestral e anual)
-//   Bugs corrigidos: colunas desalinhadas na tabela por semana; preços com
+//   v0.12     · TODAS as tabelas ordenáveis por coluna — clique no título
+//              (números: maior→menor, nomes: A→Z; clique de novo inverte;
+//              "—" fica sempre no fim; nas tabelas de produto, um chip "✕
+//              ordenação" devolve o agrupamento por categoria)
+//            · gasto com Agricultura Familiar REMOVIDO (card, barras, XLSX e
+//              impressão) — a fonte de recurso e a dotação reais só existem
+//              no sistema de contratos; o selo AF/mercado junto ao nome do
+//              produto continua (é origem do cadastro, não é gasto)
+//            · card novo no lugar do AF: custo médio por semana (mensal)
+//              ou por mês (semestral/anual) · categorias mostram o principal
+//              item de cada uma
+//            · XLSX: + aba Resumo, larguras de coluna, autofiltro na aba
+//              "Por produto", rodapé de custo por semana/mês e principal
+//              item por categoria
+//   Bugs corrigidos na v0.11: colunas desalinhadas na tabela por semana; preços com
 //   semestre errado no anual; "quantidade total" somando kg + un + L.
 
 interface SchoolLite {
@@ -53,7 +66,7 @@ interface SchoolAgg {
   custo: number; custoSem1: number; custoSem2: number;
   custoAlunoDia: number | null; custoRefeicao: number | null;
 }
-interface CatAgg { category: string; value: number; pct: number; af: number; itens: number; top: string | null }
+interface CatAgg { category: string; value: number; pct: number; itens: number; top: string | null }
 interface ReportData {
   type: "month" | "semester" | "year"; year: number; month: number; semester: number;
   period: {
@@ -62,7 +75,7 @@ interface ReportData {
   };
   schools: SchoolLite[];
   totals: {
-    custo: number; custoSem1: number; custoSem2: number; afValor: number; afPct: number;
+    custo: number; custoSem1: number; custoSem2: number;
     alunos: number; refeicoes: number; custoAlunoDia: number | null; custoRefeicao: number | null;
   };
   timeCols: { key: string; label: string; custo: number }[];
@@ -114,6 +127,73 @@ function withCatGroups(rs: Row[]): { cat: string; rows: Row[] }[] {
 const fmtMoney3 = (n: number) =>
   n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 3 });
 
+// ── ordenação por coluna (v0.12) ─────────────────────────────────────────────
+// clique no título: 1º clique ordena (números = maior primeiro, nomes = A→Z),
+// 2º clique inverte. "—" (sem valor: padaria sem aluno/dia etc.) fica SEMPRE
+// no fim, independente da direção.
+type Dir = 1 | -1;
+interface SortState { key: string; dir: Dir }
+
+function SortBtn({ sortKey, label, active, dir, onClick, className }: {
+  sortKey: string; label: ReactNode; active: boolean; dir?: Dir; onClick: () => void; className?: string;
+}) {
+  const Icon = !active ? ChevronsUpDown : dir === 1 ? ArrowUp : ArrowDown;
+  return (
+    <button
+      type="button"
+      data-sortkey={sortKey}
+      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      title="Clique para ordenar — clique de novo para inverter"
+      className={cn("inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer", className)}
+    >
+      {label}
+      <Icon className={cn("w-3 h-3 shrink-0", active ? "opacity-100" : "opacity-30")} />
+    </button>
+  );
+}
+
+// compara dois valores de ordenação: nomes por localeCompare, números pela
+// direção e null ("—") sempre por último
+type SortVal = number | string | null;
+function cmpVals(av: SortVal, bv: SortVal, dir: Dir): number {
+  if (av === null && bv === null) return 0;
+  if (av === null) return 1;
+  if (bv === null) return -1;
+  if (typeof av === "string" || typeof bv === "string") {
+    const as = String(av), bs = String(bv);
+    return dir === 1 ? as.localeCompare(bs, "pt-BR") : bs.localeCompare(as, "pt-BR");
+  }
+  return dir === 1 ? av - bv : bv - av;
+}
+
+// valor de ordenação de uma linha do ranking (chave = campo de SchoolAgg)
+function schoolVal(s: SchoolAgg, key: string): SortVal {
+  if (key === "name") return s.name;
+  return s[key as keyof SchoolAgg] as number | null;
+}
+
+// valor de ordenação na tabela "Por produto" ("t<i>" = i-ésima coluna de
+// semana/mês — as colunas de tempo também ordenam)
+function prodVal(r: Row, key: string): SortVal {
+  if (key === "name") return r.name;
+  if (key === "total") return r.total;
+  if (key === "value") return r.value;
+  if (key === "avgPrice") return r.avgPrice;
+  if (key === "sem1") return r.sem1;
+  if (key === "sem2") return r.sem2;
+  if (key.startsWith("t")) return r.byTime[Number(key.slice(1))] ?? 0;
+  return 0;
+}
+
+// valor de ordenação na matriz Produto × unidade (qualquer schoolId também é
+// chave — ordena pelo consumo daquela escola)
+function matVal(r: Row, key: string): SortVal {
+  if (key === "name") return r.name;
+  if (key === "total") return r.total;
+  if (key === "value") return r.value;
+  return r.bySchool[key] ?? 0;
+}
+
 export function RelatoriosView() {
   const now = new Date();
   const [type, setType] = useState<"month" | "semester" | "year">("month");
@@ -126,6 +206,12 @@ export function RelatoriosView() {
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
+  // ordenação por coluna (v0.12): o ranking sempre tem uma (padrão = custo ↓);
+  // nas tabelas de produto/matriz, chave null = ordem padrão (agrupada por
+  // categoria / ordem da API)
+  const [rankSort, setRankSort] = useState<SortState>({ key: "custo", dir: -1 });
+  const [prodSort, setProdSort] = useState<SortState | null>(null);
+  const [matSort, setMatSort] = useState<SortState | null>(null);
 
   // catálogo de unidades (filtro) + anos disponíveis (do calendário real)
   useEffect(() => {
@@ -168,7 +254,14 @@ export function RelatoriosView() {
       setLoading(false);
     }
   };
-  useEffect(() => { load(); }, [type, year, month, semester, selKey]);
+  useEffect(() => {
+    load();
+    // período/filtro mudou → volta à ordenação padrão (as colunas de tempo
+    // mudam de lugar, as chaves t<i> ficariam velhas)
+    setRankSort({ key: "custo", dir: -1 });
+    setProdSort(null);
+    setMatSort(null);
+  }, [type, year, month, semester, selKey]);
 
   const toggleSchool = (id: string) => {
     setSel((prev) => {
@@ -177,6 +270,15 @@ export function RelatoriosView() {
       return next;
     });
   };
+
+  // clique no título da coluna: 1º clique ordena (números ↓, nomes ↑),
+  // clique de novo inverte
+  const clickRank = (key: string, first: Dir = -1) =>
+    setRankSort((p) => (p.key === key ? { key, dir: p.dir === 1 ? -1 : 1 } : { key, dir: first }));
+  const clickProd = (key: string, first: Dir = -1) =>
+    setProdSort((p) => (!p || p.key !== key ? { key, dir: first } : { key, dir: p.dir === 1 ? -1 : 1 }));
+  const clickMat = (key: string, first: Dir = -1) =>
+    setMatSort((p) => (!p || p.key !== key ? { key, dir: first } : { key, dir: p.dir === 1 ? -1 : 1 }));
 
   const selLabel =
     sel.size === 0 ? `Todas as unidades (${schools.length})` :
@@ -189,31 +291,104 @@ export function RelatoriosView() {
     return t ? data.rows.filter((r) => r.name.toLowerCase().includes(t)) : data.rows;
   }, [data, search]);
 
+  // ranking ordenado pela coluna ativa (padrão custo ↓)
+  const schoolsSorted = useMemo(() => {
+    if (!data) return [];
+    const arr = [...data.bySchool];
+    arr.sort((a, b) => cmpVals(schoolVal(a, rankSort.key), schoolVal(b, rankSort.key), rankSort.dir));
+    return arr;
+  }, [data, rankSort]);
+
+  // linhas de produto ordenadas (null = manter o agrupamento por categoria)
+  const prodRows = useMemo(() => {
+    if (!prodSort) return null;
+    const arr = [...rows];
+    arr.sort((a, b) => cmpVals(prodVal(a, prodSort.key), prodVal(b, prodSort.key), prodSort.dir));
+    return arr;
+  }, [rows, prodSort]);
+
+  // linhas da matriz ordenadas (null = ordem da API: categoria → valor ↓)
+  const matRows = useMemo(() => {
+    if (!matSort) return null;
+    const arr = [...rows];
+    arr.sort((a, b) => cmpVals(matVal(a, matSort.key), matVal(b, matSort.key), matSort.dir));
+    return arr;
+  }, [rows, matSort]);
+
   const t = data?.totals;
   const isYear = type === "year";
   const trendTitle = type === "month" ? "Custo por semana" : "Custo por mês";
   const maxCat = Math.max(1, ...(data?.byCategory ?? []).map((c) => c.value));
   const maxTrend = Math.max(1, ...(data?.timeCols ?? []).map((x) => x.custo));
+  // custo médio por coluna de tempo (semana no mensal, mês no semestral/anual)
+  const mediaLabel = type === "month" ? "semana" : "mês";
+  const custoMedio = data && data.timeCols.length > 0 ? data.totals.custo / data.timeCols.length : 0;
 
-  // ── XLSX — 4 abas: produto (×tempo), produto × escola, ranking, categoria ──
+  // ── XLSX — 5 abas: Resumo, Por produto (×tempo, com autofiltro),
+  // Produto × escola, Por escola (ranking) e Por categoria ────────────────
   const exportXlsx = async () => {
     if (!data) return;
     const XLSX = await import("xlsx");
     const wb = XLSX.utils.book_new();
 
+    // aba 1 — Resumo (os cards da tela, para quem só abre a planilha)
+    const ws0 = XLSX.utils.aoa_to_sheet([
+      ["Relatório de consumo — LRV Alimenta"],
+      [],
+      ["Período", data.period.label],
+      ["Unidades", selLabel],
+      ["Gerado em", new Date().toLocaleString("pt-BR")],
+      [],
+      ["Custo total estimado (R$)", Number(data.totals.custo.toFixed(2))],
+      ...(isYear ? [
+        ["Custo 1º semestre (R$)", Number(data.totals.custoSem1.toFixed(2))],
+        ["Custo 2º semestre (R$)", Number(data.totals.custoSem2.toFixed(2))],
+      ] : []),
+      [`Custo médio por ${mediaLabel} (R$)`, Number(custoMedio.toFixed(2))],
+      ["Custo por aluno/dia (R$)", data.totals.custoAlunoDia === null ? "—" : Number(data.totals.custoAlunoDia.toFixed(3))],
+      ["Custo por refeição (R$)", data.totals.custoRefeicao === null ? "—" : Number(data.totals.custoRefeicao.toFixed(3))],
+      ["Refeições no período", data.totals.refeicoes],
+      ["Alunos (unidades com lançamento)", data.totals.alunos],
+      ["Semanas com lançamento", data.period.semanasComDados],
+      ["Dias letivos", data.period.diasLetivos],
+      [],
+      ["Como o custo é calculado", "quantidade pedida × preço licitado (média das licitações ativas; preço de referência do cadastro quando não licitado)"],
+    ]);
+    ws0["!cols"] = [{ wch: 36 }, { wch: 64 }];
+    XLSX.utils.book_append_sheet(wb, ws0, "Resumo");
+
+    // aba 2 — por produto (× semana/mês) com autofiltro e rodapé de custo
+    const head1 = ["Produto", "Un", "Categoria", ...data.timeCols.map((x) => x.label), "TOTAL",
+      ...(isYear ? ["1º sem", "2º sem"] : []), "Custo est. (R$)", "Preço médio (R$)"];
     const ws1 = XLSX.utils.aoa_to_sheet([
       [`Relatório de consumo — ${data.period.label} — ${selLabel}`],
       [`Valores estimados: quantidade × preço licitado · gerado em ${new Date().toLocaleString("pt-BR")}`],
       [],
-      ["Produto", "Un", "Categoria", ...data.timeCols.map((x) => x.label), "TOTAL",
-        ...(isYear ? ["1º sem", "2º sem"] : []), "Custo est. (R$)", "Preço médio (R$)"],
+      head1,
       ...data.rows.map((r) => [
         r.name, r.unit, r.category, ...r.byTime.map((v) => v), r.total,
         ...(isYear ? [r.sem1, r.sem2] : []), Number(r.value.toFixed(2)), Number(r.avgPrice.toFixed(3)),
       ]),
+      // rodapé: só o R$ soma (quantidades não somam kg com un — mesma regra
+      // do Estoque CD); uma célula de custo por coluna de tempo
+      ["CUSTO ESTIMADO (R$)", "", "",
+        ...data.timeCols.map((tc) => Number(tc.custo.toFixed(2))),
+        ...(isYear ? [Number(data.totals.custoSem1.toFixed(2)), Number(data.totals.custoSem2.toFixed(2))] : []),
+        Number(data.totals.custo.toFixed(2)), ""],
     ]);
+    ws1["!cols"] = [
+      { wch: 32 }, { wch: 5 }, { wch: 24 },
+      ...data.timeCols.map(() => ({ wch: 10 })), { wch: 10 },
+      ...(isYear ? [{ wch: 9 }, { wch: 9 }] : []),
+      { wch: 15 }, { wch: 14 },
+    ];
+    // autofiltro do cabeçalho (linha 4 do Excel) até a última linha de produto
+    ws1["!autofilter"] = {
+      ref: `A4:${XLSX.utils.encode_cell({ r: 3 + data.rows.length, c: head1.length - 1 })}`,
+    };
     XLSX.utils.book_append_sheet(wb, ws1, "Por produto");
 
+    // aba 3 — produto × escola (quantidades + custo por escola no rodapé)
     if (data.schools.length > 0) {
       const ws2 = XLSX.utils.aoa_to_sheet([
         [`Produto × unidade (quantidades) — ${data.period.label}`],
@@ -228,9 +403,11 @@ export function RelatoriosView() {
           ...data.schools.map((s) => Number((data.bySchool.find((x) => x.schoolId === s.id)?.custo ?? 0).toFixed(2))),
           Number(data.totals.custo.toFixed(2)), ""],
       ]);
+      ws2["!cols"] = [{ wch: 32 }, { wch: 5 }, ...data.schools.map(() => ({ wch: 14 })), { wch: 11 }, { wch: 15 }];
       XLSX.utils.book_append_sheet(wb, ws2, "Produto × escola");
     }
 
+    // aba 4 — ranking de unidades por gasto
     const ws3 = XLSX.utils.aoa_to_sheet([
       [`Ranking de unidades por gasto — ${data.period.label}`],
       [],
@@ -246,17 +423,24 @@ export function RelatoriosView() {
         Number(((data.totals.custo > 0 ? s.custo / data.totals.custo : 0) * 100).toFixed(1)),
       ]),
     ]);
+    ws3["!cols"] = [
+      { wch: 4 }, { wch: 36 }, { wch: 14 }, { wch: 8 }, { wch: 9 }, { wch: 11 }, { wch: 11 },
+      ...(isYear ? [{ wch: 16 }, { wch: 16 }] : []),
+      { wch: 15 }, { wch: 13 }, { wch: 13 }, { wch: 11 },
+    ];
     XLSX.utils.book_append_sheet(wb, ws3, "Por escola");
 
+    // aba 5 — investimento por categoria (com o principal item de cada uma)
     const ws4 = XLSX.utils.aoa_to_sheet([
       [`Investimento por categoria — ${data.period.label}`],
       [],
-      ["Categoria", "Itens usados", "Agricultura Familiar (R$)", "Total (R$)", "% do total"],
+      ["Categoria", "Itens usados", "Principal item", "Total (R$)", "% do total"],
       ...data.byCategory.map((c) => [
-        c.category, c.itens, Number(c.af.toFixed(2)), Number(c.value.toFixed(2)), Number(c.pct.toFixed(1)),
+        c.category, c.itens, c.top ?? "—", Number(c.value.toFixed(2)), Number(c.pct.toFixed(1)),
       ]),
-      ["TOTAL", "", Number(data.totals.afValor.toFixed(2)), Number(data.totals.custo.toFixed(2)), 100],
+      ["TOTAL", data.rows.length, "", Number(data.totals.custo.toFixed(2)), 100],
     ]);
+    ws4["!cols"] = [{ wch: 26 }, { wch: 12 }, { wch: 32 }, { wch: 15 }, { wch: 11 }];
     XLSX.utils.book_append_sheet(wb, ws4, "Por categoria");
 
     const fname = `relatorio-consumo-${data.period.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.xlsx`;
@@ -433,21 +617,11 @@ export function RelatoriosView() {
               </CardContent></Card>
               <Card><CardContent className="p-4">
                 <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <Leaf className="w-3.5 h-3.5" /> agricultura familiar
+                  <Activity className="w-3.5 h-3.5" /> custo médio por {mediaLabel}
                 </div>
-                <div className="text-2xl font-bold tabular-nums">
-                  {fmtMoney(data.totals.afValor)}
-                </div>
-                <div className="mt-1.5 relative h-2.5 bg-muted rounded-full overflow-hidden">
-                  <div
-                    className={cn("h-full rounded-full", data.totals.afPct >= 30 ? "bg-emerald-600" : "bg-amber-500")}
-                    style={{ width: `${Math.min(data.totals.afPct, 100)}%` }}
-                  />
-                </div>
-                <div className={cn("text-[11px] mt-1 flex justify-between",
-                  data.totals.afPct >= 30 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400")}>
-                  <span>{data.totals.afPct.toFixed(1)}% do total</span>
-                  <span>mín. legal 30%</span>
+                <div className="text-2xl font-bold tabular-nums">{fmtMoney(custoMedio)}</div>
+                <div className="text-[11px] text-muted-foreground">
+                  custo ÷ {data.timeCols.length} {type === "month" ? "semanas" : "meses"} com lançamento
                 </div>
               </CardContent></Card>
               <Card><CardContent className="p-4">
@@ -471,32 +645,29 @@ export function RelatoriosView() {
                     <LayoutGrid className="w-4 h-4 text-primary" />
                     <span className="text-sm font-semibold">Investimento por categoria</span>
                     <span className="text-xs text-muted-foreground ml-auto">
-                      verde = agricultura familiar
+                      % do custo total do período
                     </span>
                   </div>
                   <div className="p-4 space-y-3">
                     {data.byCategory.map((c) => (
-                      <div key={c.category}>
+                      <div key={c.category} data-rep="catbar">
                         <div className="flex items-baseline justify-between gap-2 text-sm mb-1">
-                          <span className="font-medium truncate" title={c.category}>
+                          <span className="font-medium min-w-0 break-words" title={`${c.category}${c.top ? ` — principal item: ${c.top}` : ""}`}>
                             {c.category}
                             <span className="text-muted-foreground font-normal"> · {c.itens} itens</span>
+                            {c.top && (
+                              <span className="text-muted-foreground font-normal"> · principal: {c.top}</span>
+                            )}
                           </span>
                           <span className="tabular-nums shrink-0">
                             <b>{fmtMoney(c.value)}</b>
                             <span className="text-muted-foreground"> · {c.pct.toFixed(1)}%</span>
                           </span>
                         </div>
-                        <div className="h-2.5 bg-muted rounded-full overflow-hidden flex">
+                        <div className="h-2.5 bg-muted rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-emerald-600"
-                            style={{ width: `${(c.af / maxCat) * 100}%` }}
-                            title={`AF: ${fmtMoney(c.af)}`}
-                          />
-                          <div
-                            className="h-full bg-primary/70"
-                            style={{ width: `${(Math.max(c.value - c.af, 0) / maxCat) * 100}%` }}
-                            title={`Mercado: ${fmtMoney(c.value - c.af)}`}
+                            className="h-full bg-primary/80 rounded-full"
+                            style={{ width: `${(c.value / maxCat) * 100}%` }}
                           />
                         </div>
                       </div>
@@ -540,7 +711,7 @@ export function RelatoriosView() {
                   <School className="w-4 h-4 text-primary" />
                   <span className="text-sm font-semibold">Ranking de unidades por gasto</span>
                   <span className="text-xs text-muted-foreground ml-auto">
-                    {data.bySchool.length} unidades · clique numa linha para ver só ela
+                    {data.bySchool.length} unidades · clique no título da coluna para ordenar · na linha para ver só ela
                   </span>
                 </div>
                 <div className="overflow-auto thin-scroll max-h-[28rem]">
@@ -548,20 +719,42 @@ export function RelatoriosView() {
                     <thead className="sticky top-0 bg-muted z-10">
                       <tr className="text-xs uppercase tracking-wide text-muted-foreground">
                         <th className="text-left px-3 py-2">#</th>
-                        <th className="text-left px-3 py-2">Unidade</th>
-                        <th className="text-right px-3 py-2">Alunos</th>
-                        <th className="text-right px-3 py-2">Dias</th>
-                        <th className="text-right px-3 py-2">Itens</th>
-                        {isYear && <th className="text-right px-3 py-2">Custo 1º sem</th>}
-                        {isYear && <th className="text-right px-3 py-2">Custo 2º sem</th>}
-                        <th className="text-right px-3 py-2 bg-primary/10">Custo total</th>
-                        <th className="text-right px-3 py-2">R$/aluno-dia</th>
-                        <th className="text-right px-3 py-2">R$/refeição</th>
+                        <th className="text-left px-3 py-2">
+                          <SortBtn label="Unidade" sortKey="name" active={rankSort.key === "name"} dir={rankSort.dir} onClick={() => clickRank("name", 1)} />
+                        </th>
+                        <th className="text-right px-3 py-2">
+                          <SortBtn label="Alunos" sortKey="students" active={rankSort.key === "students"} dir={rankSort.dir} onClick={() => clickRank("students")} />
+                        </th>
+                        <th className="text-right px-3 py-2">
+                          <SortBtn label="Dias" sortKey="dias" active={rankSort.key === "dias"} dir={rankSort.dir} onClick={() => clickRank("dias")} />
+                        </th>
+                        <th className="text-right px-3 py-2">
+                          <SortBtn label="Itens" sortKey="itens" active={rankSort.key === "itens"} dir={rankSort.dir} onClick={() => clickRank("itens")} />
+                        </th>
+                        {isYear && (
+                          <th className="text-right px-3 py-2">
+                            <SortBtn label="Custo 1º sem" sortKey="custoSem1" active={rankSort.key === "custoSem1"} dir={rankSort.dir} onClick={() => clickRank("custoSem1")} />
+                          </th>
+                        )}
+                        {isYear && (
+                          <th className="text-right px-3 py-2">
+                            <SortBtn label="Custo 2º sem" sortKey="custoSem2" active={rankSort.key === "custoSem2"} dir={rankSort.dir} onClick={() => clickRank("custoSem2")} />
+                          </th>
+                        )}
+                        <th className="text-right px-3 py-2 bg-primary/10">
+                          <SortBtn label="Custo total" sortKey="custo" active={rankSort.key === "custo"} dir={rankSort.dir} onClick={() => clickRank("custo")} />
+                        </th>
+                        <th className="text-right px-3 py-2">
+                          <SortBtn label="R$/aluno-dia" sortKey="custoAlunoDia" active={rankSort.key === "custoAlunoDia"} dir={rankSort.dir} onClick={() => clickRank("custoAlunoDia")} />
+                        </th>
+                        <th className="text-right px-3 py-2">
+                          <SortBtn label="R$/refeição" sortKey="custoRefeicao" active={rankSort.key === "custoRefeicao"} dir={rankSort.dir} onClick={() => clickRank("custoRefeicao")} />
+                        </th>
                         <th className="text-right px-3 py-2">%</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.bySchool.map((s, i) => {
+                      {schoolsSorted.map((s, i) => {
                         const meta = phaseOf(s.phase);
                         const pct = data.totals.custo > 0 ? (s.custo / data.totals.custo) * 100 : 0;
                         return (
@@ -619,7 +812,20 @@ export function RelatoriosView() {
                   <span className="text-sm font-semibold">
                     Por produto — {type === "month" ? "por semana" : "por mês"}
                   </span>
-                  <div className="relative ml-auto">
+                  <span className="text-[11px] text-muted-foreground hidden lg:inline ml-auto">
+                    clique no título da coluna para ordenar
+                  </span>
+                  {prodSort && (
+                    <button
+                      data-rep="prod-reset"
+                      onClick={() => setProdSort(null)}
+                      title="Voltar à ordem padrão (agrupada por categoria)"
+                      className="inline-flex items-center gap-1 h-7 px-2 rounded-md border bg-muted/50 text-xs hover:bg-muted"
+                    >
+                      <X className="w-3 h-3" /> ordenação
+                    </button>
+                  )}
+                  <div className={cn("relative", !prodSort && "ml-auto")}>
                     <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                     <Input
                       value={search}
@@ -633,30 +839,46 @@ export function RelatoriosView() {
                   <table className="text-sm tabular-nums" style={{ minWidth: 240 + data.timeCols.length * 84 }}>
                     <thead className="sticky top-0 bg-muted z-10">
                       <tr className="text-xs uppercase tracking-wide text-muted-foreground">
-                        <th className="text-left px-3 py-2 sticky left-0 bg-muted z-20 min-w-52">Produto</th>
+                        <th className="text-left px-3 py-2 sticky left-0 bg-muted z-20 min-w-52">
+                          <SortBtn label="Produto" sortKey="name" active={prodSort?.key === "name"} dir={prodSort?.dir} onClick={() => clickProd("name", 1)} />
+                        </th>
                         <th className="px-2 py-2">un.</th>
-                        {data.timeCols.map((tc) => (
-                          <th key={tc.key} className="px-2 py-2 whitespace-nowrap">{tc.label}</th>
+                        {data.timeCols.map((tc, i) => (
+                          <th key={tc.key} className="px-2 py-2 whitespace-nowrap">
+                            <SortBtn
+                              label={tc.label}
+                              sortKey={`t${i}`}
+                              active={prodSort?.key === `t${i}`}
+                              dir={prodSort?.dir}
+                              onClick={() => clickProd(`t${i}`)}
+                            />
+                          </th>
                         ))}
-                        {isYear && <th className="px-2 py-2 whitespace-nowrap">1º sem</th>}
-                        {isYear && <th className="px-2 py-2 whitespace-nowrap">2º sem</th>}
-                        <th className="px-3 py-2 text-right bg-primary/10">TOTAL</th>
-                        <th className="px-3 py-2 text-right">custo est.</th>
-                        <th className="px-3 py-2 text-right">R$/un</th>
+                        {isYear && (
+                          <th className="px-2 py-2 whitespace-nowrap">
+                            <SortBtn label="1º sem" sortKey="sem1" active={prodSort?.key === "sem1"} dir={prodSort?.dir} onClick={() => clickProd("sem1")} />
+                          </th>
+                        )}
+                        {isYear && (
+                          <th className="px-2 py-2 whitespace-nowrap">
+                            <SortBtn label="2º sem" sortKey="sem2" active={prodSort?.key === "sem2"} dir={prodSort?.dir} onClick={() => clickProd("sem2")} />
+                          </th>
+                        )}
+                        <th className="px-3 py-2 text-right bg-primary/10">
+                          <SortBtn label="TOTAL" sortKey="total" active={prodSort?.key === "total"} dir={prodSort?.dir} onClick={() => clickProd("total")} />
+                        </th>
+                        <th className="px-3 py-2 text-right">
+                          <SortBtn label="custo est." sortKey="value" active={prodSort?.key === "value"} dir={prodSort?.dir} onClick={() => clickProd("value")} />
+                        </th>
+                        <th className="px-3 py-2 text-right">
+                          <SortBtn label="R$/un" sortKey="avgPrice" active={prodSort?.key === "avgPrice"} dir={prodSort?.dir} onClick={() => clickProd("avgPrice")} />
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
-                      {withCatGroups(rows).map((g) => (
-                        <Fragment key={g.cat}>
-                          <tr className="bg-muted/60">
-                            <td className="px-3 py-1.5 sticky left-0 bg-muted z-10 text-xs font-semibold uppercase tracking-wide">
-                              {g.cat}
-                            </td>
-                            <td colSpan={prodCols - 1} className="px-3 py-1.5 text-right text-xs text-muted-foreground">
-                              {g.rows.length} itens · {fmtMoney(g.rows.reduce((s, x) => s + x.value, 0))}
-                            </td>
-                          </tr>
-                          {g.rows.map((r) => (
+                      {prodRows
+                        ? // ordenado por coluna: lista plana, sem grupos
+                          prodRows.map((r) => (
                             <tr key={r.productId} className="border-b">
                               <td className="px-3 py-1.5 sticky left-0 bg-card z-10 font-medium">
                                 {r.name}
@@ -664,6 +886,7 @@ export function RelatoriosView() {
                                   r.origin === "AF" ? "bg-emerald-600/10 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground")}>
                                   {r.origin === "AF" ? "AF" : "mercado"}
                                 </span>
+                                <span className="ml-1.5 text-[10px] text-muted-foreground">{r.category}</span>
                               </td>
                               <td className="px-2 py-1.5 text-center text-muted-foreground">{r.unit}</td>
                               {r.byTime.map((v, i) => (
@@ -677,9 +900,42 @@ export function RelatoriosView() {
                               <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney(r.value)}</td>
                               <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney3(r.avgPrice)}</td>
                             </tr>
+                          ))
+                        : // ordem padrão: agrupada por categoria
+                          withCatGroups(rows).map((g) => (
+                            <Fragment key={g.cat}>
+                              <tr className="bg-muted/60">
+                                <td className="px-3 py-1.5 sticky left-0 bg-muted z-10 text-xs font-semibold uppercase tracking-wide">
+                                  {g.cat}
+                                </td>
+                                <td colSpan={prodCols - 1} className="px-3 py-1.5 text-right text-xs text-muted-foreground">
+                                  {g.rows.length} itens · {fmtMoney(g.rows.reduce((s, x) => s + x.value, 0))}
+                                </td>
+                              </tr>
+                              {g.rows.map((r) => (
+                                <tr key={r.productId} className="border-b">
+                                  <td className="px-3 py-1.5 sticky left-0 bg-card z-10 font-medium">
+                                    {r.name}
+                                    <span className={cn("ml-1.5 text-[10px] rounded px-1 py-px",
+                                      r.origin === "AF" ? "bg-emerald-600/10 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground")}>
+                                      {r.origin === "AF" ? "AF" : "mercado"}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 py-1.5 text-center text-muted-foreground">{r.unit}</td>
+                                  {r.byTime.map((v, i) => (
+                                    <td key={i} className={cn("px-2 py-1.5 text-right", v === 0 && "text-muted-foreground/40")}>
+                                      {v > 0 ? fmtQty(v) : "·"}
+                                    </td>
+                                  ))}
+                                  {isYear && <td className="px-2 py-1.5 text-right text-muted-foreground">{r.sem1 > 0 ? fmtQty(r.sem1) : "·"}</td>}
+                                  {isYear && <td className="px-2 py-1.5 text-right text-muted-foreground">{r.sem2 > 0 ? fmtQty(r.sem2) : "·"}</td>}
+                                  <td className="px-3 py-1.5 text-right font-bold bg-primary/5">{fmtQty(r.total)}</td>
+                                  <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney(r.value)}</td>
+                                  <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney3(r.avgPrice)}</td>
+                                </tr>
+                              ))}
+                            </Fragment>
                           ))}
-                        </Fragment>
-                      ))}
                     </tbody>
                   </table>
                 </div>
@@ -689,12 +945,22 @@ export function RelatoriosView() {
             {/* ── produto × unidade (quantidades) ─────────────────────────── */}
             <Card data-rep="matriz">
               <CardContent className="p-0">
-                <div className="flex items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
+                <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
                   <School className="w-4 h-4 text-muted-foreground" />
                   <span className="text-sm font-semibold">Produto × unidade</span>
                   <span className="text-xs text-muted-foreground ml-auto">
-                    quantidades por escola · última linha = custo estimado
+                    quantidades por escola · última linha = custo estimado · clique no título para ordenar
                   </span>
+                  {matSort && (
+                    <button
+                      data-rep="mat-reset"
+                      onClick={() => setMatSort(null)}
+                      title="Voltar à ordem padrão (categoria → valor)"
+                      className="inline-flex items-center gap-1 h-7 px-2 rounded-md border bg-muted/50 text-xs hover:bg-muted"
+                    >
+                      <X className="w-3 h-3" /> ordenação
+                    </button>
+                  )}
                 </div>
                 <div className="overflow-auto thin-scroll max-h-[62vh]">
                   <table
@@ -703,21 +969,33 @@ export function RelatoriosView() {
                   >
                     <thead className="sticky top-0 bg-muted z-10">
                       <tr className="text-xs uppercase tracking-wide text-muted-foreground">
-                        <th className="text-left px-3 py-2 sticky left-0 bg-muted z-20 min-w-52">Produto</th>
+                        <th className="text-left px-3 py-2 sticky left-0 bg-muted z-20 min-w-52">
+                          <SortBtn label="Produto" sortKey="name" active={matSort?.key === "name"} dir={matSort?.dir} onClick={() => clickMat("name", 1)} />
+                        </th>
                         {data.schools.map((s) => (
                           <th key={s.id} className="px-1.5 py-2 max-w-[76px]" title={s.name}>
                             <div className="flex items-center justify-center gap-1">
                               <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", phaseOf(s.phase).dot)} />
-                              <span className="truncate">{shortSchool(s.name, 14)}</span>
+                              <SortBtn
+                                label={shortSchool(s.name, 14)}
+                                sortKey={s.id}
+                                active={matSort?.key === s.id}
+                                dir={matSort?.dir}
+                                onClick={() => clickMat(s.id)}
+                              />
                             </div>
                           </th>
                         ))}
-                        <th className="px-3 py-2 text-right bg-primary/10">TOTAL</th>
-                        <th className="px-3 py-2 text-right">custo est.</th>
+                        <th className="px-3 py-2 text-right bg-primary/10">
+                          <SortBtn label="TOTAL" sortKey="total" active={matSort?.key === "total"} dir={matSort?.dir} onClick={() => clickMat("total")} />
+                        </th>
+                        <th className="px-3 py-2 text-right">
+                          <SortBtn label="custo est." sortKey="value" active={matSort?.key === "value"} dir={matSort?.dir} onClick={() => clickMat("value")} />
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.map((r) => (
+                      {(matRows ?? rows).map((r) => (
                         <tr key={r.productId} className="border-b">
                           <td className="px-3 py-1.5 sticky left-0 bg-card z-10 font-medium whitespace-nowrap">{r.name}</td>
                           {data.schools.map((s) => {
@@ -768,6 +1046,9 @@ function PrintDoc({ data, selLabel }: { data: ReportData; selLabel: string }) {
   const short = (n: string) => shortSchool(n, 34);
   // nº de colunas da tabela "por produto" (cabeçalho de categoria usa colspan)
   const nCols = 2 + data.timeCols.length + (isYear ? 2 : 0) + 2;
+  // custo médio por coluna de tempo (semana no mensal, mês no semestral/anual)
+  const custoMedio = data.timeCols.length > 0 ? data.totals.custo / data.timeCols.length : 0;
+  const mediaLabel = data.type === "month" ? "por semana" : "por mês";
 
   // larguras da matriz (mesma régua do pedido: 283mm úteis em paisagem)
   const avail = 283 - 34 - 8 - 12 - 16; // produto + un + TOTAL + custo
@@ -805,7 +1086,7 @@ function PrintDoc({ data, selLabel }: { data: ReportData; selLabel: string }) {
               {isYear && <th style={{ textAlign: "right" }}>2º semestre</th>}
               <th style={{ textAlign: "right" }}>R$ / aluno-dia</th>
               <th style={{ textAlign: "right" }}>R$ / refeição</th>
-              <th style={{ textAlign: "right" }}>Agricultura Familiar</th>
+              <th style={{ textAlign: "right" }}>Custo médio {mediaLabel}</th>
             </tr>
           </thead>
           <tbody>
@@ -815,7 +1096,7 @@ function PrintDoc({ data, selLabel }: { data: ReportData; selLabel: string }) {
               {isYear && <td style={{ textAlign: "right" }}>{fmtMoney(data.totals.custoSem2)}</td>}
               <td style={{ textAlign: "right" }}>{data.totals.custoAlunoDia === null ? "—" : fmtMoney3(data.totals.custoAlunoDia)}</td>
               <td style={{ textAlign: "right" }}>{data.totals.custoRefeicao === null ? "—" : fmtMoney3(data.totals.custoRefeicao)}</td>
-              <td style={{ textAlign: "right" }}>{fmtMoney(data.totals.afValor)} ({data.totals.afPct.toFixed(1)}%)</td>
+              <td style={{ textAlign: "right" }}>{fmtMoney(custoMedio)}</td>
             </tr>
           </tbody>
         </table>
@@ -827,7 +1108,7 @@ function PrintDoc({ data, selLabel }: { data: ReportData; selLabel: string }) {
             <tr>
               <th>Categoria</th>
               <th style={{ textAlign: "right" }}>Itens usados</th>
-              <th style={{ textAlign: "right" }}>Agricultura Familiar</th>
+              <th>Principal item</th>
               <th style={{ textAlign: "right" }}>Total</th>
               <th style={{ textAlign: "right" }}>% do total</th>
             </tr>
@@ -837,7 +1118,7 @@ function PrintDoc({ data, selLabel }: { data: ReportData; selLabel: string }) {
               <tr key={c.category}>
                 <td>{c.category}</td>
                 <td style={{ textAlign: "right" }}>{c.itens}</td>
-                <td style={{ textAlign: "right" }}>{fmtMoney(c.af)}</td>
+                <td>{c.top ?? "—"}</td>
                 <td style={{ textAlign: "right" }} className="t-strong">{fmtMoney(c.value)}</td>
                 <td style={{ textAlign: "right" }}>{c.pct.toFixed(1)}%</td>
               </tr>
@@ -845,7 +1126,7 @@ function PrintDoc({ data, selLabel }: { data: ReportData; selLabel: string }) {
             <tr className="t-total">
               <td>TOTAL</td>
               <td style={{ textAlign: "right" }}>{data.rows.length}</td>
-              <td style={{ textAlign: "right" }}>{fmtMoney(data.totals.afValor)}</td>
+              <td />
               <td style={{ textAlign: "right" }}>{fmtMoney(data.totals.custo)}</td>
               <td style={{ textAlign: "right" }}>100%</td>
             </tr>

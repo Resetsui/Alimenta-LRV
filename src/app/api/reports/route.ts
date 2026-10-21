@@ -4,13 +4,18 @@ import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
 import { PHASE_ORDER } from "@/lib/phases";
 
-// /api/reports — v0.11 (repaginação completa do relatório de consumo)
+// /api/reports — v0.12 (repaginação v0.11 + ajustes do gestor)
 //
 // Uma única agregação sobre WeekEntry do período responde TUDO o que o gestor
 // pediu: quantitativo por produto (geral, por escola, por semana/mês), custo
 // estimado (qtd × preço licitado), custo/aluno/dia e custo/refeição por
-// escola, investimento por categoria (com % e Agricultura Familiar), ranking
+// escola, investimento por categoria (com % e principal item), ranking
 // de escolas por gasto e split por semestre.
+//
+// v0.12: os valores de gasto com Agricultura Familiar SAÍRAM — o gasto real
+// de AF depende de fonte de recurso e dotação, que só o sistema de contratos
+// conhece; estimar por origem do produto dava número falso. O campo `origin`
+// do produto continua nas linhas (selo AF/mercado = origem de cadastro).
 //
 //   ?type=month|semester|year &year= &month=2..12 &semester=1|2
 //   &schoolIds=id1,id2   (ausente/vazio = todas as unidades)
@@ -141,8 +146,8 @@ export async function GET(req: Request) {
   const prodAgg = new Map<string, ProdAgg>();
   interface SchoolAgg { custo: number; sem1: number; sem2: number; prods: Set<string>; weeks: Set<string> }
   const schoolAgg = new Map<string, SchoolAgg>();
-  const catAgg = new Map<string, { value: number; af: number; prods: Map<string, number> }>();
-  let custo = 0, custoSem1 = 0, custoSem2 = 0, afValor = 0;
+  const catAgg = new Map<string, { value: number; prods: Map<string, number> }>();
+  let custo = 0, custoSem1 = 0, custoSem2 = 0;
 
   for (const e of entries) {
     const w = weekById.get(e.weekId);
@@ -171,14 +176,12 @@ export async function GET(req: Request) {
     sa.weeks.add(e.weekId);
 
     let ca = catAgg.get(p.category);
-    if (!ca) { ca = { value: 0, af: 0, prods: new Map() }; catAgg.set(p.category, ca); }
+    if (!ca) { ca = { value: 0, prods: new Map() }; catAgg.set(p.category, ca); }
     ca.value += val;
-    if (p.origin === "AF") ca.af += val;
     ca.prods.set(e.productId, (ca.prods.get(e.productId) ?? 0) + val);
 
     custo += val;
     if (w.semester === 2) custoSem2 += val; else custoSem1 += val;
-    if (p.origin === "AF") afValor += val;
   }
 
   // ── 6. por escola (ranking por custo) ────────────────────────────────────
@@ -226,7 +229,7 @@ export async function GET(req: Request) {
     return {
       category: cat, value: ca.value,
       pct: custo > 0 ? (ca.value / custo) * 100 : 0,
-      af: ca.af, itens: ca.prods.size,
+      itens: ca.prods.size,
       top: top ? (prodById.get(top[0])?.name ?? null) : null,
     };
   }).sort((a, b) => b.value - a.value);
@@ -260,7 +263,6 @@ export async function GET(req: Request) {
     schools,
     totals: {
       custo, custoSem1, custoSem2,
-      afValor, afPct: custo > 0 ? (afValor / custo) * 100 : 0,
       alunos: bySchool.reduce((n, s) => (s.isProduction ? n : n + s.students), 0),
       refeicoes,
       custoAlunoDia: denomAlunoDia > 0 ? custo / denomAlunoDia : null,

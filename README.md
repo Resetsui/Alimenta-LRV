@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.11
+# LRV Alimenta · v0.12
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -109,6 +109,50 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.12 (patch — no Codespace, ~2 min + deploy)
+
+> **Ajustes nos Relatórios** — tabelas ordenáveis por coluna, valores de
+> **Agricultura Familiar removidos** (o gasto real de AF tem fonte de recurso
+> e dotação — isso mora no sistema de contratos; aqui a estimativa ficaria
+> falsa) e XLSX turbinado.
+
+1. Faça upload do `lrv-alimenta-patch-v0.12.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.12.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o banco não mudou) nem seed.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.12: relatórios ordenáveis, sem gasto AF, XLSX melhorado" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+
+**O que mudou:**
+
+- **Tabelas ordenáveis por coluna** — clique no título de qualquer coluna
+  (ex.: **Custo total** ou **R$/aluno-dia** no ranking) para ordenar de maior
+  para menor; clique de novo para inverter. Vale para o ranking, a tabela por
+  produto (inclusive por semana/mês) e a matriz Produto × unidade (inclusive
+  pela coluna de uma escola — ordena os itens pelo consumo dela). Linhas com
+  "—" (padaria, sem aluno/dia) ficam sempre no fim. Na tabela por produto e
+  na matriz, um chip **“✕ ordenação”** devolve o agrupamento por categoria.
+- **Gasto com Agricultura Familiar REMOVIDO** — card, porcentagem, parte verde
+  das barras de categoria, coluna do XLSX e coluna da impressão. Motivo: este
+  sistema não conhece a fonte de recurso nem a dotação — quem tem essa
+  informação é o sistema de contratos. O selo **AF/mercado** ao lado do nome
+  do produto continua (é a origem do cadastro, não é gasto).
+- **XLSX melhorado** (verificado baixando e abrindo o arquivo de verdade):
+  nova aba **Resumo** com os números dos cards; **larguras de coluna** em todas
+  as abas; **autofiltro** na aba Por produto (filtrar por categoria direto no
+  Excel); rodapé **CUSTO ESTIMADO** por semana/mês na aba Por produto; aba Por
+  categoria com o **principal item** de cada categoria; sem coluna de AF.
+- **Card novo no lugar do AF**: **custo médio por semana** (mensal) ou **por
+  mês** (semestral/anual) — custo total ÷ colunas com lançamento.
+- **Categorias com o principal item** — cada barra mostra qual item puxou o
+  gasto daquela categoria (na tela, no XLSX e na impressão).
 
 ---
 
