@@ -220,7 +220,10 @@ model Fit {
 // Saídas impressas
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Pedido enviado ao fornecedor (A4) — versões REV quando reaberto e reenviado
+// Pedido enviado ao fornecedor (A4) — versões REV quando reaberto e reenviado.
+// isExtra=true → pedido EXTRA fora do ciclo semanal (acréscimo/reposição, com
+// motivo obrigatório, item a item sem destino por escola — gêmeo do lado dos
+// fornecedores do "lançamento extra" que o estoque já tem).
 model SupplierOrder {
   id          String   @id @default(cuid())
   weekId      String
@@ -228,6 +231,8 @@ model SupplierOrder {
   supplierId  String
   supplier    Supplier @relation(fields: [supplierId], references: [id])
   version     Int      @default(1) // 1, 2, 3... impresso como REV
+  isExtra     Boolean  @default(false) // true = pedido extra (não é REV de nada)
+  reason      String? // motivo do pedido extra (obrigatório quando isExtra)
   generatedAt DateTime @default(now())
   createdBy   String
 
@@ -241,7 +246,7 @@ model SupplierOrderItem {
   orderId   String
   order     SupplierOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
   productId String
-  schoolId  String
+  schoolId  String? // null nos itens de pedido extra (sem destino por escola)
   quantity  Float
   unit      String
 

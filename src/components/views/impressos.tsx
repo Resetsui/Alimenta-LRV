@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, useApp, fmtBR, fmtQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
+import { PHASE_ORDER } from "@/lib/phases";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -16,14 +17,24 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route,
+  Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2,
 } from "lucide-react";
 
-interface OrderRow { productId: string; product: string; licitName: string | null; unit: string; total: number; perSchool: { schoolId: string; school: string; quantity: number }[] }
+interface OrderRow { productId: string; product: string; licitName: string | null; unit: string; total: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[] }
+interface ExtraOrder {
+  id: string; reason: string | null; generatedAt: string;
+  supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
+  items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number }[];
+}
 interface OrderData {
   week: { id: string; label: string; delivery: string; status: string };
   orders: { supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null }; version: number; generatedAt: string; rows: OrderRow[] }[];
-  schools: { id: string; name: string }[];
+  extras: ExtraOrder[];
+  schools: { id: string; name: string; phase: string | null }[];
+}
+interface SupplierWithLicits {
+  id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null; active: boolean;
+  licitations: { productId: string; product: string; unit: string; licitName: string | null; balance: number; active: boolean }[];
 }
 interface GuideItem { productId: string; product: string; licitCode: string | null; approvedBrand: string | null; quantity: number; unit: string }
 interface Guide {
@@ -35,15 +46,31 @@ interface GuideData { week: { id: string; label: string; status: string; dispatc
 
 // ─── Helpers puros (pedido por fornecedor) ─────────────────────────────────
 
+// Ordem das escolas nos documentos da rede: Creches → Infantil → Regular →
+// Integral → Interior → Produção (a ordem que o gestor pediu). O NOME manda
+// quando o padrão é inequívoco (mesma regra do seed) — protege contra fase
+// desatualizada no cadastro; se o nome não diz nada, usa a fase do cadastro.
+function phaseSeqOf(school: string, phase: string | null | undefined): number {
+  const n = school.trim();
+  if (/^padaria/i.test(n)) return 5;
+  if (/^creche/i.test(n)) return 0;
+  if (/^(cei|pr[eé]|apae)/i.test(n)) return 1;
+  if (/integral/i.test(n)) return 3;
+  if (/interior/i.test(n)) return 4;
+  const i = PHASE_ORDER.indexOf((phase ?? "").toUpperCase());
+  return i >= 0 ? i : 2; // legado FUNDAMENTAL entra como Regular
+}
+
 // TODAS as escolas do pedido = união das escolas de todos os produtos
 // (nem toda escola pede todos os produtos — o cabeçalho antigo usava só o
 // 1º produto e as colunas desalinhavam das células)
-function orderSchools(o: OrderData["orders"][number]): { schoolId: string; school: string }[] {
-  const map = new Map<string, string>();
-  for (const r of o.rows) for (const ps of r.perSchool) if (!map.has(ps.schoolId)) map.set(ps.schoolId, ps.school);
+function orderSchools(o: OrderData["orders"][number]): { schoolId: string; school: string; phase: string | null }[] {
+  const map = new Map<string, { school: string; phase: string | null }>();
+  for (const r of o.rows) for (const ps of r.perSchool) if (!map.has(ps.schoolId)) map.set(ps.schoolId, { school: ps.school, phase: ps.phase });
   return [...map.entries()]
-    .map(([schoolId, school]) => ({ schoolId, school }))
-    .sort((a, b) => a.school.localeCompare(b.school));
+    .map(([schoolId, v]) => ({ schoolId, school: v.school, phase: v.phase }))
+    .sort((a, b) => phaseSeqOf(a.school, map.get(a.schoolId)?.phase) - phaseSeqOf(b.school, map.get(b.schoolId)?.phase)
+      || a.school.localeCompare(b.school));
 }
 
 function qtyOf(r: OrderRow, schoolId: string): number {
@@ -68,6 +95,7 @@ function shortSchool(name: string, max: number): string {
 type PrintMode =
   | { kind: "order"; supplierId: string }
   | { kind: "orders-all" }
+  | { kind: "extra"; orderId: string }
   | { kind: "guide"; guideId: string }
   | { kind: "guides-all" }
   | { kind: "guides-route"; route: string }
@@ -87,6 +115,18 @@ export function ImpressosView() {
   const [supSchool, setSupSchool] = useState("");
   const [supItems, setSupItems] = useState<Record<string, number>>({});
   const [supReason, setSupReason] = useState("");
+  const [suppliers, setSuppliers] = useState<SupplierWithLicits[]>([]);
+  const [xOpen, setXOpen] = useState(false);
+  const [xSupplier, setXSupplier] = useState("");
+  const [xItems, setXItems] = useState<Record<string, number>>({});
+  const [xReason, setXReason] = useState("");
+
+  // fornecedores + itens licitados (para o pedido extra) — carrega 1x
+  useEffect(() => {
+    api<{ suppliers: SupplierWithLicits[] }>("/api/suppliers")
+      .then((r) => setSuppliers(r.suppliers.filter((s) => s.active)))
+      .catch(() => {});
+  }, []);
 
   const load = async () => {
     if (!activeWeekId) return;
@@ -159,6 +199,30 @@ export function ImpressosView() {
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
   };
 
+  // Pedido extra de fornecedor — o gêmeo do "lançamento extra" do estoque,
+  // do lado dos pedidos: acréscimo/reposição fora do ciclo semanal, com motivo
+  // obrigatório, impresso em documento próprio (não mexe nos pedidos REV).
+  const submitExtraOrder = async () => {
+    if (!xSupplier) return toast.error("Escolha o fornecedor");
+    const items = Object.entries(xItems)
+      .filter(([, q]) => q > 0)
+      .map(([productId, quantity]) => ({ productId, quantity }));
+    if (items.length === 0) return toast.error("Acrescente pelo menos 1 item");
+    if (xReason.trim().length < 3) return toast.error("Descreva o motivo (mínimo 3 letras)");
+    setBusy("xopen");
+    try {
+      await api("/api/orders", {
+        method: "POST",
+        body: JSON.stringify({ action: "extra", weekId: activeWeekId, supplierId: xSupplier, items, reason: xReason.trim() }),
+      });
+      toast.success("Pedido extra gerado");
+      setXOpen(false);
+      setXItems({});
+      setXReason("");
+      load();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
+  };
+
   const guidesByRoute = useMemo(() => {
     if (!guides) return [] as { route: string; list: Guide[] }[];
     const map = new Map<string, Guide[]>();
@@ -188,6 +252,11 @@ export function ImpressosView() {
               {weekLabel} · pedidos por fornecedor (A4) e guias de despacho do CD (2 vias lado a lado no A4 paisagem)
             </p>
           </div>
+          {me?.role === "ADMIN" && (
+            <Button variant="outline" onClick={() => { setXSupplier(""); setXItems({}); setXReason(""); setXOpen(true); }}>
+              <FilePlus2 className="w-4 h-4" /> Pedido extra
+            </Button>
+          )}
           {me?.role === "ADMIN" && guides.week.status === "ENVIADA" && (
             <Button variant="outline" onClick={() => setSupOpen(true)}>
               <PackagePlus className="w-4 h-4" /> Lançamento extra
@@ -206,7 +275,7 @@ export function ImpressosView() {
 
           {/* ── PEDIDOS ───────────────────────────────────────────────── */}
           <TabsContent value="pedidos" className="mt-3 space-y-3">
-            {orders.orders.length === 0 && (
+            {orders.orders.length === 0 && orders.extras.length === 0 && (
               <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">
                 Nenhum pedido gerado — distribua a semana primeiro.
               </CardContent></Card>
@@ -283,6 +352,30 @@ export function ImpressosView() {
               </Card>
               );
             })}
+
+            {orders.extras.map((x) => (
+              <Card key={x.id} className="border-dashed">
+                <CardContent className="p-4 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="font-bold tracking-tight">{x.supplier.name}</div>
+                    <Badge variant="outline" className="text-amber-600 border-amber-400/60 h-5 text-[10px]">extra</Badge>
+                    {x.supplier.contractNumber && (
+                      <Badge variant="outline" className="h-5 text-[10px] tabular-nums">Contrato nº {x.supplier.contractNumber}</Badge>
+                    )}
+                    <span className="text-xs text-muted-foreground ml-auto tabular-nums">
+                      {x.items.length} itens · {new Date(x.generatedAt).toLocaleDateString("pt-BR")}
+                    </span>
+                    <Button size="sm" onClick={() => doPrint({ kind: "extra", orderId: x.id })}>
+                      <Printer className="w-3.5 h-3.5" /> Imprimir
+                    </Button>
+                  </div>
+                  <div className="text-xs text-muted-foreground">Motivo: {x.reason}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {x.items.map((i) => `${i.licitName ?? i.product} ×${fmtQty(i.quantity)} ${i.unit}`).join(" · ")}
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
           </TabsContent>
 
           {/* ── GUIAS ─────────────────────────────────────────────────── */}
@@ -417,6 +510,72 @@ export function ImpressosView() {
         </DialogContent>
       </Dialog>
 
+      {/* ── Diálogo: pedido extra de fornecedor ───────────────────── */}
+      <Dialog open={xOpen} onOpenChange={setXOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><FilePlus2 className="w-4 h-4" /> Pedido extra de fornecedor</DialogTitle>
+            <DialogDescription>
+              Acréscimo ou reposição fora do ciclo semanal — sai em documento próprio, sem mexer nos pedidos da semana.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 max-h-[52vh] overflow-y-auto thin-scroll pr-1">
+            <div className="space-y-1.5">
+              <Label>Fornecedor</Label>
+              <Select value={xSupplier} onValueChange={(v) => { setXSupplier(v); setXItems({}); }}>
+                <SelectTrigger className="h-10"><SelectValue placeholder="Escolher fornecedor" /></SelectTrigger>
+                <SelectContent>
+                  {suppliers.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.name}{s.licitations.filter((l) => l.active).length === 0 ? " (sem itens licitados)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {xSupplier && (
+              <div className="space-y-1.5">
+                <Label>Itens licitados do fornecedor</Label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(suppliers.find((s) => s.id === xSupplier)?.licitations ?? []).filter((l) => l.active).map((l) => (
+                    <div key={l.productId} className="flex items-center gap-2 rounded-lg border px-2 h-9">
+                      <span className="text-xs truncate flex-1" title={l.licitName ?? l.product}>{l.licitName ?? l.product}</span>
+                      <Input
+                        type="number" min={0} step="any" placeholder="0"
+                        className="qty-input h-7 w-16 text-xs"
+                        value={xItems[l.productId] ?? ""}
+                        onChange={(e) => setXItems((s) => ({ ...s, [l.productId]: Number(e.target.value) || 0 }))}
+                      />
+                      <span className="text-[10px] text-muted-foreground w-6">{l.unit}</span>
+                    </div>
+                  ))}
+                </div>
+                {(suppliers.find((s) => s.id === xSupplier)?.licitations ?? []).filter((l) => l.active).length === 0 && (
+                  <p className="text-xs text-muted-foreground">Nenhum item licitado ativo para este fornecedor — cadastre em Cadastros › Fornecedores.</p>
+                )}
+                <p className="text-[11px] text-muted-foreground">
+                  {Object.values(xItems).filter((v) => v > 0).length} itens selecionados
+                </p>
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="x-reason">Motivo (obrigatório — vai para a auditoria)</Label>
+              <Textarea
+                id="x-reason" rows={2} value={xReason}
+                onChange={(e) => setXReason(e.target.value)}
+                placeholder="Ex.: repor estoque do CD, evento na escola, faltou no pedido semanal…"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setXOpen(false)}>Cancelar</Button>
+            <Button onClick={submitExtraOrder} disabled={busy === "xopen"}>
+              {busy === "xopen" ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Gerar pedido extra"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* ── DOCUMENTO DE IMPRESSÃO (A4) ───────────────────────────────── */}
       {/* Portal no body: o print-doc sai da árvore do app para que o CSS de
           impressão possa esconder a tela inteira (body > *:not(.print-doc)) —
@@ -426,6 +585,9 @@ export function ImpressosView() {
         <div className="print-doc">
           {printMode.kind === "order" && <PrintOrder orders={orders} filterId={printMode.supplierId} />}
           {printMode.kind === "orders-all" && <PrintOrder orders={orders} filterId={null} />}
+          {printMode.kind === "extra" && orders.extras.some((x) => x.id === printMode.orderId) && (
+            <PrintExtraOrder x={orders.extras.find((x) => x.id === printMode.orderId)!} week={orders.week} />
+          )}
           {printMode.kind === "guide" && <PrintGuide guides={guides.guides} onlyId={printMode.guideId} weekLabel={guides.week.label} />}
           {printMode.kind === "guides-all" && <PrintGuide guides={guides.guides} onlyId={null} weekLabel={guides.week.label} />}
           {printMode.kind === "guides-route" && <PrintGuide guides={guides.guides} onlyId={null} route={printMode.route} weekLabel={guides.week.label} />}
@@ -465,15 +627,14 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
   const pages: OrderRow[][] = [];
   for (let i = 0; i < o.rows.length; i += perPage) pages.push(o.rows.slice(i, i + perPage));
   if (pages.length === 0) pages.push([]);
-  // larguras conforme o gestor mediu na régua: produto 35mm, escola 8mm.
-  // A4 paisagem tem 285mm úteis (margem 6mm) — com 26+ escolas a coluna
-  // trava em 8mm e a partir de 29 encolhe na conta justa para caber na
-  // mesma folha. Com poucas escolas (fornecedor pequeno) a coluna estica
-  // (até 18mm) para a matriz preencher a folha em vez de ficar amontoada
-  // à esquerda com 2/3 de branco.
+  // larguras: produto 35mm (régua do gestor) e o RESTO da folha se divide
+  // igualmente entre as colunas de escola (até 18mm cada — fornecedor
+  // pequeno não deixa a matriz amontoada à esquerda). Sem travar em 8mm:
+  // com 26 escolas cada coluna ganha os mm que antes sobravam em branco
+  // depois do TOTAL — a leitura dos números fica mais folgada.
   const avail = 283 - 35 - 9 - 12; // espaço sobrando para as colunas de escola
   const colW = cols.length
-    ? Math.min(cols.length >= 26 ? 8 : 18, avail / cols.length)
+    ? Math.min(18, avail / cols.length)
     : 8;
   const tblW = 35 + 9 + 12 + colW * cols.length;
   const last = pages.length - 1;
@@ -533,15 +694,6 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
                   <td className="po-col-total">{fmtQty(r.total)}</td>
                 </tr>
               ))}
-              {pi === last && cols.length > 0 && (
-                <tr className="po-tr-total">
-                  <td colSpan={2} className="po-td-left" style={{ fontSize: "6.8pt", letterSpacing: "0.3px" }}>TOTAL POR ESCOLA</td>
-                  {cols.map((c) => (
-                    <td key={c.schoolId} style={{ textAlign: "center" }}>{fmtQty(o.rows.reduce((s, r) => s + qtyOf(r, c.schoolId), 0))}</td>
-                  ))}
-                  <td>{fmtQty(o.rows.reduce((s, r) => s + r.total, 0))}</td>
-                </tr>
-              )}
             </tbody>
           </table>
 
@@ -567,6 +719,78 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
         </div>
       ))}
     </>
+  );
+}
+
+// ─── Impressão: pedido EXTRA de fornecedor (A4 retrato, 1 folha, P&B) ────────
+// Gêmeo do "lançamento extra" do estoque, do lado dos pedidos: acréscimo ou
+// reposição fora do ciclo semanal. Sem matriz por escola — lista de itens com
+// 2 linhas em branco para anotar à mão na hora da entrega. Mesma identidade
+// (brasão + cabeçalho institucional); o motivo sai em destaque no quadro.
+function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }) {
+  const today = new Date().toLocaleDateString("pt-BR");
+  return (
+    <div>
+      <div className="po-head">
+        <img src="/brasao-lrv.png" alt="" className="po-brasao" />
+        <div>
+          <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
+          <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
+        </div>
+        <div className="po-right">
+          <div className="po-title">PEDIDO EXTRA DE INSUMOS</div>
+          <div>{week.label} · emissão {today}</div>
+        </div>
+      </div>
+
+      <div className="po-suprow">
+        <div><span className="po-sup-name">{x.supplier.name}</span>{x.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
+        {x.supplier.phone && <div>Fone: {x.supplier.phone}</div>}
+        <div style={{ marginLeft: "auto" }}>
+          <span className="po-contract">Contrato nº {x.supplier.contractNumber || "____________"}</span>
+        </div>
+      </div>
+      <div className="po-rev">MOTIVO: {(x.reason ?? "acréscimo fora do ciclo semanal").toUpperCase()}</div>
+
+      <table className="print-table">
+        <colgroup>
+          <col style={{ width: "18mm" }} />
+          <col />
+          <col style={{ width: "20mm" }} />
+          <col style={{ width: "12mm" }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Código</th>
+            <th>Produto</th>
+            <th style={{ textAlign: "right" }}>Qtd</th>
+            <th style={{ textAlign: "center" }}>un.</th>
+          </tr>
+        </thead>
+        <tbody>
+          {x.items.map((it) => (
+            <tr key={it.productId}>
+              <td>{it.licitCode ?? "—"}</td>
+              <td className="t-strong">{it.licitName ?? it.product}</td>
+              <td style={{ textAlign: "right" }}>{fmtQty(it.quantity)}</td>
+              <td style={{ textAlign: "center" }}>{it.unit}</td>
+            </tr>
+          ))}
+          <tr className="blank-row"><td /><td /><td /><td /></tr>
+          <tr className="blank-row"><td /><td /><td /><td /></tr>
+        </tbody>
+      </table>
+
+      <div className="po-ass">
+        <div>Solicitação — Secretaria de Educação</div>
+        <div>Entrega — Fornecedor</div>
+      </div>
+
+      <div className="page-foot">
+        <span>Pedido fora do ciclo semanal — registrado na auditoria</span>
+        <span>Documento gerado em {new Date().toLocaleString("pt-BR")} · Prefeitura de Lucas do Rio Verde · MT</span>
+      </div>
+    </div>
   );
 }
 

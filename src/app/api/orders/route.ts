@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireSession } from "@/lib/auth";
+import { requireSession, isAdmin } from "@/lib/auth";
+import { sign } from "@/lib/audit";
 import { fmtBR } from "@/lib/calendar";
 
-// /api/orders — pedidos por fornecedor (A4) com versões REV
+// /api/orders — pedidos por fornecedor (A4) com versões REV + pedidos EXTRA
+// GET: pedidos semanais (matriz escolas) e extras (lista de itens) separados;
+//      escolas vêm com a fase para a impressão ordenar Creche→Infantil→Regular
+//      →Integral→Interior→Produção (a ordem que a rede usa nos documentos).
+// POST: action "extra" — pedido extra de fornecedor fora do ciclo semanal.
+
+// ordem das fases nos documentos da rede (igual ao PHASE_ORDER do lib/phases)
+const PHASE_SEQ: Record<string, number> = { CRECHE: 0, INFANTIL: 1, REGULAR: 2, INTEGRAL: 3, INTERIOR: 4, PRODUCAO: 5 };
+const phaseRank = (phase: string | null | undefined) => PHASE_SEQ[phase ?? ""] ?? 2; // legacy FUNDAMENTAL → Regular
+
 export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
@@ -13,7 +23,7 @@ export async function GET(req: Request) {
   if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
 
   const orders = await db.supplierOrder.findMany({
-    where: { weekId },
+    where: { weekId, isExtra: false },
     include: { supplier: true },
     orderBy: { version: "asc" },
   });
@@ -21,9 +31,9 @@ export async function GET(req: Request) {
     where: { orderId: { in: orders.map((o) => o.id) } },
   });
   const productIds = [...new Set(items.map((i) => i.productId))];
-  const schoolIds = [...new Set(items.map((i) => i.schoolId))];
+  const schoolIds = [...new Set(items.map((i) => i.schoolId ?? ""))].filter(Boolean);
   const products = await db.product.findMany({ where: { id: { in: productIds } } });
-  const schools = await db.school.findMany({ where: { id: { in: schoolIds } }, orderBy: { name: "asc" } });
+  const schools = await db.school.findMany({ where: { id: { in: schoolIds } } });
 
   const prodById = new Map(products.map((p) => [p.id, p]));
   const schoolById = new Map(schools.map((s) => [s.id, s]));
@@ -32,7 +42,7 @@ export async function GET(req: Request) {
   const bySupplier = new Map<string, {
     supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null };
     version: number; generatedAt: string;
-    rows: { productId: string; product: string; licitName: string | null; unit: string; perSchool: { schoolId: string; school: string; quantity: number }[]; total: number }[];
+    rows: { productId: string; product: string; licitName: string | null; unit: string; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[]; total: number }[];
   }>();
   for (const o of orders) {
     const cur = bySupplier.get(o.supplierId);
@@ -41,7 +51,7 @@ export async function GET(req: Request) {
       const byProduct = new Map<string, { schoolId: string; quantity: number }[]>();
       for (const i of myItems) {
         const arr = byProduct.get(i.productId) ?? [];
-        arr.push({ schoolId: i.schoolId, quantity: i.quantity });
+        arr.push({ schoolId: i.schoolId ?? "", quantity: i.quantity });
         byProduct.set(i.productId, arr);
       }
       const licits = await db.licitation.findMany({
@@ -52,8 +62,13 @@ export async function GET(req: Request) {
         .map(([pid, list]) => {
           const p = prodById.get(pid);
           const perSchool = list
-            .map((x) => ({ schoolId: x.schoolId, school: schoolById.get(x.schoolId)?.name ?? "?", quantity: x.quantity }))
-            .sort((a, b) => a.school.localeCompare(b.school));
+            .map((x) => ({
+              schoolId: x.schoolId,
+              school: schoolById.get(x.schoolId)?.name ?? "?",
+              phase: schoolById.get(x.schoolId)?.phase ?? null,
+              quantity: x.quantity,
+            }))
+            .sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || a.school.localeCompare(b.school));
           return {
             productId: pid, product: p?.name ?? "?", licitName: licitByProduct.get(pid) ?? null,
             unit: p?.unit ?? "un", perSchool, total: list.reduce((s, x) => s + x.quantity, 0),
@@ -67,12 +82,105 @@ export async function GET(req: Request) {
     }
   }
 
+  // pedidos EXTRA (fora do ciclo) — lista de itens sem matriz por escola
+  const extraOrders = await db.supplierOrder.findMany({
+    where: { weekId, isExtra: true },
+    include: { supplier: true },
+    orderBy: { generatedAt: "desc" },
+  });
+  const extraItemRows = extraOrders.length
+    ? await db.supplierOrderItem.findMany({ where: { orderId: { in: extraOrders.map((o) => o.id) } } })
+    : [];
+  const extraProductIds = [...new Set([...productIds, ...extraItemRows.map((i) => i.productId)])];
+  if (extraProductIds.length > productIds.length) {
+    for (const p of await db.product.findMany({ where: { id: { in: extraProductIds } } })) prodById.set(p.id, p);
+  }
+  const extras: {
+    id: string; reason: string | null; generatedAt: string;
+    supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
+    items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number }[];
+  }[] = [];
+  for (const o of extraOrders) {
+    const myItems = extraItemRows.filter((i) => i.orderId === o.id);
+    const licits = await db.licitation.findMany({
+      where: { productId: { in: myItems.map((i) => i.productId) }, supplierId: o.supplierId, active: true },
+    });
+    const licitByProduct = new Map(licits.map((l) => [l.productId, l.licitName]));
+    extras.push({
+      id: o.id, reason: o.reason, generatedAt: o.generatedAt.toISOString(),
+      supplier: { id: o.supplier.id, name: o.supplier.name, isAF: o.supplier.isAF, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
+      items: myItems
+        .map((i) => ({
+          productId: i.productId,
+          product: prodById.get(i.productId)?.name ?? "?",
+          licitName: licitByProduct.get(i.productId) ?? null,
+          licitCode: prodById.get(i.productId)?.licitCode ?? null,
+          unit: i.unit, quantity: i.quantity,
+        }))
+        .sort((a, b) => (a.licitName ?? a.product).localeCompare(b.licitName ?? b.product)),
+    });
+  }
+
   return NextResponse.json({
     week: {
       id: week.id, label: `Semana ${fmtBR(week.startDate)}`,
       delivery: week.deliveryDate ?? week.startDate, status: week.status,
     },
     orders: [...bySupplier.values()].sort((a, b) => a.supplier.name.localeCompare(b.supplier.name)),
-    schools: schools.map((s) => ({ id: s.id, name: s.name })),
+    extras,
+    schools: schools
+      .map((s) => ({ id: s.id, name: s.name, phase: s.phase }))
+      .sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || a.name.localeCompare(b.name)),
   });
+}
+
+// POST — pedido extra de fornecedor (fora do ciclo semanal, com motivo)
+export async function POST(req: Request) {
+  const me = await requireSession();
+  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+
+  const b = await req.json() as {
+    action?: string; weekId?: string; supplierId?: string;
+    items?: { productId: string; quantity: number }[]; reason?: string;
+  };
+  if (b?.action !== "extra" || !b.weekId || !b.supplierId || !Array.isArray(b.items)) {
+    return NextResponse.json({ error: "action=extra, weekId, supplierId e items obrigatórios" }, { status: 422 });
+  }
+  const week = await db.week.findUnique({ where: { id: b.weekId } });
+  if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
+  const supplier = await db.supplier.findUnique({ where: { id: b.supplierId } });
+  if (!supplier) return NextResponse.json({ error: "Fornecedor inexistente" }, { status: 404 });
+
+  const reason = String(b.reason ?? "").trim();
+  if (reason.length < 3) return NextResponse.json({ error: "Descreva o motivo (mínimo 3 letras)" }, { status: 422 });
+
+  const wanted = b.items
+    .map((i) => ({ productId: String(i.productId), quantity: Number(i.quantity) }))
+    .filter((i) => i.quantity > 0);
+  if (wanted.length === 0) return NextResponse.json({ error: "Acrescente pelo menos 1 item" }, { status: 422 });
+  const prods = await db.product.findMany({ where: { id: { in: wanted.map((i) => i.productId) }, active: true } });
+  if (prods.length !== new Set(wanted.map((i) => i.productId)).size) {
+    return NextResponse.json({ error: "Produto inexistente ou inativo" }, { status: 422 });
+  }
+
+  // versão única por (semana, fornecedor): maior versão entre TODAS as ordens
+  // (semanais e extras — o unique do schema não distingue)
+  const last = await db.supplierOrder.findFirst({
+    where: { weekId: b.weekId, supplierId: b.supplierId },
+    orderBy: { version: "desc" },
+  });
+  const order = await db.supplierOrder.create({
+    data: { weekId: b.weekId, supplierId: b.supplierId, version: (last?.version ?? 0) + 1, isExtra: true, reason, createdBy: me.id },
+  });
+  for (const it of wanted) {
+    const p = prods.find((x) => x.id === it.productId)!;
+    await db.supplierOrderItem.create({
+      data: { orderId: order.id, productId: it.productId, schoolId: null, quantity: it.quantity, unit: p.unit },
+    });
+  }
+  await sign({
+    userId: me.id, userName: me.name, action: "CREATE", entity: "pedido extra", entityId: order.id,
+    detail: { fornecedor: supplier.name, itens: wanted.length, motivo: reason },
+  });
+  return NextResponse.json({ ok: true, id: order.id });
 }

@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.8
+# LRV Alimenta · v0.9
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,59 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.9 (patch — no Codespace, ~2 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.9.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.9.zip
+   ```
+2. Este patch **mexe no banco** (campos novos do pedido extra) — rode **UMA vez**:
+   ```bash
+   bun run db:push
+   ```
+   (É só acrecentar colunas — **não perde nada** do que já está cadastrado.)
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+
+## O que mudou na v0.9 (pedido extra de fornecedor + impressão do pedido ajustada)
+
+- **Pedido extra de fornecedor (novo)**: botão "Pedido extra" na tela de
+  Impressos (só para o gestor). Escolhe o fornecedor, digita as quantidades nos
+  **itens licitados dele**, descreve o motivo (obrigatório) e pronto — gera o
+  documento **PEDIDO EXTRA DE INSUMOS** em A4 retrato, com a mesma cara dos
+  outros (brasão, contrato nº), o motivo em destaque, **2 linhas em branco**
+  para anotar à mão e campos de assinatura (solicitação × entrega). Ele fica
+  num card tracejado na aba "Pedidos por fornecedor", separado dos pedidos
+  da semana — **não mexe nos pedidos REV** e vai para a auditoria com o motivo.
+- **Lançamento extra do estoque — o par do pedido extra**: quando a compra
+  extra chega, o recebimento continua sendo registrado em **Estoque › Entrada**
+  (com nota fiscal) — esse caminho já existia e segue igual. Ou seja: o
+  "Pedido extra" pede, o "Lançamento extra" (Estoque › Entrada, ou a guia
+  suplementar quando é despacho para escola) recebe.
+- **Ordem das escolas na impressão**: as colunas (e a grade de assinaturas)
+  agora saem na ordem que a rede usa: **Creches → Infantil → Regular →
+  Integral → Interior → Produção**. A ordem é lida do nome da escola
+  ("Creche…", "Cei…", "Pré-Escola…", "Fund. Regular…", "Fund. Integral…",
+  "Interior…", Padaria) — se o cadastro da fase estiver desatualizado, o
+  documento sai certo do mesmo jeito.
+- **Saiu a linha "TOTAL POR ESCOLA"** da impressão — somar itens diferentes
+  (kg + unidades + maços…) não dizia nada. A coluna TOTAL de cada produto
+  continua, que é a que importa para o fornecedor separar o pedido.
+- **Fim do espaço morto depois do TOTAL**: as colunas de escola agora dividem
+  a folha INTEIRA. Com 26 escolas, cada coluna sai com ~8,7mm (antes 8mm
+  travados, sobravam uns 19mm em branco na ponta direita) — número mais
+  folgado para ler e marcar.
+- **Nova rotina de teste (mais rápida e sem enrolação)**: troquei o jeito de
+  validar as mudanças. Agora é **um comando só** (`bash scripts/valida.sh`)
+  que roda o build de produção contra um banco de teste com as 26 escolas
+  reais e confere **33 pontos objetivos** — API, medidas em milímetros no
+  documento, número de páginas e orientação dos PDFs — com **timeout fixo em
+  cada etapa e sem repetição em loop**. A rodada completa desta versão
+  passou nas 33 verificações de uma vez.
 
 ## Atualizando para a v0.8 (patch — no Codespace, ~1 min)
 
