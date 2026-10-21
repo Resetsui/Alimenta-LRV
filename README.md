@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.7.1
+# LRV Alimenta · v0.8
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -111,6 +111,55 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.8 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `lrv-alimenta-patch-v0.8.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.8.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+   (Este patch **não mexe no banco** — nada de `db:push` desta vez.)
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+
+## O que mudou na v0.8 (guia de despacho: paisagem com as 2 vias lado a lado + despacho de rota em 1 clique)
+
+- **Folha em paisagem, cada comprovante num lado**: a guia de despacho agora sai
+  em **A4 paisagem** com as 2 vias **lado a lado** — a da esquerda fica na
+  escola, a da direita com o conferente do CD. É só cortar na linha tracejada
+  do meio (tem tesourinha). Cada via ganha a **altura inteira da folha**, então
+  sobra espaço para itens, linhas de reserva e assinatura sem aperto.
+- **Tabela mais limpa**: saiu a coluna "Marca aprovada"; o **OK foi para a
+  direita, ao lado da quantidade** — a caixinha fica na ponta do dedo na hora
+  de conferir.
+- **2 linhas em branco por padrão**: logo abaixo dos itens, sempre saem duas
+  linhas vazias com a caixinha de OK — para anotar à mão algo que precise
+  entrar em cima da hora.
+- **Por que "Guia de Despacho 01" nas duas vias?** Não é erro: o número é da
+  **guia** (as duas vias são o mesmo documento, como as vias de uma nota
+  fiscal — as duas têm que ter o mesmo número para poderem se referir à
+  mesma entrega). Agora está escrito "GUIA DE DESPACHO **Nº** 01" para ficar
+  claro, e a tarja preta segue identificando qual via é qual.
+- **Assinatura com folga**: aumentei o espaço entre a tabela e os campos de
+  assinatura (uns 3 mm) — a assinatura não invade a tabela sem querer.
+- **"Confirmar despacho" continua existindo — e agora entende o porquê**: esse
+  botão é o momento em que o **estoque do CD é baixado** (o caminhão saiu de
+  verdade). Sem ele, o estoque ficaria para sempre "a despachar". Para não
+  ficar clicando guia por guia, criei o botão **"Despachar rota inteira"** no
+  cabeçalho de cada rota: **1 clique confirma todas as guias pendentes da
+  rota** e baixa o estoque de uma vez. O selo âmbar dos cards agora diz
+  "a despachar" (antes "a confirmar").
+- **Lançamento extra mais seguro**: a guia suplementar (acréscimo
+  pós-despacho) agora **nasce já despachada** — a baixa do estoque acontece
+  na hora em que ela é criada, como sempre foi, e o botão "Confirmar
+  despacho" não aparece mais nela (se aparecesse e alguém clicasse, o
+  estoque baixaria duas vezes).
+- Tudo testado no pior caso: guia suplementar com **22 itens em 1 folha**
+  paisagem, e o lote completo (cada guia numa folha própria) — nada vaza,
+  nada corta.
 
 ## Atualizando para a v0.7.1 (patch — no Codespace, ~1 min)
 

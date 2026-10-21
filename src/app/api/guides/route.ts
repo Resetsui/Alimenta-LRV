@@ -48,7 +48,7 @@ export async function POST(req: Request) {
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const body = await req.json() as {
-    action: string; guideId?: string;
+    action: string; guideId?: string; guideIds?: string[];
     weekId?: string; schoolId?: string; items?: { productId: string; quantity: number }[]; reason?: string;
   };
 
@@ -72,6 +72,32 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  // Despachar em LOTE (rota inteira em 1 clique) — mesma baixa da confirmação
+  // individual, guia por guia. Pula silenciosamente as já despachadas e as
+  // suplementares (estas baixam o estoque na própria criação — confirmar
+  // de novo seria baixa dupla).
+  if (body.action === "confirm-batch" && Array.isArray(body.guideIds)) {
+    if (!isAdmin(me) && me.role !== "ESTOQUE") {
+      return NextResponse.json({ error: "Somente admin ou estocista confirma despacho" }, { status: 403 });
+    }
+    let count = 0;
+    for (const id of body.guideIds) {
+      const guide = await db.dispatchGuide.findUnique({ where: { id }, include: { items: true, week: true } });
+      if (!guide || guide.confirmedAt || guide.isSupplement) continue;
+      await confirmGuideStock(guide.id, me.name);
+      await db.dispatchGuide.update({
+        where: { id: guide.id },
+        data: { confirmedAt: new Date(), confirmedBy: me.name },
+      });
+      await sign({
+        userId: me.id, userName: me.name, action: "DESPACHAR", entity: "guia", entityId: guide.id,
+        detail: { numero: guide.number, escola: guide.schoolId, itens: guide.items.length, semana: fmtBR(guide.week.startDate), lote: true },
+      });
+      count++;
+    }
+    return NextResponse.json({ ok: true, count });
+  }
+
   // Lançamento extra pós-despacho (guia suplementar) — só acréscimo, com motivo
   if (body.action === "supplement" && body.weekId && body.schoolId && Array.isArray(body.items)) {
     if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin lança extra" }, { status: 403 });
@@ -90,10 +116,14 @@ export async function POST(req: Request) {
     if (!school) return NextResponse.json({ error: "Escola inexistente" }, { status: 404 });
 
     const maxNum = await db.dispatchGuide.findFirst({ where: { weekId: body.weekId }, orderBy: { number: "desc" } });
+    // Nasce CONFIRMADA: a baixa do estoque acontece agora, na própria criação
+    // (supplementStock abaixo) — não há um 2º momento de despacho físico, e o
+    // botão "confirmar" nem deve aparecer para ela (seria baixa dupla).
     const guide = await db.dispatchGuide.create({
       data: {
         weekId: body.weekId, schoolId: body.schoolId, number: (maxNum?.number ?? 0) + 1,
         isSupplement: true, reason: body.reason, route: school.route ?? null,
+        confirmedAt: new Date(), confirmedBy: me.name,
       },
     });
     for (const it of body.items) {

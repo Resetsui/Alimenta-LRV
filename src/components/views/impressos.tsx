@@ -122,6 +122,22 @@ export function ImpressosView() {
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
   };
 
+  // Despacha a rota INTEIRA em 1 clique — cada guia pendente recebe a mesma
+  // baixa de estoque da confirmação individual (é o caminhão saindo do CD).
+  const confirmRoute = async (routeKey: string) => {
+    const pend = (guides?.guides ?? []).filter((g) => (g.route ?? "—") === routeKey && !g.confirmedAt && !g.isSupplement);
+    if (pend.length === 0) return;
+    setBusy(`route-${routeKey}`);
+    try {
+      const r = await api<{ count: number }>("/api/guides", {
+        method: "POST",
+        body: JSON.stringify({ action: "confirm-batch", guideIds: pend.map((g) => g.id) }),
+      });
+      toast.success(`${r.count} guia${r.count > 1 ? "s" : ""} despachada${r.count > 1 ? "s" : ""} — estoque baixado`);
+      load();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
+  };
+
   const submitSupplement = async () => {
     if (!supSchool) return toast.error("Escolha a escola");
     const items = Object.entries(supItems)
@@ -169,7 +185,7 @@ export function ImpressosView() {
           <div className="flex-1 min-w-[220px]">
             <h1 className="text-2xl font-bold tracking-tight">Impressos</h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              {weekLabel} · pedidos por fornecedor (A4) e guias de despacho do CD (2 vias na mesma página)
+              {weekLabel} · pedidos por fornecedor (A4) e guias de despacho do CD (2 vias lado a lado no A4 paisagem)
             </p>
           </div>
           {me?.role === "ADMIN" && guides.week.status === "ENVIADA" && (
@@ -283,9 +299,15 @@ export function ImpressosView() {
                   <Route className="w-4 h-4 text-muted-foreground" />
                   <span className="text-sm font-semibold">Rota {route}</span>
                   <span className="text-xs text-muted-foreground">{list.length} guias</span>
-                  <Button size="sm" variant="outline" className="ml-auto" onClick={() => doPrint(route === "—" ? { kind: "guides-all" } : { kind: "guides-route", route })}>
+                  <Button size="sm" variant="outline" onClick={() => doPrint(route === "—" ? { kind: "guides-all" } : { kind: "guides-route", route })}>
                     <Printer className="w-3.5 h-3.5" /> Imprimir rota {route}
                   </Button>
+                  {list.some((g) => !g.confirmedAt && !g.isSupplement) && (me?.role === "ADMIN" || me?.role === "ESTOQUE") && (
+                    <Button size="sm" className="ml-auto" disabled={busy === `route-${route}`} onClick={() => confirmRoute(route)}>
+                      {busy === `route-${route}` ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
+                      Despachar rota inteira
+                    </Button>
+                  )}
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                   {list.map((g) => (
@@ -299,7 +321,7 @@ export function ImpressosView() {
                           ) : g.confirmedAt ? (
                             <Badge className="bg-emerald-600 text-white h-5 text-[10px]"><CheckCircle2 className="w-3 h-3" /> despachada</Badge>
                           ) : (
-                            <Badge variant="outline" className="text-amber-600 border-amber-400/60 h-5 text-[10px]">a confirmar</Badge>
+                            <Badge variant="outline" className="text-amber-600 border-amber-400/60 h-5 text-[10px]">a despachar</Badge>
                           )}
                         </div>
                         <div className="text-xs text-muted-foreground">
@@ -310,7 +332,7 @@ export function ImpressosView() {
                           <Button size="sm" variant="outline" className="flex-1" onClick={() => doPrint({ kind: "guide", guideId: g.id })}>
                             <Printer className="w-3.5 h-3.5" /> Guia (2 vias)
                           </Button>
-                          {!g.confirmedAt && (me?.role === "ADMIN" || me?.role === "ESTOQUE") && (
+                          {!g.confirmedAt && !g.isSupplement && (me?.role === "ADMIN" || me?.role === "ESTOQUE") && (
                             <Button size="sm" className="flex-1" disabled={busy === g.id} onClick={() => confirmGuide(g.id)}>
                               {busy === g.id ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
                               Confirmar despacho
@@ -467,7 +489,7 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
               <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
             </div>
             <div className="po-right">
-              <div style={{ fontWeight: 700, fontSize: "11pt", letterSpacing: "0.3px" }}>PEDIDO SEMANAL DE INSUMOS</div>
+              <div className="po-title">PEDIDO SEMANAL DE INSUMOS</div>
               <div>{week.label} · entrega {fmtBR(week.delivery)}</div>
               {pages.length > 1 && <div>folha {pi + 1} de {pages.length}</div>}
             </div>
@@ -548,75 +570,92 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
   );
 }
 
-// ─── Impressão: guia de despacho (2 vias na mesma página) ────────────────────
+// ─── Impressão: guia de despacho (A4 paisagem, 2 vias LADO A LADO) ──────────
 // Mesma identidade do pedido do fornecedor: brasão + cabeçalho institucional,
-// preto e branco. 1ª via fica na escola, 2ª via com o conferente do CD —
-// separadas por linha de corte. A4 retrato.
+// preto e branco. Cada via ocupa METADE da folha (esquerda fica na escola,
+// direita com o conferente do CD — corta na linha tracejada) e ganha a altura
+// INTEIRA do A4 paisagem: itens + 2 linhas em branco de reserva (para preencher
+// à mão se faltar algo na hora da conferência) + assinaturas sem aperto.
+// O "Nº" do título é o número da GUIA — as duas vias são o mesmo documento
+// (como as vias de uma nota fiscal); a tarja preta identifica qual é qual.
 function PrintGuide({ guides, onlyId, route, weekLabel }: { guides: Guide[]; onlyId: string | null; route?: string; weekLabel?: string }) {
   let list = onlyId ? guides.filter((g) => g.id === onlyId) : guides;
   if (route) list = list.filter((g) => (g.route ?? "—") === route);
   const today = new Date().toLocaleDateString("pt-BR");
   return (
     <div>
+      <style>{`@media print { @page { size: A4 landscape; margin: 6mm 6mm; } }`}</style>
       {list.map((g, gi) => (
         <div key={g.id} className={gi > 0 ? "page-break" : ""}>
-          {(["1ª VIA — ESCOLA", "2ª VIA — CONFERENTE DO CD"] as const).map((via, vi) => (
-            <div key={vi} className={cn("po-via", g.items.length > 16 && "dense")}>
-              {vi === 1 && <div className="cut-line" />}
-              <div className="po-head">
-                <img src="/brasao-lrv.png" alt="" className="po-brasao" style={{ width: "11mm" }} />
-                <div>
-                  <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
-                  <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
+          <div className="guide-cols">
+            {(["1ª VIA — ESCOLA", "2ª VIA — CONFERENTE DO CD"] as const).map((via, vi) => (
+              <div key={vi} className={cn("po-via", g.items.length > 20 && "dense")}>
+                <div className="po-head">
+                  <img src="/brasao-lrv.png" alt="" className="po-brasao" style={{ width: "9mm" }} />
+                  <div>
+                    <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
+                    <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
+                  </div>
+                  <div className="po-right">
+                    <div className="po-title">GUIA DE DESPACHO Nº {String(g.number).padStart(2, "0")}</div>
+                    <div>{weekLabel ? `${weekLabel} · ` : ""}despacho {today}</div>
+                  </div>
                 </div>
-                <div className="po-right">
-                  <div style={{ fontWeight: 700, fontSize: "11pt", letterSpacing: "0.3px" }}>GUIA DE DESPACHO {String(g.number).padStart(2, "0")}</div>
-                  <div>{weekLabel ? `${weekLabel} · ` : ""}despacho {today}</div>
-                </div>
-              </div>
 
-              <div className="po-suprow">
-                <div>
-                  Escola: <span className="po-sup-name">{g.school}</span>
-                  {" · "}Rota {g.route ?? "—"}
-                  {g.contactName ? ` · contato ${g.contactName}` : ""}
+                <div className="po-suprow">
+                  <div>
+                    Escola: <span className="po-sup-name">{g.school}</span>
+                    {" · "}Rota {g.route ?? "—"}
+                    {g.contactName ? ` · contato ${g.contactName}` : ""}
+                  </div>
+                  <div style={{ marginLeft: "auto" }}><span className="po-via-tag">{via}</span></div>
                 </div>
-                <div style={{ marginLeft: "auto" }}><span className="po-via-tag">{via}</span></div>
-              </div>
-              {g.isSupplement && <div className="po-rev">*** GUIA SUPLEMENTAR — {g.reason ?? "acréscimo pós-despacho"} ***</div>}
+                {g.isSupplement && <div className="po-rev">*** GUIA SUPLEMENTAR — {g.reason ?? "acréscimo pós-despacho"} ***</div>}
 
-              <table className="print-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: 26, textAlign: "center" }}>OK</th>
-                    <th style={{ width: 64 }}>Código</th>
-                    <th>Produto</th>
-                    <th>Marca aprovada</th>
-                    <th style={{ width: 74, textAlign: "right" }}>Qtd</th>
-                    <th style={{ width: 34 }}>un.</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {g.items.map((it) => (
-                    <tr key={it.productId}>
-                      <td style={{ textAlign: "center" }}>☐</td>
-                      <td className="t-strong">{it.licitCode ?? "—"}</td>
-                      <td>{it.product}</td>
-                      <td>{it.approvedBrand ?? "—"}</td>
-                      <td className="t-strong" style={{ textAlign: "right" }}>{fmtQty(it.quantity)}</td>
-                      <td style={{ textAlign: "center" }}>{it.unit}</td>
+                <table className="print-table">
+                  <colgroup>
+                    <col style={{ width: "15mm" }} />
+                    <col />
+                    <col style={{ width: "17mm" }} />
+                    <col style={{ width: "9mm" }} />
+                    <col style={{ width: "11mm" }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Produto</th>
+                      <th style={{ textAlign: "right" }}>Qtd</th>
+                      <th style={{ textAlign: "center" }}>un.</th>
+                      <th style={{ textAlign: "center" }}>OK</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {g.items.map((it) => (
+                      <tr key={it.productId}>
+                        <td className="t-strong">{it.licitCode ?? "—"}</td>
+                        <td>{it.product}</td>
+                        <td className="t-strong" style={{ textAlign: "right" }}>{fmtQty(it.quantity)}</td>
+                        <td style={{ textAlign: "center" }}>{it.unit}</td>
+                        <td style={{ textAlign: "center" }}>☐</td>
+                      </tr>
+                    ))}
+                    {[0, 1].map((i) => (
+                      <tr key={`blank-${i}`} className="blank-row">
+                        <td /><td /><td /><td />
+                        <td style={{ textAlign: "center" }}>☐</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
 
-              <div className="po-ass">
-                <div>Merendeira / recebedora da escola</div>
-                <div>Conferente do CD</div>
-                <div>Data / hora</div>
+                <div className="po-ass">
+                  <div>Merendeira da escola</div>
+                  <div>Conferente do CD</div>
+                  <div>Data / hora</div>
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       ))}
     </div>

@@ -259,10 +259,37 @@
   .print-doc .po-sign-labels .l1 { flex: 1; }
   .print-doc .po-sign-labels .l2 { width: 15mm; flex: none; text-align: center; }
 
-  /* ─── Guia de despacho — mesma identidade do pedido (A4 retrato) ────────
-     2 vias na mesma folha (1ª fica na escola, 2ª volta ao CD) separadas
-     por linha de corte. Tudo preto e branco. */
+  /* ─── Guia de despacho — mesma identidade do pedido (A4 PAISAGEM) ──────
+     As 2 vias ficam LADO A LADO, cada uma com metade da folha: a esquerda
+     fica na escola, a direita com o conferente do CD (corta na linha
+     tracejada). Cada via ganha a ALTURA inteira do A4 paisagem — itens +
+     2 linhas em branco de reserva + assinaturas sem aperto. */
   .print-doc .po-via { break-inside: avoid; } /* uma via nunca é cortada ao meio */
+
+  .print-doc .guide-cols { display: grid; grid-template-columns: 1fr 1fr; }
+  .print-doc .guide-cols > .po-via { min-width: 0; }
+  .print-doc .guide-cols > .po-via:first-child { padding-right: 5mm; }
+  /* linha de corte vertical no meio da folha (com tesourinha) */
+  .print-doc .guide-cols > .po-via + .po-via {
+    padding-left: 5mm; border-left: 1px dashed #666; position: relative;
+  }
+  .print-doc .guide-cols > .po-via + .po-via::before {
+    content: "✂"; position: absolute; top: -1.4mm; left: -2mm;
+    font-size: 8pt; line-height: 1; background: #fff;
+  }
+  /* cabeçalho compacto — a via tem ~137mm (metade do A4 paisagem) */
+  .print-doc .guide-cols .po-pref { font-size: 8.5pt; }
+  .print-doc .guide-cols .po-secret { font-size: 6.8pt; }
+  .print-doc .guide-cols .po-right { font-size: 7.5pt; }
+  .print-doc .guide-cols .po-title { font-size: 9.5pt; }
+  .print-doc .guide-cols .po-sup-name { font-size: 9.5pt; }
+  .print-doc .guide-cols .po-ass { font-size: 7.5pt; gap: 5mm; }
+
+  /* título do documento no po-right (pedido 11pt; guia compacta acima) */
+  .print-doc .po-title { font-weight: 700; font-size: 11pt; letter-spacing: 0.3px; }
+
+  /* linhas em branco de reserva da guia: altura p/ preencher à mão */
+  .print-doc table.print-table tr.blank-row td { height: 6mm; }
 
   /* tarja que identifica a via (fundo preto, texto branco — sai bem em P&B) */
   .print-doc .po-via-tag {
@@ -272,8 +299,9 @@
   }
   .print-doc .po-via-tag * { color: #fff !important; }
 
-  /* linha de assinaturas da guia (merendeira · conferente · data/hora) */
-  .print-doc .po-ass { display: flex; gap: 8mm; margin-top: 5mm; font-size: 8.5pt; }
+  /* linha de assinaturas da guia (merendeira · conferente · data/hora) —
+     margem generosa para a assinatura da escola não invadir a tabela */
+  .print-doc .po-ass { display: flex; gap: 8mm; margin-top: 8mm; font-size: 8.5pt; }
   .print-doc .po-ass > div { flex: 1; border-top: 0.9pt solid #000; padding-top: 1.5px; }
 
   /* guia com muitos itens (dense no container da via): fonte menor, linha
@@ -281,7 +309,7 @@
   .print-doc .dense table.print-table { font-size: 7.5pt; line-height: 1.15; }
   .print-doc .dense table.print-table th, .print-doc .dense table.print-table td { padding: 1.5px 2.5px; }
   .print-doc .dense .cut-line { margin: 2mm 0; }
-  .print-doc .dense .po-ass { margin-top: 3mm; }
+  .print-doc .dense .po-ass { margin-top: 5mm; }
   .print-doc .dense .po-rev { font-size: 8.5pt; padding: 0.5mm 0; margin-bottom: 0.8mm; }
 }
 
