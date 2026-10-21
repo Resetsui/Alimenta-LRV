@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession } from "@/lib/auth";
 
-// /api/audit — trilha completa (append-only)
+// /api/audit — trilha completa (append-only). Visível a QUALQUER usuário
+// autenticado (pedido do gestor: transparência para toda a equipe) — só não
+// dá para apagar/editar, por construção.
 export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
 
   const url = new URL(req.url);
   const take = Math.min(Number(url.searchParams.get("take") ?? 200), 500);

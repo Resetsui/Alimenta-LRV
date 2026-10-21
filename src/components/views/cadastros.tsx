@@ -18,7 +18,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search,
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2,
 } from "lucide-react";
 
 // tipos resumidos
@@ -53,7 +57,7 @@ export function CadastrosView() {
       <div className="p-8 max-w-3xl mx-auto">
         <div className="rounded-xl border border-dashed p-10 text-center space-y-2">
           <Lock className="w-8 h-8 mx-auto text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Cadastros são restritos ao gestor.</p>
+          <p className="text-sm text-muted-foreground">Cadastros são restritos ao Adm.</p>
         </div>
       </div>
     );
@@ -86,25 +90,44 @@ export function CadastrosView() {
 function EscolasTab() {
   const [schools, setSchools] = useState<School[] | null>(null);
   const [edit, setEdit] = useState<School | null>(null);
+  const [isNew, setIsNew] = useState(false);
   const [form, setForm] = useState<Partial<School>>({});
 
   const load = () => api<{ schools: School[] }>("/api/schools").then((r) => setSchools(r.schools)).catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
 
-  const open = (s: School) => { setEdit(s); setForm(s); };
+  const open = (s: School) => { setEdit(s); setIsNew(false); setForm(s); };
+  const openNew = () => {
+    setEdit({ id: "" } as School);
+    setIsNew(true);
+    setForm({ name: "", phase: "REGULAR", route: "", isProduction: false, studentsPartial: 0, studentsIntegral: 0, mealsPerDay: 0 });
+  };
   const save = async () => {
     if (!edit) return;
     try {
-      await api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: edit.id, ...form }) });
-      toast.success("Escola atualizada");
+      if (isNew) {
+        await api("/api/schools", { method: "POST", body: JSON.stringify(form) });
+        toast.success("Escola criada");
+      } else {
+        await api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: edit.id, ...form }) });
+        toast.success("Escola atualizada");
+      }
       setEdit(null);
+      setIsNew(false);
       load();
     } catch (e) { toast.error((e as Error).message); }
   };
 
   if (!schools) return <Loading />;
+  const ativas = schools.filter((s) => s.active);
   return (
     <>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={openNew}><Plus className="w-3.5 h-3.5" /> Nova escola</Button>
+        <span className="text-xs text-muted-foreground self-center">
+          {ativas.length} unidades ativas · {ativas.reduce((a, s) => a + s.totalStudents, 0).toLocaleString("pt-BR")} alunos
+        </span>
+      </div>
       <Card><CardContent className="p-0">
         <div className="divide-y text-sm max-h-[70vh] overflow-y-auto thin-scroll">
           {schools.map((s) => (
@@ -131,9 +154,9 @@ function EscolasTab() {
         </div>
       </CardContent></Card>
 
-      <Dialog open={!!edit} onOpenChange={(o) => !o && setEdit(null)}>
+      <Dialog open={!!edit} onOpenChange={(o) => { if (!o) { setEdit(null); setIsNew(false); } }}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Editar escola</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{isNew ? "Nova escola" : "Editar escola"}</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2 space-y-1.5"><Label>Nome</Label><Input value={form.name ?? ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
             <div className="space-y-1.5">
@@ -165,15 +188,26 @@ function EscolasTab() {
             <div className="space-y-1.5"><Label>Alunos (parcial)</Label><Input type="number" value={form.studentsPartial ?? 0} onChange={(e) => setForm((f) => ({ ...f, studentsPartial: Number(e.target.value) }))} /></div>
             <div className="space-y-1.5"><Label>Alunos (integral)</Label><Input type="number" value={form.studentsIntegral ?? 0} onChange={(e) => setForm((f) => ({ ...f, studentsIntegral: Number(e.target.value) }))} /></div>
             <div className="space-y-1.5"><Label>Refeições/dia</Label><Input type="number" value={form.mealsPerDay ?? 0} onChange={(e) => setForm((f) => ({ ...f, mealsPerDay: Number(e.target.value) }))} /></div>
+            <div className="space-y-1.5">
+              <Label>Total de alunos (automático)</Label>
+              <div className="h-9 flex items-center px-3 rounded-md border bg-muted/40 text-sm font-semibold tabular-nums">
+                {((form.studentsPartial ?? 0) + (form.studentsIntegral ?? 0)).toLocaleString("pt-BR")}
+              </div>
+            </div>
             <div className="space-y-1.5"><Label>Contato</Label><Input value={form.contactName ?? ""} onChange={(e) => setForm((f) => ({ ...f, contactName: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Telefone</Label><Input value={form.contactPhone ?? ""} onChange={(e) => setForm((f) => ({ ...f, contactPhone: e.target.value }))} placeholder="(65) 99999-0000" /></div>
+            <div className="col-span-2 flex items-center gap-2">
+              <Switch id="prod" checked={form.isProduction ?? false} onCheckedChange={(v) => setForm((f) => ({ ...f, isProduction: v }))} />
+              <Label htmlFor="prod">Unidade de produção (padaria — sem alunos)</Label>
+            </div>
             <div className="col-span-2 space-y-1.5">
               <Label>CC merendeiras (emails, vírgula)</Label>
               <Textarea rows={2} value={form.cookEmails ?? ""} onChange={(e) => setForm((f) => ({ ...f, cookEmails: e.target.value }))} placeholder="maria@..., joana@..." />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEdit(null)}>Cancelar</Button>
-            <Button onClick={save}>Salvar</Button>
+            <Button variant="outline" onClick={() => { setEdit(null); setIsNew(false); }}>Cancelar</Button>
+            <Button onClick={save}>{isNew ? "Criar escola" : "Salvar"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -210,6 +244,17 @@ function ProdutosTab() {
   if (!products) return <Loading />;
   const cats = [...new Set(products.map((p) => p.category))];
   const shown = q ? products.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())) : products;
+  // mesma ordem da grade de lançamento e dos impressos: categoria (A→Z),
+  // depois a ordem ajustada pelas setinhas (adminOrder) — o que você vê aqui
+  // é o que sai no papel.
+  const groups = [...new Set(shown.map((p) => p.category))]
+    .sort((a, b) => a.localeCompare(b))
+    .map((c) => ({
+      cat: c,
+      list: shown
+        .filter((p) => p.category === c)
+        .sort((a, b) => (a.adminOrder - b.adminOrder) || a.name.localeCompare(b.name)),
+    }));
 
   return (
     <>
@@ -218,31 +263,48 @@ function ProdutosTab() {
           <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar produto…" className="pl-8 h-9" />
         </div>
-        <span className="text-xs text-muted-foreground">{products.length} produtos · {cats.length} categorias</span>
+        <span className="text-xs text-muted-foreground">
+          {products.length} produtos · {cats.length} categorias
+          {!q && " · as setinhas mudam a ordem dentro da categoria (mesma ordem da grade e dos impressos)"}
+        </span>
       </div>
       <Card><CardContent className="p-0">
-        <div className="divide-y text-sm max-h-[66vh] overflow-y-auto thin-scroll">
-          {shown.map((p) => (
-            <div key={p.id} className={cn("flex items-center gap-2 px-3 py-2", !p.active && "opacity-50")}>
-              <div className="w-12 flex gap-0.5 shrink-0">
-                <button onClick={() => move(p.id, "up")} className="p-1 rounded hover:bg-accent"><ArrowUp className="w-3 h-3" /></button>
-                <button onClick={() => move(p.id, "down")} className="p-1 rounded hover:bg-accent"><ArrowDown className="w-3 h-3" /></button>
+        <div className="text-sm max-h-[66vh] overflow-y-auto thin-scroll">
+          {groups.map(({ cat, list }) => (
+            <div key={cat}>
+              <div className="sticky top-0 z-10 bg-card px-4 py-1.5 border-b text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+                {cat} <span className="font-normal normal-case">· {list.length}</span>
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-medium truncate">
-                  {p.name}
-                  {p.isStockable && <Badge variant="outline" className="ml-2 h-4 text-[10px]">CD</Badge>}
-                  {p.origin === "AF" && <Leaf className="w-3 h-3 inline ml-1.5 text-emerald-600" />}
-                  {!p.active && <Badge variant="outline" className="ml-2 h-4 text-[10px]">inativo</Badge>}
+              {list.map((p) => (
+                <div key={p.id} className={cn("flex items-center gap-2 px-3 py-2 border-b last:border-0", !p.active && "opacity-50")}>
+                  <div className="w-12 flex gap-0.5 shrink-0">
+                    {!q && (
+                      <>
+                        <button onClick={() => move(p.id, "up")} className="p-1 rounded hover:bg-accent" title="Subir na categoria"><ArrowUp className="w-3 h-3" /></button>
+                        <button onClick={() => move(p.id, "down")} className="p-1 rounded hover:bg-accent" title="Descer na categoria"><ArrowDown className="w-3 h-3" /></button>
+                      </>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium truncate">
+                      {p.name}
+                      {p.isStockable && <Badge variant="outline" className="ml-2 h-4 text-[10px]">CD</Badge>}
+                      {p.origin === "AF" && <Leaf className="w-3 h-3 inline ml-1.5 text-emerald-600" />}
+                      {!p.active && <Badge variant="outline" className="ml-2 h-4 text-[10px]">inativo</Badge>}
+                    </div>
+                    <div className="text-xs text-muted-foreground truncate">
+                      {p.unit} · ref. {(p.price || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                      {p.licitations.length > 0 && ` · ${p.licitations.map((l) => l.supplier).join(", ")}`}
+                    </div>
+                  </div>
+                  <Button size="sm" variant="ghost" onClick={() => { setEdit(p); setForm(p); }}><Pencil className="w-3.5 h-3.5" /></Button>
                 </div>
-                <div className="text-xs text-muted-foreground truncate">
-                  {p.category} · {p.unit} · ref. {(p.price || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-                  {p.licitations.length > 0 && ` · ${p.licitations.map((l) => l.supplier).join(", ")}`}
-                </div>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => { setEdit(p); setForm(p); }}><Pencil className="w-3.5 h-3.5" /></Button>
+              ))}
             </div>
           ))}
+          {shown.length === 0 && (
+            <div className="p-6 text-center text-muted-foreground text-sm">nenhum produto encontrado</div>
+          )}
         </div>
       </CardContent></Card>
 
@@ -424,6 +486,7 @@ function FornecedoresTab() {
 
 // ─── USUÁRIOS ────────────────────────────────────────────────────────────────
 function UsuariosTab() {
+  const me = useApp((s) => s.me);
   const [users, setUsers] = useState<UserRow[] | null>(null);
   const [assignments, setAssignments] = useState<{ userId: string; schoolId: string; school: string }[]>([]);
   const [schools, setSchools] = useState<{ id: string; name: string }[]>([]);
@@ -431,6 +494,9 @@ function UsuariosTab() {
   const [assignSel, setAssignSel] = useState<Set<string>>(new Set());
   const [newOpen, setNewOpen] = useState(false);
   const [form, setForm] = useState({ name: "", email: "", password: "", role: "NUTRI" });
+  const [editOf, setEditOf] = useState<UserRow | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", email: "", role: "NUTRI", password: "" });
+  const [delOf, setDelOf] = useState<UserRow | null>(null);
 
   const load = async () => {
     try {
@@ -458,6 +524,30 @@ function UsuariosTab() {
       load();
     } catch (e) { toast.error((e as Error).message); }
   };
+  const openEdit = (u: UserRow) => {
+    setEditOf(u);
+    setEditForm({ name: u.name, email: u.email, role: u.role, password: "" });
+  };
+  const saveEdit = async () => {
+    if (!editOf) return;
+    const body: Record<string, unknown> = { id: editOf.id, name: editForm.name, email: editForm.email, role: editForm.role };
+    if (editForm.password) body.password = editForm.password;
+    try {
+      await api("/api/users", { method: "PATCH", body: JSON.stringify(body) });
+      toast.success("Conta atualizada");
+      setEditOf(null);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const del = async () => {
+    if (!delOf) return;
+    try {
+      await api("/api/users", { method: "DELETE", body: JSON.stringify({ id: delOf.id }) });
+      toast.success(`Conta de ${delOf.name} excluída`);
+      setDelOf(null);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
   const saveAssign = async () => {
     if (!assignOf) return;
     try {
@@ -479,21 +569,27 @@ function UsuariosTab() {
         <div className="divide-y text-sm">
           {users.map((u) => {
             const mine = assignments.filter((a) => a.userId === u.id);
+            const self = me?.id === u.id;
             return (
               <div key={u.id} className={cn("flex items-center gap-3 px-4 py-2.5", !u.active && "opacity-50")}>
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium">{u.name} <span className="text-xs text-muted-foreground font-normal">{u.email}</span></div>
+                  <div className="font-medium">
+                    {u.name} <span className="text-xs text-muted-foreground font-normal">{u.email}</span>
+                    {self && <Badge variant="outline" className="ml-2 h-4 text-[10px]">você</Badge>}
+                  </div>
                   <div className="text-xs text-muted-foreground">
-                    {u.role === "ADMIN" ? "gestor" : u.role === "ESTOQUE" ? "estocista" : "nutrição"} ·{" "}
+                    {u.role === "ADMIN" ? "adm" : u.role === "ESTOQUE" ? "estoquista" : "nutrição"} ·{" "}
                     {mine.length > 0 ? `${mine.length} escolas (${mine.slice(0, 3).map((m) => m.school).join(", ")}${mine.length > 3 ? "…" : ""})` : "sem escolas atribuídas"}
                   </div>
                 </div>
-                {u.role === "NUTRI" && (
+                {(u.role === "NUTRI" || u.role === "ADMIN") && (
                   <Button size="sm" variant="outline" onClick={() => { setAssignOf(u); setAssignSel(new Set(mine.map((m) => m.schoolId))); }}>
                     Escolas
                   </Button>
                 )}
                 <Switch checked={u.active} onCheckedChange={(v) => patch(u.id, { active: v })} />
+                <Button size="sm" variant="ghost" onClick={() => openEdit(u)} title="Editar nome, email, papel e senha"><Pencil className="w-3.5 h-3.5" /></Button>
+                <Button size="sm" variant="ghost" disabled={self} onClick={() => setDelOf(u)} title={self ? "Não é possível excluir a própria conta" : "Excluir conta"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
               </div>
             );
           })}
@@ -512,9 +608,9 @@ function UsuariosTab() {
               <Select value={form.role} onValueChange={(v) => setForm((f) => ({ ...f, role: v }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ADMIN">Gestor</SelectItem>
+                  <SelectItem value="ADMIN">Adm</SelectItem>
                   <SelectItem value="NUTRI">Nutrição</SelectItem>
-                  <SelectItem value="ESTOQUE">Estocista</SelectItem>
+                  <SelectItem value="ESTOQUE">Estoquista</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -530,7 +626,7 @@ function UsuariosTab() {
         <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Escolas de {assignOf?.name}</DialogTitle>
-            <DialogDescription>Organizacional — a nutri pode lançar em qualquer escola; estas aparecem primeiro.</DialogDescription>
+            <DialogDescription>Organizacional — a pessoa pode lançar em qualquer escola; estas aparecem primeiro.</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-1 gap-1.5">
             {schools.map((s) => (
@@ -553,6 +649,59 @@ function UsuariosTab() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={!!editOf} onOpenChange={(o) => !o && setEditOf(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Editar conta</DialogTitle>
+            <DialogDescription>{editOf?.email}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5"><Label>Nome</Label><Input value={editForm.name} onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Email</Label><Input type="email" value={editForm.email} onChange={(e) => setEditForm((f) => ({ ...f, email: e.target.value }))} /></div>
+            <div className="space-y-1.5">
+              <Label>Papel</Label>
+              <Select value={editForm.role} onValueChange={(v) => setEditForm((f) => ({ ...f, role: v }))}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ADMIN">Adm</SelectItem>
+                  <SelectItem value="NUTRI">Nutrição</SelectItem>
+                  <SelectItem value="ESTOQUE">Estoquista</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Nova senha (opcional)</Label>
+              <Input type="text" value={editForm.password} onChange={(e) => setEditForm((f) => ({ ...f, password: e.target.value }))} placeholder="deixe vazio para manter a atual" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditOf(null)}>Cancelar</Button>
+            <Button onClick={saveEdit}>Salvar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!delOf} onOpenChange={(o) => !o && setDelOf(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir a conta de {delOf?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O login para de funcionar na hora e as escolas atribuídas a esta pessoa são liberadas.
+              O histórico da auditoria é preservado. Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={(e) => { e.preventDefault(); del(); }}
+            >
+              Excluir conta
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

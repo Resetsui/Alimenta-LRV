@@ -96,9 +96,9 @@ export function LoginView() {
               Contas de demonstração (seed v0.1)
             </summary>
             <ul className="mt-2 space-y-1 leading-relaxed">
-              <li><span className="font-mono">admin@lrv.mt.gov.br</span> · <span className="font-mono">Admin@2026</span> (gestor)</li>
+              <li><span className="font-mono">admin@lrv.mt.gov.br</span> · <span className="font-mono">Admin@2026</span> (adm)</li>
               <li><span className="font-mono">nutri1@lrv.mt.gov.br</span> · <span className="font-mono">Nutri@2026</span> (nutrição)</li>
-              <li><span className="font-mono">cd@lrv.mt.gov.br</span> · <span className="font-mono">Cd@2026</span> (estocista)</li>
+              <li><span className="font-mono">cd@lrv.mt.gov.br</span> · <span className="font-mono">Cd@2026</span> (estoquista)</li>
             </ul>
           </details>
         </form>

@@ -4,7 +4,11 @@ import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { hash } from "bcryptjs";
 
-// /api/users — contas próprias (criadas pelo admin)
+const ROLES = ["ADMIN", "NUTRI", "ESTOQUE"];
+
+// /api/users — contas próprias (criadas pelo adm). Editar troca nome, email,
+// papel e senha; excluir apaga a conta e as atribuições de escola (a trilha de
+// auditoria preserva o nome — ela nunca é apagada).
 export async function GET() {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
@@ -21,17 +25,20 @@ export async function POST(req: Request) {
   if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
 
   const body = await req.json() as { name: string; email: string; password: string; role: string };
-  if (!body?.name || !body?.email || !body?.password || !["ADMIN", "NUTRI", "ESTOQUE"].includes(body.role)) {
+  const name = body?.name?.trim();
+  const email = body?.email?.trim().toLowerCase();
+  if (!name || !email || !body?.password || !ROLES.includes(body.role)) {
     return NextResponse.json({ error: "name, email, password e role (ADMIN|NUTRI|ESTOQUE) obrigatórios" }, { status: 422 });
   }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return NextResponse.json({ error: "Email inválido" }, { status: 422 });
   if (body.password.length < 6) return NextResponse.json({ error: "Senha mínima 6 caracteres" }, { status: 422 });
-  const exists = await db.user.findUnique({ where: { email: body.email } });
+  const exists = await db.user.findUnique({ where: { email } });
   if (exists) return NextResponse.json({ error: "Email já cadastrado" }, { status: 409 });
 
   const user = await db.user.create({
-    data: { name: body.name, email: body.email, password: await hash(body.password, 10), role: body.role },
+    data: { name, email, password: await hash(body.password, 10), role: body.role },
   });
-  await sign({ userId: me.id, userName: me.name, action: "CREATE", entity: "usuário", entityId: user.id, detail: { nome: body.name, role: body.role } });
+  await sign({ userId: me.id, userName: me.name, action: "CREATE", entity: "usuário", entityId: user.id, detail: { nome: name, role: body.role } });
   return NextResponse.json({ ok: true, id: user.id });
 }
 
@@ -40,17 +47,60 @@ export async function PATCH(req: Request) {
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
 
-  const body = await req.json() as { id: string; name?: string; role?: string; active?: boolean; password?: string };
+  const body = await req.json() as { id: string; name?: string; email?: string; role?: string; active?: boolean; password?: string };
   if (!body?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const data: Record<string, unknown> = {};
-  if (body.name) data.name = body.name;
-  if (body.role && ["ADMIN", "NUTRI", "ESTOQUE"].includes(body.role)) data.role = body.role;
+  if (typeof body.name === "string" && body.name.trim()) data.name = body.name.trim();
+  if (typeof body.email === "string" && body.email.trim()) {
+    const email = body.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return NextResponse.json({ error: "Email inválido" }, { status: 422 });
+    const dup = await db.user.findUnique({ where: { email } });
+    if (dup && dup.id !== body.id) return NextResponse.json({ error: "Email já cadastrado em outra conta" }, { status: 409 });
+    data.email = email;
+  }
+  if (body.role && ROLES.includes(body.role)) data.role = body.role;
   if (body.active !== undefined) data.active = body.active;
   if (body.password) {
     if (body.password.length < 6) return NextResponse.json({ error: "Senha mínima 6 caracteres" }, { status: 422 });
     data.password = await hash(body.password, 10);
   }
+  if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
+
+  // garantir que nunca fique a rede sem um adm ativo
+  if (data.active === false || (data.role && data.role !== "ADMIN")) {
+    const target = await db.user.findUnique({ where: { id: body.id } });
+    if (target?.role === "ADMIN") {
+      const willStayAdmin = data.active !== false && (!data.role || data.role === "ADMIN");
+      if (!willStayAdmin) {
+        const admins = await db.user.count({ where: { role: "ADMIN", active: true, NOT: { id: body.id } } });
+        if (admins === 0) return NextResponse.json({ error: "Precisa existir ao menos um Adm ativo" }, { status: 422 });
+      }
+    }
+  }
+
   const user = await db.user.update({ where: { id: body.id }, data });
   await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "usuário", entityId: body.id, detail: { ...body, password: body.password ? "***" : undefined } });
   return NextResponse.json({ ok: true, active: user.active });
+}
+
+export async function DELETE(req: Request) {
+  const me = await requireSession();
+  if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+
+  const { id } = await req.json() as { id: string };
+  if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  if (id === me.id) return NextResponse.json({ error: "Não é possível excluir a própria conta" }, { status: 422 });
+
+  const target = await db.user.findUnique({ where: { id } });
+  if (!target) return NextResponse.json({ error: "Conta não encontrada" }, { status: 404 });
+  if (target.role === "ADMIN") {
+    const admins = await db.user.count({ where: { role: "ADMIN", active: true, NOT: { id } } });
+    if (admins === 0) return NextResponse.json({ error: "Precisa existir ao menos um Adm ativo" }, { status: 422 });
+  }
+
+  await db.assignment.deleteMany({ where: { userId: id } });
+  await db.user.delete({ where: { id } });
+  await sign({ userId: me.id, userName: me.name, action: "DELETE", entity: "usuário", entityId: id, detail: { nome: target.name, email: target.email } });
+  return NextResponse.json({ ok: true });
 }

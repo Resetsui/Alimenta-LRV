@@ -476,7 +476,7 @@ export function LancamentoView() {
             {!isAberta && " — grade em modo leitura"}
             {!isAberta && (isAdmin
               ? " · para corrigir, reabra em Cadastros › Calendário"
-              : " · peça ao gestor para reabrir")}
+              : " · peça ao Adm para reabrir")}
           </p>
         </div>
         {isAberta && isAdmin && (

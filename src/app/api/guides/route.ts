@@ -55,7 +55,7 @@ export async function POST(req: Request) {
   // Confirmar despacho físico (estocista/admin) — baixa o estoque
   if (body.action === "confirm" && body.guideId) {
     if (!isAdmin(me) && me.role !== "ESTOQUE") {
-      return NextResponse.json({ error: "Somente admin ou estocista confirma despacho" }, { status: 403 });
+      return NextResponse.json({ error: "Somente Adm ou estoquista confirma despacho" }, { status: 403 });
     }
     const guide = await db.dispatchGuide.findUnique({ where: { id: body.guideId }, include: { items: true, week: true } });
     if (!guide) return NextResponse.json({ error: "Guia inexistente" }, { status: 404 });
@@ -78,7 +78,7 @@ export async function POST(req: Request) {
   // de novo seria baixa dupla).
   if (body.action === "confirm-batch" && Array.isArray(body.guideIds)) {
     if (!isAdmin(me) && me.role !== "ESTOQUE") {
-      return NextResponse.json({ error: "Somente admin ou estocista confirma despacho" }, { status: 403 });
+      return NextResponse.json({ error: "Somente Adm ou estoquista confirma despacho" }, { status: 403 });
     }
     let count = 0;
     for (const id of body.guideIds) {

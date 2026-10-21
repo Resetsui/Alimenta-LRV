@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.12
+# LRV Alimenta · v0.13
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -109,6 +109,53 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.13 (patch — no Codespace, ~2 min + deploy)
+
+> **Cadastros + Usuários + Auditoria** — botão de **nova escola**, setinhas de
+> ordem de produto **consertadas**, contas com **edição completa e exclusão**,
+> papel renomeado de "Gestor" para **"Adm"** (e o Adm também pode ter escolas
+> atribuídas), "Estocista" → **"Estoquista"**, e a **Auditoria** ficou
+> minimalista, no rodapé ao lado do Sair e **aberta a todos os usuários**.
+
+1. Faça upload do `lrv-alimenta-patch-v0.13.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.13.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o banco não mudou) nem seed.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.13: cadastros — nova escola, ordem de produtos, usuários editáveis, Adm, auditoria de todos" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+
+**O que mudou:**
+
+- **Escolas — botão “Nova escola”** — cria unidade com fase, rota, alunos
+  (parcial + integral), refeições/dia, contato, telefone, CC das merendeiras e
+  marcação de unidade de produção (padaria). O **total de alunos agora é
+  automático** (parcial + integral) — inclusive ao editar uma escola que já
+  existia. No topo da lista: quantas unidades ativas e o total de alunos da rede.
+- **Produtos — ordem consertada** — as setinhas ↑/↓ não tinham efeito visível
+  porque a lista era ordenada por nome. Agora a lista vem **agrupada por
+  categoria** (na mesma ordem da grade de lançamento e dos impressos) e as
+  setinhas trocam o produto de lugar **dentro da categoria** — o clique sempre
+  reflete na tela e a nova ordem sai no papel. Durante uma busca as setinhas
+  ficam ocultas (mover sem ver o vizinho confundiria).
+- **Usuários — editar e excluir** — o lápis abre a edição de **nome, email,
+  papel e senha**; a lixeira exclui a conta (com confirmação). Proteções:
+  ninguém exclui a própria conta, o sistema nunca fica **sem um Adm ativo** e
+  email duplicado é recusado. A aba continua visível **somente para o Adm**.
+- **“Gestor” → “Adm”** em todo o sistema (menu, cadastros, avisos e telas de
+  bloqueio) — e o **Adm também pode ter escolas atribuídas** (botão “Escolas”,
+  igual ao da nutrição: organizacional, não trava nada).
+- **“Estocista” → “Estoquista”** — grafia corrigida em todos os lugares.
+- **Auditoria** — página minimalista (lista limpa, sem molduras), **visível
+  para todos os usuários** logados, e o atalho saiu do menu principal: agora
+  fica no **rodapé da barra lateral, ao lado do Sair**. A trilha continua
+  append-only — nem o Adm apaga registro.
 
 ---
 

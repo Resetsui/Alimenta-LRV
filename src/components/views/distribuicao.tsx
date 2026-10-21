@@ -163,7 +163,7 @@ export function DistribuicaoView() {
   };
 
   if (me?.role !== "ADMIN") {
-    return <EmptyState icon={Lock} title="Acesso restrito" hint="A distribuição é definida pelo gestor." />;
+    return <EmptyState icon={Lock} title="Acesso restrito" hint="A distribuição é definida pelo Adm." />;
   }
   if (!activeWeekId) return <EmptyState icon={Split} title="Escolha uma semana" hint="Selecione no topo da tela." />;
   if (!data) return <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>;

@@ -30,7 +30,6 @@ const NAV: { key: ViewKey; label: string; icon: React.ElementType; adminOnly?: b
   { key: "estoque", label: "Estoque CD", icon: Boxes },
   { key: "relatorios", label: "Relatórios", icon: FileBarChart },
   { key: "cadastros", label: "Cadastros", icon: Settings, adminOnly: true },
-  { key: "auditoria", label: "Auditoria", icon: ScrollText, adminOnly: true },
 ];
 
 interface WeekOpt {
@@ -39,7 +38,7 @@ interface WeekOpt {
 }
 interface OnlineUser { id: string; name: string; role: string }
 
-const ROLE_TAG: Record<string, string> = { ADMIN: "admin", NUTRI: "nutrição", ESTOQUE: "CD" };
+const ROLE_TAG: Record<string, string> = { ADMIN: "adm", NUTRI: "nutrição", ESTOQUE: "CD" };
 
 export function MainApp() {
   const { data: session } = useSession();
@@ -178,14 +177,25 @@ export function MainApp() {
         </nav>
 
         <div className="p-3 border-t border-sidebar-border text-xs text-muted-foreground leading-relaxed">
-          Semestre {activeWeek?.semester ?? "—"} · {me.role === "ADMIN" ? "Gestor" : me.role === "ESTOQUE" ? "Estocista" : "Nutrição"}
+          Semestre {activeWeek?.semester ?? "—"} · {me.role === "ADMIN" ? "Adm" : me.role === "ESTOQUE" ? "Estoquista" : "Nutrição"}
           <div className="mt-1 font-medium text-foreground">{me.name}</div>
-          <button
-            onClick={() => signOut({ callbackUrl: "/" })}
-            className="mt-2 flex items-center gap-1.5 hover:text-destructive transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Sair
-          </button>
+          <div className="mt-2.5 flex items-center gap-4">
+            <button
+              onClick={() => { setView("auditoria"); setMenuOpen(false); }}
+              className={cn(
+                "flex items-center gap-1.5 font-medium transition-colors hover:text-primary",
+                view === "auditoria" && "text-primary"
+              )}
+            >
+              <ScrollText className="w-3.5 h-3.5" /> Auditoria
+            </button>
+            <button
+              onClick={() => signOut({ callbackUrl: "/" })}
+              className="flex items-center gap-1.5 font-medium transition-colors hover:text-destructive"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sair
+            </button>
+          </div>
         </div>
       </aside>
 

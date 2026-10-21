@@ -44,7 +44,7 @@ export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   if (!isAdmin(me) && me.role !== "ESTOQUE") {
-    return NextResponse.json({ error: "Somente admin ou estocista" }, { status: 403 });
+    return NextResponse.json({ error: "Somente Adm ou estoquista" }, { status: 403 });
   }
 
   const body = await req.json() as { productId: string; type: string; quantity: number; note?: string; nf?: string };
