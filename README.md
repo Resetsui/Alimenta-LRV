@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.9
+# LRV Alimenta · v0.9.1
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -109,6 +109,38 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.9.1 (patch — no Codespace, ~2 min + deploy)
+
+> Correção para o **Vercel**: depois da v0.9, a página de Impressos podia dar erro
+> `Unknown argument isExtra` **só na nuvem** (no Codespace funcionava normal). O banco
+> não tem nada errado — o que aconteceu foi o build do Vercel reutilizar do cache um
+> cliente Prisma gerado a partir do schema **antigo**. A correção obriga a regeração
+> dele em todo build.
+
+1. Faça upload do `lrv-alimenta-patch-v0.9.1.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.9.1.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o schema não mudou) nem seed.
+3. Confira e suba — o push dispara o deploy novo no Vercel:
+   ```bash
+   git status
+   git add . && git commit -m "v0.9.1: regenerar cliente Prisma em todo build" && git push
+   ```
+   > Se o `git status` mostrar `prisma/schema.prisma` ou `src/...` como modificados,
+   > o push da v0.9 não tinha sido concluído — deixe tudo no mesmo commit (é o que
+   > faltava subir).
+4. No painel do Vercel, aguarde o deploy ficar **Ready** (aba Deployments — o build
+   leva 2 a 4 min) e depois abra o sistema com **`Ctrl+F5`** (recarrega sem cache do
+   navegador). A página de Impressos volta a carregar e o botão "Pedido extra" funciona.
+
+**O que mudou:** uma linha em `package.json` — `"postinstall": "prisma generate"` —
+que roda automaticamente em **todo build** (nuvem e local), garantindo que o cliente
+Prisma seja sempre gerado do schema atual. É a configuração que a própria Prisma
+recomenda para deploys no Vercel.
 
 ---
 
