@@ -72,7 +72,10 @@ export function EstoqueView() {
     return <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>;
   }
 
-  const totalDisp = data.products.reduce((s, p) => s + p.available, 0);
+  // contagens que dizem algo ao gestor — SOMAR quantidades de produtos
+  // diferentes (kg + un + L…) não produz informação; CONTAR itens sim
+  const itensFalta = data.products.filter((p) => p.available <= 0).length;
+  const itensDespachar = data.products.filter((p) => p.toDispatch > 0).length;
   const negativos = data.products.filter((p) => p.available <= 0);
 
   // filtro: busca por nome/código/categoria + alternador "só pendências"
@@ -137,16 +140,16 @@ export function EstoqueView() {
           </div>
           <div className="grid grid-cols-3 divide-x border-b text-center">
             <div className="py-3">
-              <div className="text-xs text-muted-foreground">a despachar (comprometido)</div>
-              <div className="text-xl font-bold text-primary tabular-nums">{fmtQty(data.products.reduce((s, p) => s + p.toDispatch, 0))}</div>
+              <div className="text-xs text-muted-foreground">itens no catálogo</div>
+              <div className="text-xl font-bold tabular-nums">{data.products.length}</div>
             </div>
             <div className="py-3">
-              <div className="text-xs text-muted-foreground">físico total</div>
-              <div className="text-xl font-bold tabular-nums">{fmtQty(data.products.reduce((s, p) => s + p.physical, 0))}</div>
+              <div className="text-xs text-muted-foreground">em falta (disponível ≤ 0)</div>
+              <div className={cn("text-xl font-bold tabular-nums", itensFalta > 0 && "text-destructive")}>{itensFalta}</div>
             </div>
             <div className="py-3">
-              <div className="text-xs text-muted-foreground">disponível total</div>
-              <div className={cn("text-xl font-bold tabular-nums", totalDisp < 0 ? "text-destructive" : "")}>{fmtQty(totalDisp)}</div>
+              <div className="text-xs text-muted-foreground">itens a despachar</div>
+              <div className="text-xl font-bold text-primary tabular-nums">{itensDespachar}</div>
             </div>
           </div>
           <div className="overflow-auto thin-scroll max-h-[56vh]">

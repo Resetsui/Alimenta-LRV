@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.9.1
+# LRV Alimenta · v0.10
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -109,6 +109,44 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.10 (patch — no Codespace, ~2 min)
+
+> Botões com nomes claros, pedido extra com **destino** (quem vai receber) e
+> impressão igual à do pedido semanal; Estoque CD sem números sem sentido.
+
+1. Faça upload do `lrv-alimenta-patch-v0.10.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.10.zip
+   ```
+2. Este patch **mexe no banco** (campo novo "destino" do pedido extra) — rode **UMA vez**:
+   ```bash
+   bun run db:push
+   ```
+   (É só acrescentar uma coluna — **não perde nada** do que já está cadastrado.)
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.10: destino do pedido extra + impressão paisagem + contagens do estoque" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+
+**O que mudou na v0.10:**
+
+- **Botões renomeados** na tela Impressos: "Pedido Extra Fornecedor" (pedir fora
+  do ciclo) e "Pedido Extra Estoque" (o antigo "Lançamento extra" — acréscimo
+  pós-despacho que baixa do estoque)
+- **Pedido extra com destino**: ao gerar, o sistema pergunta **quem vai receber** —
+  o CD (reposição de estoque) e/ou as escolas/unidades, podendo marcar mais de
+  uma. O destino sai impresso no documento e fica gravado na auditoria
+- **Impressão do pedido extra**: agora em A4 **paisagem** com a mesma cara do
+  pedido semanal (cabeçalho, contrato nº, tabela) + quadro de DESTINO em
+  destaque + grade de assinatura das unidades de destino no recebimento
+- **Estoque CD**: o cabeçalho mostra contagens que dizem algo — **itens no
+  catálogo**, **em falta (disponível ≤ 0)** e **itens a despachar**. As somas
+  antigas ("físico total 1.145.199") somavam kg com unidade com litro e não
+  informavam nada — saíram
 
 ---
 

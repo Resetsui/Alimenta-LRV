@@ -224,6 +224,21 @@
   .print-doc table.po-matrix.dense { font-size: 6.8pt; }
   .print-doc table.po-matrix.dense th, .print-doc table.po-matrix.dense td { padding: 1px 1.5px; }
 
+  /* pedido EXTRA: lista de poucos itens na mesma identidade do pedido semanal
+     (po-matrix em A4 paisagem), mas com linhas mais altas e fonte maior —
+     documento de conferência à mão; 2 linhas em branco para anotações */
+  .print-doc table.po-matrix.xlist { font-size: 9pt; }
+  .print-doc table.po-matrix.xlist th { font-size: 8.4pt; }
+  .print-doc table.po-matrix.xlist th, .print-doc table.po-matrix.xlist td { padding: 1.8mm 2mm; }
+  .print-doc table.po-matrix.xlist td.po-td-left { font-size: 9pt; }
+  .print-doc table.po-matrix.xlist tr.blank-row td { height: 8mm; }
+  /* linha de DESTINO do pedido extra (quem vai receber) */
+  .print-doc .po-dest {
+    font-size: 9.5pt; margin: 0 0 1.2mm; letter-spacing: 0.3px;
+    border: 1.2pt solid #000; padding: 0.8mm 2mm; background: #f2f2f2 !important;
+  }
+  .print-doc .po-dest b { text-transform: uppercase; }
+
   /* nome da escola na vertical (lê de baixo para cima; quebra em colunas
      verticais quando o nome é comprido) */
   .print-doc .po-vname {

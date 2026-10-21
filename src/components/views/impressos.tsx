@@ -22,7 +22,7 @@ import {
 
 interface OrderRow { productId: string; product: string; licitName: string | null; unit: string; total: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[] }
 interface ExtraOrder {
-  id: string; reason: string | null; generatedAt: string;
+  id: string; reason: string | null; destination: string | null; generatedAt: string;
   supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
   items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number }[];
 }
@@ -120,11 +120,21 @@ export function ImpressosView() {
   const [xSupplier, setXSupplier] = useState("");
   const [xItems, setXItems] = useState<Record<string, number>>({});
   const [xReason, setXReason] = useState("");
+  // destino do pedido extra: CD e/ou escolas/unidades que vão receber
+  const [allSchools, setAllSchools] = useState<{ id: string; name: string; phase: string | null }[]>([]);
+  const [xCd, setXCd] = useState(false);
+  const [xDest, setXDest] = useState<Record<string, boolean>>({});
 
   // fornecedores + itens licitados (para o pedido extra) — carrega 1x
   useEffect(() => {
     api<{ suppliers: SupplierWithLicits[] }>("/api/suppliers")
       .then((r) => setSuppliers(r.suppliers.filter((s) => s.active)))
+      .catch(() => {});
+    // todas as unidades para o destino do pedido extra, na ordem da rede
+    api<{ schools: { id: string; name: string; phase: string | null }[] }>("/api/schools")
+      .then((r) => setAllSchools(
+        [...r.schools].sort((a, b) => phaseSeqOf(a.name, a.phase) - phaseSeqOf(b.name, b.phase) || a.name.localeCompare(b.name)),
+      ))
       .catch(() => {});
   }, []);
 
@@ -201,7 +211,8 @@ export function ImpressosView() {
 
   // Pedido extra de fornecedor — o gêmeo do "lançamento extra" do estoque,
   // do lado dos pedidos: acréscimo/reposição fora do ciclo semanal, com motivo
-  // obrigatório, impresso em documento próprio (não mexe nos pedidos REV).
+  // e DESTINO obrigatórios, impresso em documento próprio com a mesma cara do
+  // pedido semanal (não mexe nos pedidos REV).
   const submitExtraOrder = async () => {
     if (!xSupplier) return toast.error("Escolha o fornecedor");
     const items = Object.entries(xItems)
@@ -209,16 +220,20 @@ export function ImpressosView() {
       .map(([productId, quantity]) => ({ productId, quantity }));
     if (items.length === 0) return toast.error("Acrescente pelo menos 1 item");
     if (xReason.trim().length < 3) return toast.error("Descreva o motivo (mínimo 3 letras)");
+    const schoolIds = Object.entries(xDest).filter(([, v]) => v).map(([id]) => id);
+    if (!xCd && schoolIds.length === 0) return toast.error("Informe o destino — marque o CD ou a(s) escola(s)/unidade(s) que vai(vão) receber");
     setBusy("xopen");
     try {
       await api("/api/orders", {
         method: "POST",
-        body: JSON.stringify({ action: "extra", weekId: activeWeekId, supplierId: xSupplier, items, reason: xReason.trim() }),
+        body: JSON.stringify({ action: "extra", weekId: activeWeekId, supplierId: xSupplier, items, reason: xReason.trim(), cd: xCd, schoolIds }),
       });
       toast.success("Pedido extra gerado");
       setXOpen(false);
       setXItems({});
       setXReason("");
+      setXCd(false);
+      setXDest({});
       load();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
   };
@@ -253,13 +268,13 @@ export function ImpressosView() {
             </p>
           </div>
           {me?.role === "ADMIN" && (
-            <Button variant="outline" onClick={() => { setXSupplier(""); setXItems({}); setXReason(""); setXOpen(true); }}>
-              <FilePlus2 className="w-4 h-4" /> Pedido extra
+            <Button variant="outline" onClick={() => { setXSupplier(""); setXItems({}); setXReason(""); setXCd(false); setXDest({}); setXOpen(true); }}>
+              <FilePlus2 className="w-4 h-4" /> Pedido Extra Fornecedor
             </Button>
           )}
           {me?.role === "ADMIN" && guides.week.status === "ENVIADA" && (
             <Button variant="outline" onClick={() => setSupOpen(true)}>
-              <PackagePlus className="w-4 h-4" /> Lançamento extra
+              <PackagePlus className="w-4 h-4" /> Pedido Extra Estoque
             </Button>
           )}
         </div>
@@ -370,6 +385,7 @@ export function ImpressosView() {
                     </Button>
                   </div>
                   <div className="text-xs text-muted-foreground">Motivo: {x.reason}</div>
+                  {x.destination && <div className="text-xs text-muted-foreground">Destino: {x.destination}</div>}
                   <div className="text-xs text-muted-foreground">
                     {x.items.map((i) => `${i.licitName ?? i.product} ×${fmtQty(i.quantity)} ${i.unit}`).join(" · ")}
                   </div>
@@ -452,9 +468,9 @@ export function ImpressosView() {
       <Dialog open={supOpen} onOpenChange={setSupOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><PackagePlus className="w-4 h-4" /> Lançamento extra pós-despacho</DialogTitle>
+            <DialogTitle className="flex items-center gap-2"><PackagePlus className="w-4 h-4" /> Pedido Extra Estoque</DialogTitle>
             <DialogDescription>
-              Acréscimo em guia suplementar separada — nunca mexe no que já foi despachado. Baixa direto do estoque físico.
+              Lançamento extra pós-despacho — acréscimo em guia suplementar separada, nunca mexe no que já foi despachado. Baixa direto do estoque físico.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 max-h-[52vh] overflow-y-auto thin-scroll pr-1">
@@ -514,9 +530,9 @@ export function ImpressosView() {
       <Dialog open={xOpen} onOpenChange={setXOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><FilePlus2 className="w-4 h-4" /> Pedido extra de fornecedor</DialogTitle>
+            <DialogTitle className="flex items-center gap-2"><FilePlus2 className="w-4 h-4" /> Pedido Extra Fornecedor</DialogTitle>
             <DialogDescription>
-              Acréscimo ou reposição fora do ciclo semanal — sai em documento próprio, sem mexer nos pedidos da semana.
+              Acréscimo ou reposição fora do ciclo semanal — sai em documento próprio com a cara do pedido semanal, sem mexer nos pedidos da semana.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 max-h-[52vh] overflow-y-auto thin-scroll pr-1">
@@ -532,6 +548,32 @@ export function ImpressosView() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Destino — quem vai receber</Label>
+              <label className="flex items-center gap-2 rounded-lg border px-2 h-9 cursor-pointer">
+                <input
+                  type="checkbox" className="accent-primary w-4 h-4"
+                  checked={xCd}
+                  onChange={(e) => setXCd(e.target.checked)}
+                />
+                <span className="text-xs font-medium">CD — reposição de estoque</span>
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {allSchools.map((s) => (
+                  <label key={s.id} className="flex items-center gap-2 rounded-lg border px-2 h-9 cursor-pointer">
+                    <input
+                      type="checkbox" className="accent-primary w-4 h-4 shrink-0"
+                      checked={xDest[s.id] ?? false}
+                      onChange={(e) => setXDest((d) => ({ ...d, [s.id]: e.target.checked }))}
+                    />
+                    <span className="text-xs truncate" title={s.name}>{s.name}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Marque o CD e/ou a(s) unidade(s) — pode ser mais de uma. Vai impresso no documento.
+              </p>
             </div>
             {xSupplier && (
               <div className="space-y-1.5">
@@ -722,15 +764,20 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
   );
 }
 
-// ─── Impressão: pedido EXTRA de fornecedor (A4 retrato, 1 folha, P&B) ────────
-// Gêmeo do "lançamento extra" do estoque, do lado dos pedidos: acréscimo ou
-// reposição fora do ciclo semanal. Sem matriz por escola — lista de itens com
-// 2 linhas em branco para anotar à mão na hora da entrega. Mesma identidade
-// (brasão + cabeçalho institucional); o motivo sai em destaque no quadro.
+// ─── Impressão: pedido EXTRA de fornecedor (A4 paisagem, 1 folha, P&B) ────────
+// Gêmeo do "lançamento extra" do estoque, do lado dos pedidos — e com a MESMA
+// cara do pedido semanal do fornecedor: A4 paisagem, mesmo cabeçalho, mesma
+// linha de fornecedor + contrato, mesma matriz visual (po-matrix). Lista de
+// itens com 2 linhas em branco para anotar à mão; DESTINO (CD e/ou escolas)
+// em destaque; as escolas de destino assinam no recebimento (mesma grade do
+// pedido semanal) — quando o destino é só o CD, assinam Secretaria e CD.
+const CD_DEST = "CD — reposição de estoque"; // token exato que a API grava
 function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }) {
   const today = new Date().toLocaleDateString("pt-BR");
+  const destSchools = (x.destination ?? "").split(" · ").map((s) => s.trim()).filter((s) => s && s !== CD_DEST);
   return (
     <div>
+      <style>{`@media print { @page { size: A4 landscape; margin: 6mm 6mm; } }`}</style>
       <div className="po-head">
         <img src="/brasao-lrv.png" alt="" className="po-brasao" />
         <div>
@@ -751,18 +798,21 @@ function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }
         </div>
       </div>
       <div className="po-rev">MOTIVO: {(x.reason ?? "acréscimo fora do ciclo semanal").toUpperCase()}</div>
+      {x.destination && (
+        <div className="po-dest">DESTINO: <b>{x.destination}</b></div>
+      )}
 
-      <table className="print-table">
+      <table className="po-matrix xlist">
         <colgroup>
-          <col style={{ width: "18mm" }} />
-          <col />
           <col style={{ width: "20mm" }} />
-          <col style={{ width: "12mm" }} />
+          <col />
+          <col style={{ width: "24mm" }} />
+          <col style={{ width: "16mm" }} />
         </colgroup>
         <thead>
           <tr>
-            <th>Código</th>
-            <th>Produto</th>
+            <th className="po-th-left">Código</th>
+            <th className="po-th-left">Produto</th>
             <th style={{ textAlign: "right" }}>Qtd</th>
             <th style={{ textAlign: "center" }}>un.</th>
           </tr>
@@ -770,21 +820,37 @@ function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }
         <tbody>
           {x.items.map((it) => (
             <tr key={it.productId}>
-              <td>{it.licitCode ?? "—"}</td>
-              <td className="t-strong">{it.licitName ?? it.product}</td>
-              <td style={{ textAlign: "right" }}>{fmtQty(it.quantity)}</td>
+              <td className="po-td-left">{it.licitCode ?? "—"}</td>
+              <td className="po-td-left t-strong">{it.licitName ?? it.product}</td>
+              <td className="t-strong">{fmtQty(it.quantity)}</td>
               <td style={{ textAlign: "center" }}>{it.unit}</td>
             </tr>
           ))}
-          <tr className="blank-row"><td /><td /><td /><td /></tr>
-          <tr className="blank-row"><td /><td /><td /><td /></tr>
+          {[0, 1].map((i) => (
+            <tr key={`blank-${i}`} className="blank-row"><td /><td /><td /><td /></tr>
+          ))}
         </tbody>
       </table>
 
-      <div className="po-ass">
-        <div>Solicitação — Secretaria de Educação</div>
-        <div>Entrega — Fornecedor</div>
-      </div>
+      {destSchools.length > 0 ? (
+        <>
+          <div className="po-sign-title">Recebimento — a escola/unidade assina no ato da entrega</div>
+          <div className="po-sign-grid">
+            {destSchools.map((name) => (
+              <div className="po-sign-cell" key={name}>
+                <div className="po-sign-name" title={name}>{shortSchool(name, 34)}</div>
+                <div className="po-sign-line"><span className="po-sign-ass" /><span className="po-sign-date" /></div>
+                <div className="po-sign-labels"><span className="l1">Assinatura</span><span className="l2">Data</span></div>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="po-ass">
+          <div>Solicitação — Secretaria de Educação</div>
+          <div>Recebimento — Estoque CD</div>
+        </div>
+      )}
 
       <div className="page-foot">
         <span>Pedido fora do ciclo semanal — registrado na auditoria</span>

@@ -233,6 +233,10 @@ model SupplierOrder {
   version     Int      @default(1) // 1, 2, 3... impresso como REV
   isExtra     Boolean  @default(false) // true = pedido extra (não é REV de nada)
   reason      String? // motivo do pedido extra (obrigatório quando isExtra)
+  // destino do pedido extra: quem vai receber — "CD — reposição de estoque"
+  // e/ou nomes das unidades, já resolvidos e ordenados na criação (texto
+  // estável: renomear escola depois não reescreve pedidos antigos)
+  destination String?
   generatedAt DateTime @default(now())
   createdBy   String
 

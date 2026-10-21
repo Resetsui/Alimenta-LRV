@@ -8,7 +8,8 @@ import { fmtBR } from "@/lib/calendar";
 // GET: pedidos semanais (matriz escolas) e extras (lista de itens) separados;
 //      escolas vêm com a fase para a impressão ordenar Creche→Infantil→Regular
 //      →Integral→Interior→Produção (a ordem que a rede usa nos documentos).
-// POST: action "extra" — pedido extra de fornecedor fora do ciclo semanal.
+// POST: action "extra" — pedido extra de fornecedor fora do ciclo semanal,
+//      com destino obrigatório (CD e/ou escola/unidade que vai receber).
 
 // ordem das fases nos documentos da rede (igual ao PHASE_ORDER do lib/phases)
 const PHASE_SEQ: Record<string, number> = { CRECHE: 0, INFANTIL: 1, REGULAR: 2, INTEGRAL: 3, INTERIOR: 4, PRODUCAO: 5 };
@@ -96,7 +97,7 @@ export async function GET(req: Request) {
     for (const p of await db.product.findMany({ where: { id: { in: extraProductIds } } })) prodById.set(p.id, p);
   }
   const extras: {
-    id: string; reason: string | null; generatedAt: string;
+    id: string; reason: string | null; destination: string | null; generatedAt: string;
     supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
     items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number }[];
   }[] = [];
@@ -107,7 +108,7 @@ export async function GET(req: Request) {
     });
     const licitByProduct = new Map(licits.map((l) => [l.productId, l.licitName]));
     extras.push({
-      id: o.id, reason: o.reason, generatedAt: o.generatedAt.toISOString(),
+      id: o.id, reason: o.reason, destination: o.destination, generatedAt: o.generatedAt.toISOString(),
       supplier: { id: o.supplier.id, name: o.supplier.name, isAF: o.supplier.isAF, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
       items: myItems
         .map((i) => ({
@@ -142,6 +143,7 @@ export async function POST(req: Request) {
   const b = await req.json() as {
     action?: string; weekId?: string; supplierId?: string;
     items?: { productId: string; quantity: number }[]; reason?: string;
+    cd?: boolean; schoolIds?: string[];
   };
   if (b?.action !== "extra" || !b.weekId || !b.supplierId || !Array.isArray(b.items)) {
     return NextResponse.json({ error: "action=extra, weekId, supplierId e items obrigatórios" }, { status: 422 });
@@ -153,6 +155,26 @@ export async function POST(req: Request) {
 
   const reason = String(b.reason ?? "").trim();
   if (reason.length < 3) return NextResponse.json({ error: "Descreva o motivo (mínimo 3 letras)" }, { status: 422 });
+
+  // destino obrigatório: quem vai receber o pedido extra — o CD (reposição
+  // de estoque) e/ou 1 ou mais escolas/unidades. Os nomes são resolvidos e
+  // congelados AQUI (texto estável no documento e na auditoria).
+  const schoolIds = [...new Set((Array.isArray(b.schoolIds) ? b.schoolIds : []).map(String).filter(Boolean))];
+  const cd = b.cd === true;
+  if (!cd && schoolIds.length === 0) {
+    return NextResponse.json({ error: "Informe o destino — marque o CD ou pelo menos 1 escola/unidade" }, { status: 422 });
+  }
+  const destSchools = schoolIds.length
+    ? (await db.school.findMany({ where: { id: { in: schoolIds } } }))
+        .sort((a, c) => phaseRank(a.phase) - phaseRank(c.phase) || a.name.localeCompare(c.name))
+    : [];
+  if (destSchools.length !== schoolIds.length) {
+    return NextResponse.json({ error: "Escola/unidade de destino inexistente" }, { status: 422 });
+  }
+  const destination = [
+    ...(cd ? ["CD — reposição de estoque"] : []),
+    ...destSchools.map((s) => s.name),
+  ].join(" · ");
 
   const wanted = b.items
     .map((i) => ({ productId: String(i.productId), quantity: Number(i.quantity) }))
@@ -170,7 +192,7 @@ export async function POST(req: Request) {
     orderBy: { version: "desc" },
   });
   const order = await db.supplierOrder.create({
-    data: { weekId: b.weekId, supplierId: b.supplierId, version: (last?.version ?? 0) + 1, isExtra: true, reason, createdBy: me.id },
+    data: { weekId: b.weekId, supplierId: b.supplierId, version: (last?.version ?? 0) + 1, isExtra: true, reason, destination, createdBy: me.id },
   });
   for (const it of wanted) {
     const p = prods.find((x) => x.id === it.productId)!;
@@ -180,7 +202,7 @@ export async function POST(req: Request) {
   }
   await sign({
     userId: me.id, userName: me.name, action: "CREATE", entity: "pedido extra", entityId: order.id,
-    detail: { fornecedor: supplier.name, itens: wanted.length, motivo: reason },
+    detail: { fornecedor: supplier.name, itens: wanted.length, motivo: reason, destino: destination },
   });
   return NextResponse.json({ ok: true, id: order.id });
 }
