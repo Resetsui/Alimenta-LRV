@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.14
+# LRV Alimenta · v0.15
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -99,6 +99,7 @@ bun run dev            # abra o preview da porta 3000 no Codespace
 | `permission denied for schema public` | faltou o `?schema=controle` no fim da URL | adicione e rode `bun run db:push` de novo |
 | `password authentication failed` (P1000) | senha do `controle_app` não bate: digitada diferente no `.env`, ou contém símbolos que a URL não entende (`@ : / # % *` etc.) | redefina no SQL Editor: `alter role controle_app password '...'` usando **só letras, números e hífen** (16+); atualize o `.env` e rode `bun run db:push` de novo |
 | `ETIMEDOUT` / conexão recusada | URL de conexão direta (`db.zdfk...`) | use a URI do **Session pooler** (host `...pooler.supabase.com`) |
+| `max clients reached ... pool_size: 15` (EMAXCONNSESSION) | mais de 15 conexões abertas ao mesmo tempo (2+ terminais de dev, `db:push` e o site na Vercel juntos) | desde a v0.15 cada processo se limita sozinho; se voltar: feche terminais extras de `bun run dev`, reinicie o dev e espere ~5 min |
 
 **Dica — regravar a senha sem errar o formato** (elimina colchetes esquecidos, espaços,
 arquivo não salvo e edição do arquivo errado de uma vez). Cole a linha **inteira** e digite
@@ -109,6 +110,47 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.15 (patch de correção — no Codespace, ~2 min + deploy)
+
+> **Conserta o erro de conexão que apareceu ao testar a v0.14** — aquela
+> mensagem do banco nos logs: *"max clients reached ... pool_size: 15"*
+> (EMAXCONNSESSION). **Nenhum dado foi afetado** — era o banco recusando
+> conexões novas, não um problema de cadastro.
+
+**O que aconteceu, em resumo:** o Supabase aceita no máximo **15 conexões
+abertas ao mesmo tempo**. Sem ninguém perceber, o sistema reservava um
+> número alto de conexões em CADA lugar que roda — o terminal de testes do
+> Codespace, o `db:push` e cada função do site na Vercel, cada um com as suas.
+> Testando a v0.14 com tudo isso junto, o teto estourou e o banco passou a
+> recusar (`max clients reached`) — e como TUDO depende do banco, as telas
+> pararam de carregar em qualquer página.
+
+**A correção:** agora cada lugar usa pouquíssimas conexões (o terminal de
+> testes, 3; cada função na Vercel, 1) e, quando todas estão ocupadas, a
+> consulta **espera em fila** em vez de dar erro. O sistema inteiro cabe
+> folgado nos 15 — mesmo com o site no ar, o terminal aberto e o `db:push`
+> rodando ao mesmo tempo. De quebra, o terminal parou de encher de linhas
+> `prisma:query` — agora só aparece o que importa (avisos e erros).
+
+1. Faça upload do `lrv-alimenta-patch-v0.15.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.15.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) — **isso já libera as conexões
+   velhas que ficaram presas** — e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.15: corrige erro de conexão com o banco — limite de conexões por processo" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+
+> 💡 Duas dicas para não ver esse erro de novo: (1) deixe **um só** terminal
+> com `bun run dev` rodando — cada terminal extra segura conexões à toa;
+> (2) se a mensagem voltar um dia (raro), espere uns 5 minutos que as
+> conexões paradas se soltam sozinhas — ou reinicie o dev.
 
 ---
 
