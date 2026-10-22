@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { stockLayers } from "@/lib/estoque";
 import { sign } from "@/lib/audit";
+import { orderedCategories, catRankFn } from "@/lib/cat-order";
 
 // /api/entries — o lançamento (digitação contínua) e a grade de conferência
 // GET ?weekId[&schoolId][&matrix=1]
@@ -26,7 +27,11 @@ export async function GET(req: Request) {
   if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
 
   const products = await db.product.findMany({ where: { active: true } });
-  products.sort((a, b) => a.category.localeCompare(b.category) || a.adminOrder - b.adminOrder || a.name.localeCompare(b.name));
+  // ordem da grade = ordem do Cadastros: categoria (ajustável pelo Adm —
+  // Setting catOrder) → adminOrder → nome. O que o Adm organiza é o que a
+  // merendeira digita e o que sai no papel.
+  const rank = catRankFn(await orderedCategories());
+  products.sort((a, b) => rank(a.category) - rank(b.category) || a.adminOrder - b.adminOrder || a.name.localeCompare(b.name, "pt-BR"));
 
   const licits = await db.licitation.findMany({ where: { active: true } });
   const licitByProduct = new Map<string, { balance: number; price: number; licitName: string | null; supplier: string }[]>();

@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { stockLayers } from "@/lib/estoque";
+import { orderedCategories, catRankFn } from "@/lib/cat-order";
 
 // /api/stock — estoque do CD (4 camadas) + movimentos + lançamentos do estocista
 export async function GET() {
@@ -10,7 +11,9 @@ export async function GET() {
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const products = await db.product.findMany({ where: { isStockable: true, active: true } });
-  products.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  // mesma ordem de categorias do Cadastros e da grade (Setting catOrder)
+  const rank = catRankFn(await orderedCategories());
+  products.sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name, "pt-BR"));
   const layers = await stockLayers(products.map((p) => p.id));
 
   const movements = await db.stockMovement.findMany({

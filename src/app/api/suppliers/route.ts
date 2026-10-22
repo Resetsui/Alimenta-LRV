@@ -68,3 +68,31 @@ export async function PATCH(req: Request) {
   await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "fornecedor", entityId: id, detail: { ...rest } });
   return NextResponse.json({ ok: true, active: s.active });
 }
+
+// edição completa do fornecedor (v0.14): nome, CNPJ, e-mail, telefone,
+// contrato e AF — campos com whitelist (nada de campo estranho passar).
+// O nome é obrigatório: fornecedor sem nome quebra pedidos e impressos.
+export async function PUT(req: Request) {
+  const me = await requireSession();
+  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  const b = await req.json() as Record<string, unknown>;
+  const id = String(b?.id ?? "");
+  if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  const name = typeof b.name === "string" ? b.name.trim() : "";
+  if (!name) return NextResponse.json({ error: "Nome do fornecedor obrigatório" }, { status: 422 });
+  const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const s = await db.supplier.update({
+    where: { id },
+    data: {
+      name,
+      isAF: Boolean(b.isAF),
+      cnpj: clean(b.cnpj),
+      email: clean(b.email),
+      phone: clean(b.phone),
+      contractNumber: clean(b.contractNumber),
+      active: b.active === undefined ? undefined : Boolean(b.active),
+    },
+  });
+  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "fornecedor", entityId: id, detail: { nome: name, cnpj: clean(b.cnpj), email: clean(b.email), telefone: clean(b.phone), contrato: clean(b.contractNumber) } });
+  return NextResponse.json({ ok: true, active: s.active });
+}

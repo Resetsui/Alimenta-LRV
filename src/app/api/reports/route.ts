@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
 import { PHASE_ORDER } from "@/lib/phases";
+import { orderedCategories, catRankFn } from "@/lib/cat-order";
 
 // /api/reports — v0.12 (repaginação v0.11 + ajustes do gestor)
 //
@@ -113,6 +114,8 @@ export async function GET(req: Request) {
   ]);
   const prodById = new Map(products.map((p) => [p.id, p]));
   const schoolById = new Map(schoolsAll.map((s) => [s.id, s]));
+  // mesma ordem de categorias do Cadastros/grade (Setting catOrder — v0.14)
+  const rankCat = catRankFn(await orderedCategories());
 
   // preço estimado por produto × semestre: MÉDIA das licitações ativas do
   // produto (determinístico — antes era "a primeira que viesse"); sem
@@ -221,7 +224,7 @@ export async function GET(req: Request) {
       byTime: pa.byTime, // alinhado com timeCols (índice a índice)
       bySchool: Object.fromEntries(pa.bySchool), // { schoolId: qty }
     };
-  }).sort((a, b) => a.category.localeCompare(b.category, "pt-BR") || b.value - a.value);
+  }).sort((a, b) => rankCat(a.category) - rankCat(b.category) || b.value - a.value);
 
   // ── 8. por categoria (valor desc) ────────────────────────────────────────
   const byCategory = [...catAgg.entries()].map(([cat, ca]) => {

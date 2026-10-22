@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.13
+# LRV Alimenta · v0.14
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -109,6 +109,69 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.14 (patch — no Codespace, ~3 min + deploy)
+
+> **Cadastros completos** — agora dá para **ordenar as categorias** (as setinhas
+> do título da categoria), criar **produto novo**, **editar o fornecedor**
+> inteiro (nome, CNPJ, e-mail, telefone, contrato), **excluir escola e produto**
+> com verificação de histórico, **buscar** nas abas Escolas e Usuários,
+> **deslocar uma semana e todas as seguintes** de uma vez no Calendário, e
+> **exportar tudo em XLSX** (6 abas).
+
+1. Faça upload do `lrv-alimenta-patch-v0.14.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.14.zip
+   ```
+2. **ESTA VEZ PRECISA** rodar `bun run db:push` UMA vez (cria a tabelinha
+   `Setting`, que guarda a ordem das categorias — é aditivo e não toca em
+   nenhum dado existente):
+   ```bash
+   bun run db:push
+   ```
+   ⚠️ **NÃO rode `bun run seed`** — o seed zera o banco.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.14: cadastros completos — ordem de categorias, novo produto, fornecedor editável, exclusão com histórico, busca, calendário em lote, XLSX" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+
+**O que mudou:**
+
+- **Produtos — ordem das CATEGORIAS** (o que faltava): o título de cada
+  categoria ganhou as próprias setinhas ↑/↓. A ordem escolhida vale em TODO o
+  sistema — **grade de lançamento, estoque do CD, relatórios e impressos**
+  leem a mesma lista (é o mesmo mecanismo da ordem dos produtos do v0.13,
+  agora para as categorias). Categoria nova digitada no cadastro nasce no fim
+  da lista; com uma busca ativa as setinhas ficam ocultas (igual às dos
+  produtos).
+- **Produtos — botão “Novo produto”** — nome, unidade, categoria (escolhe uma
+  existente na lista ou digita uma nova), origem AF/mercado, estocável, código do CD,
+  marca aprovada e preços de referência. O produto nasce no **fim da
+  categoria** — dali a posição é ajustada com as setinhas.
+- **Fornecedores — edição completa** — o lápis no cartão abre **nome, CNPJ,
+  e-mail, telefone, contrato nº, marcação AF e ativo/inativo**. CNPJ, e-mail e
+  telefone aparecem no cartão e no XLSX. A edição rápida do contrato nº
+  continua lá (campo inline) e os itens licitados continuam clicáveis.
+- **Escola e produto — excluir com verificação de histórico** — a lixeira
+  pergunta antes: **sem histórico** (nenhum lançamento, guia, movimento ou
+  licitação) exclui de vez; **com histórico** o botão vira **“Inativar”**
+  (escola) / **“Desativar”** (produto) — o que tem movimento no sistema não se
+  apaga, se desativa, e pode ser reativado depois. O diálogo mostra exatamente
+  o que existe (ex.: “14 lançamentos, 3 guias”).
+- **Busca nas abas Escolas e Usuários** — a mesma lupinha dos produtos:
+  escolas por nome, contato ou rota; usuários por nome ou email.
+- **Calendário — deslocar semana e as seguintes** — no diálogo de datas entrou
+  a opção **“Deslocar também as semanas seguintes deste ano”**: no recesso,
+  em vez de arrastar semana por semana, você move UMA e todas as seguintes
+  andam os mesmos dias (as datas relativas — fechamento, vans, entrega —
+  andam junto). O toast confirma: “15 semanas seguintes deslocadas em 14 dias”.
+- **Exportar XLSX** — botão no topo de Cadastros baixa **uma planilha com 6
+  abas**: Escolas, Produtos (na ordem das categorias), Itens licitados,
+  Fornecedores, Usários (com escolas atribuídas) e Calendário do ano — pronto
+  para conferência, backup ou mandar para a Secretaria.
 
 ---
 

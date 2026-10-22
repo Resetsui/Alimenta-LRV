@@ -329,3 +329,12 @@ model AuditLog {
   @@index([createdAt])
   @@index([entity, entityId])
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Configurações globais (chave → valor JSON) — ex.: ordem das categorias
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Setting {
+  key   String @id
+  value String // JSON (catOrder = array de nomes na ordem escolhida pelo Adm)
+}

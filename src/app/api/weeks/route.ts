@@ -36,6 +36,7 @@ export async function PATCH(req: Request) {
   const body = await req.json() as {
     id: string; startDate?: string; closeDue?: string; dispatchFrom?: string;
     dispatchTo?: string; deliveryDate?: string; note?: string | null;
+    shiftFollowing?: boolean;
   };
   const week = await db.week.findUnique({ where: { id: body.id } });
   if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
@@ -54,18 +55,63 @@ export async function PATCH(req: Request) {
     data.monthIndex = sd.getMonth() + 1;
   } else {
     for (const k of ["closeDue", "dispatchFrom", "dispatchTo", "deliveryDate"] as const) {
-      const v = (body as Record<string, string | undefined>)[k];
+      const v = (body as unknown as Record<string, string | undefined>)[k];
       if (v) data[k] = new Date(v);
     }
   }
   if (body.note !== undefined) data.note = body.note;
 
   const updated = await db.week.update({ where: { id: body.id }, data });
+
+  // v0.14 — atalho "deslocar as semanas seguintes junto": em vez de arrastar
+  // semana por semana no recesso/feriado, o Adm move UMA e assinala a opção;
+  // todas as semanas seguintes do MESMO ano andam os mesmos dias (datas
+  // relativas e horas personalizadas preservadas — é um deslocamento, não um
+  // recálculo). Semestre/mês são recalculados a partir da nova data de início.
+  // ⚠️ a própria semana editada fica FORA da lista (id != week.id): com a data
+  // nova já gravada ela casaria no filtro "depois da data original" e seria
+  // deslocada duas vezes.
+  let moved = 0;
+  let deltaDays = 0;
+  if (body.shiftFollowing && body.startDate && updated.startDate.getTime() !== week.startDate.getTime()) {
+    deltaDays = Math.round((updated.startDate.getTime() - week.startDate.getTime()) / 86400000);
+    const shift = (d: Date) => new Date(d.getTime() + deltaDays * 86400000);
+    const following = await db.week.findMany({
+      where: { yearId: week.yearId, startDate: { gt: week.startDate }, id: { not: week.id } },
+      orderBy: { startDate: "asc" },
+    });
+    for (const w of following) {
+      const nsd = shift(w.startDate);
+      await db.week.update({
+        where: { id: w.id },
+        data: {
+          startDate: nsd,
+          endDate: shift(w.endDate),
+          closeDue: shift(w.closeDue),
+          dispatchFrom: w.dispatchFrom ? shift(w.dispatchFrom) : null,
+          dispatchTo: w.dispatchTo ? shift(w.dispatchTo) : null,
+          deliveryDate: w.deliveryDate ? shift(w.deliveryDate) : null,
+          semester: nsd.getMonth() + 1 >= 2 && nsd.getMonth() + 1 <= 7 ? 1 : 2,
+          monthIndex: nsd.getMonth() + 1,
+        },
+      });
+      moved++;
+    }
+    await sign({
+      userId: me.id, userName: me.name, action: "UPDATE", entity: "semana", entityId: body.id,
+      detail: { de: fmtBR(week.startDate), para: fmtBR(updated.startDate), deslocadas: moved, dias: deltaDays },
+    });
+  }
+
   await sign({
     userId: me.id, userName: me.name, action: "UPDATE", entity: "semana", entityId: body.id,
     detail: { de: fmtBR(week.startDate), para: body.startDate ? fmtBR(new Date(body.startDate)) : "datas", note: body.note },
   });
-  return NextResponse.json({ ok: true, week: { id: updated.id, label: `Semana ${fmtBR(updated.startDate)}` } });
+  return NextResponse.json({
+    ok: true,
+    week: { id: updated.id, label: `Semana ${fmtBR(updated.startDate)}` },
+    moved, deltaDays,
+  });
 }
 
 export async function POST(req: Request) {

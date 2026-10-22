@@ -2,26 +2,45 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
+import { orderedCategories, catRankFn } from "@/lib/cat-order";
 
 // /api/products — catálogo (produto × item de licitação separados — junção, não posição)
-// A ordem que importa é a DENTRO da categoria (é ela que aparece na grade de
-// lançamento e nos impressos): category → adminOrder → name. O Cadastros mostra
-// exatamente essa ordem, e as setinhas ↑/↓ trocam o produto de lugar com o
-// vizinho DA MESMA categoria — assim o clique sempre reflete na tela.
+// A ordem que importa tem DOIS níveis, e o Cadastros mostra exatamente o que
+// sai na grade de lançamento e nos impressos:
+//   1. das CATEGORIAS — guardada em Setting (catOrder), ajustada pelas
+//      setinhas do TÍTULO da categoria no Cadastros (v0.14);
+//   2. dos PRODUTOS DENTRO da categoria — adminOrder, ajustada pelas setinhas
+//      da linha (v0.13). As setinhas trocam o produto com o vizinho DA MESMA
+//      categoria — assim o clique sempre reflete na tela.
 export async function GET() {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  const products = await db.product.findMany({ orderBy: [{ adminOrder: "asc" }, { name: "asc" }] });
-  const licits = await db.licitation.findMany({ where: { active: true }, include: { supplier: true } });
+  const [products, licits, catOrder, entriesBy, movsBy, licitsBy, fitsBy] = await Promise.all([
+    db.product.findMany({ orderBy: [{ adminOrder: "asc" }, { name: "asc" }] }),
+    db.licitation.findMany({ where: { active: true }, include: { supplier: true } }),
+    orderedCategories(),
+    db.weekEntry.groupBy({ by: ["productId"], _count: { _all: true } }),
+    db.stockMovement.groupBy({ by: ["productId"], _count: { _all: true } }),
+    db.licitation.groupBy({ by: ["productId"], _count: { _all: true } }),
+    db.fit.groupBy({ by: ["productId"], _count: { _all: true } }),
+  ]);
+  const rank = catRankFn(catOrder);
+  products.sort((a, b) => rank(a.category) - rank(b.category) || a.adminOrder - b.adminOrder || a.name.localeCompare(b.name, "pt-BR"));
   const licitsByProduct = new Map<string, typeof licits>();
   for (const l of licits) {
     const arr = licitsByProduct.get(l.productId) ?? [];
     arr.push(l);
     licitsByProduct.set(l.productId, arr);
   }
+  // usage = histórico p/ o diálogo de exclusão decidir: apagar ou desativar
+  const cnt = (rows: { productId: string; _count: { _all: number } }[]) =>
+    new Map(rows.map((r) => [r.productId, r._count._all]));
+  const ue = cnt(entriesBy), um = cnt(movsBy), ul = cnt(licitsBy), uf = cnt(fitsBy);
   return NextResponse.json({
+    catOrder,
     products: products.map((p) => ({
       ...p,
+      usage: { entries: ue.get(p.id) ?? 0, movements: um.get(p.id) ?? 0, licits: ul.get(p.id) ?? 0, fits: uf.get(p.id) ?? 0 },
       licitations: (licitsByProduct.get(p.id) ?? []).map((l) => ({
         id: l.id, supplier: l.supplier.name, supplierId: l.supplierId, isAF: l.supplier.isAF,
         licitName: l.licitName, price: l.price, price2: l.price2, balance: l.balance, capacity: l.capacity,
@@ -54,18 +73,42 @@ export async function POST(req: Request) {
       price2: b?.price2 === null || b?.price2 === undefined || b?.price2 === "" ? null : Number(b.price2) || null,
     },
   });
-  await sign({ userId: me.id, userName: me.name, action: "CREATE", entity: "produto", entityId: p.id, detail: { nome: name } });
+  await sign({ userId: me.id, userName: me.name, action: "CREATE", entity: "produto", entityId: p.id, detail: { nome: name, categoria: category } });
   return NextResponse.json({ ok: true, id: p.id });
 }
 
 export async function PATCH(req: Request) {
   const me = await requireSession();
   if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
-  const b = await req.json() as { id: string; [k: string]: unknown };
+  const b = await req.json() as { id?: string; [k: string]: unknown };
+
+  // reordenar CATEGORIAS (setinha ↑/↓ do título da categoria no Cadastros):
+  // troca a categoria com a vizinha na lista salva. A lista é normalizada
+  // antes (todas as categorias existentes, na ordem efetiva), então o swap
+  // sempre muda a ordem de verdade — e a mudança reflete na grade, no estoque
+  // e nos relatórios, que todos leem a mesma Setting.
+  if ((b.moveCategory === "up" || b.moveCategory === "down") && typeof b.category === "string") {
+    const cats = await orderedCategories();
+    const idx = cats.indexOf(b.category);
+    if (idx < 0) return NextResponse.json({ error: "Categoria não encontrada" }, { status: 404 });
+    const swapIdx = b.moveCategory === "up" ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= cats.length) return NextResponse.json({ error: "Fora do alcance" }, { status: 422 });
+    [cats[idx], cats[swapIdx]] = [cats[swapIdx], cats[idx]];
+    await db.$transaction([
+      db.setting.upsert({
+        where: { key: "catOrder" },
+        update: { value: JSON.stringify(cats) },
+        create: { key: "catOrder", value: JSON.stringify(cats) },
+      }),
+    ]);
+    await sign({ userId: me.id, userName: me.name, action: "REORDENAR", entity: "categoria", entityId: b.category, detail: { categoria: b.category, direção: b.moveCategory, ordem: cats } });
+    return NextResponse.json({ ok: true, catOrder: cats });
+  }
+
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const { id, ...rest } = b;
 
-  // reordenar (setinha ↑/↓): troca com o vizinho DA MESMA categoria.
+  // reordenar (setinha ↑/↓ da linha): troca com o vizinho DA MESMA categoria.
   // Normaliza a sequência da categoria antes (0..n-1) — cura empates de
   // adminOrder (produtos antigos criados com 0) e garante que o swap sempre
   // muda a ordem de verdade.
@@ -101,4 +144,34 @@ export async function PATCH(req: Request) {
   const p = await db.product.update({ where: { id }, data: rest as never });
   await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "produto", entityId: id, detail: { ...rest } });
   return NextResponse.json({ ok: true, active: p.active });
+}
+
+// exclusão de produto com verificação de histórico (v0.14):
+//   · SEM histórico (nenhum lançamento, movimento, item licitado ou encaixe) →
+//     exclui de verdade — erro de cadastro sai limpo;
+//   · COM histórico → recusa (409) e devolve as contagens: o que tem
+//     movimento não se apaga, se DESATIVA (o histórico é a memória do sistema).
+export async function DELETE(req: Request) {
+  const me = await requireSession();
+  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  const b = await req.json() as { id?: string };
+  if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  const p = await db.product.findUnique({ where: { id: b.id } });
+  if (!p) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
+  const [entries, movements, licits, fits] = await Promise.all([
+    db.weekEntry.count({ where: { productId: p.id } }),
+    db.stockMovement.count({ where: { productId: p.id } }),
+    db.licitation.count({ where: { productId: p.id } }),
+    db.fit.count({ where: { productId: p.id } }),
+  ]);
+  const total = entries + movements + licits + fits;
+  if (total > 0) {
+    return NextResponse.json(
+      { error: "Produto com histórico — desative em vez de excluir", usage: { entries, movements, licits, fits, total } },
+      { status: 409 },
+    );
+  }
+  await db.product.delete({ where: { id: p.id } });
+  await sign({ userId: me.id, userName: me.name, action: "DELETE", entity: "produto", entityId: p.id, detail: { nome: p.name, categoria: p.category } });
+  return NextResponse.json({ ok: true });
 }

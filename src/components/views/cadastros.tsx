@@ -22,7 +22,7 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-  LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2,
+  LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2, FileDown,
 } from "lucide-react";
 
 // tipos resumidos
@@ -30,11 +30,13 @@ interface School {
   id: string; name: string; phase: string; route: string | null; isProduction: boolean;
   studentsPartial: number; studentsIntegral: number; totalStudents: number; mealsPerDay: number;
   contactName: string | null; contactPhone: string | null; cookEmails: string | null; active: boolean;
+  usage: { entries: number; guides: number; fits: number };
 }
 interface Licitation { id: string; supplier: string; supplierId: string; isAF: boolean; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null }
 interface Product {
   id: string; name: string; unit: string; category: string; origin: string; isStockable: boolean;
   adminOrder: number; approvedBrand: string | null; licitCode: string | null; price: number; price2: number | null; active: boolean;
+  usage: { entries: number; movements: number; licits: number; fits: number };
   licitations: Licitation[];
 }
 interface Supplier {
@@ -52,6 +54,7 @@ const fmtDate = (iso: string | null) => (iso ? fmtBR(new Date(iso)) : "—");
 
 export function CadastrosView() {
   const me = useApp((s) => s.me);
+  const [exporting, setExporting] = useState(false);
   if (me?.role !== "ADMIN") {
     return (
       <div className="p-8 max-w-3xl mx-auto">
@@ -62,11 +65,121 @@ export function CadastrosView() {
       </div>
     );
   }
+
+  // exportar tudo em XLSX (v0.14): 6 abas — escolas, produtos, itens licitados,
+  // fornecedores, usuários e calendário do ano corrente. Mesma rotina de XLSX
+  // dos relatórios (aba aberta no Excel/LibreOffice com larguras de coluna).
+  const exportXlsx = async () => {
+    setExporting(true);
+    try {
+      const year = new Date().getFullYear();
+      const [sc, pr, su, us, asg, wk] = await Promise.all([
+        api<{ schools: School[] }>("/api/schools"),
+        api<{ products: Product[] }>("/api/products"),
+        api<{ suppliers: Supplier[] }>("/api/suppliers"),
+        api<{ users: UserRow[] }>("/api/users"),
+        api<{ assignments: { userId: string; school: string }[] }>("/api/assignments"),
+        api<{ weeks: (WeekRow & { status: string })[] }>(`/api/weeks?year=${year}`),
+      ]);
+      const XLSX = await import("xlsx");
+      const wb = XLSX.utils.book_new();
+      const escByUser = new Map<string, string[]>();
+      for (const a of asg.assignments) {
+        const arr = escByUser.get(a.userId) ?? [];
+        arr.push(a.school);
+        escByUser.set(a.userId, arr);
+      }
+      const yn = (b: boolean) => (b ? "sim" : "não");
+
+      const wsEsc = XLSX.utils.aoa_to_sheet([
+        ["Escolas e unidades de produção"],
+        ["Nome", "Fase", "Rota", "Produção", "Alunos parcial", "Alunos integral", "Total alunos", "Refeições/dia", "Contato", "Telefone", "CC merendeiras", "Ativa"],
+        ...sc.schools.map((s) => [
+          s.name, s.phase, s.route ?? "", yn(s.isProduction), s.studentsPartial, s.studentsIntegral,
+          s.totalStudents, s.mealsPerDay, s.contactName ?? "", s.contactPhone ?? "", s.cookEmails ?? "", yn(s.active),
+        ]),
+      ]);
+      wsEsc["!cols"] = [{ wch: 34 }, { wch: 12 }, { wch: 6 }, { wch: 9 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 15 }, { wch: 30 }, { wch: 7 }];
+      XLSX.utils.book_append_sheet(wb, wsEsc, "Escolas");
+
+      const wsPr = XLSX.utils.aoa_to_sheet([
+        ["Produtos (na ordem das categorias e da grade)"],
+        ["Nome", "Unidade", "Categoria", "Origem", "Estocável (CD)", "Marca aprovada", "Código CD", "Preço ref. 1º sem", "Preço ref. 2º sem", "Fornecedores", "Ativo"],
+        ...pr.products.map((p) => [
+          p.name, p.unit, p.category, p.origin === "AF" ? "Agricultura Familiar" : "Mercado/Indústria",
+          yn(p.isStockable), p.approvedBrand ?? "", p.licitCode ?? "", p.price, p.price2 ?? "",
+          p.licitations.map((l) => l.supplier).join(", "), yn(p.active),
+        ]),
+      ]);
+      wsPr["!cols"] = [{ wch: 30 }, { wch: 8 }, { wch: 22 }, { wch: 20 }, { wch: 13 }, { wch: 20 }, { wch: 10 }, { wch: 16 }, { wch: 16 }, { wch: 34 }, { wch: 7 }];
+      XLSX.utils.book_append_sheet(wb, wsPr, "Produtos");
+
+      const wsLicit = XLSX.utils.aoa_to_sheet([
+        ["Itens licitados (espelho do sistema de contratos)"],
+        ["Fornecedor", "Produto", "Nome na licitação", "Unidade", "Preço 1º sem", "Preço 2º sem", "Saldo", "Capacidade semanal", "Ativo"],
+        ...su.suppliers.flatMap((s) =>
+          s.licitations.map((l) => [
+            s.name, l.product, l.licitName ?? "", l.unit, l.price, l.price2 ?? "", l.balance, l.capacity ?? "∞", yn(l.active),
+          ])
+        ),
+      ]);
+      wsLicit["!cols"] = [{ wch: 26 }, { wch: 30 }, { wch: 30 }, { wch: 8 }, { wch: 13 }, { wch: 13 }, { wch: 11 }, { wch: 18 }, { wch: 7 }];
+      XLSX.utils.book_append_sheet(wb, wsLicit, "Itens licitados");
+
+      const wsFor = XLSX.utils.aoa_to_sheet([
+        ["Fornecedores"],
+        ["Nome", "CNPJ", "E-mail", "Telefone", "Contrato nº", "Agricultura Familiar", "Itens ativos", "Ativo"],
+        ...su.suppliers.map((s) => [
+          s.name, s.cnpj ?? "", s.email ?? "", s.phone ?? "", s.contractNumber ?? "",
+          yn(s.isAF), s.licitations.filter((l) => l.active).length, yn(s.active),
+        ]),
+      ]);
+      wsFor["!cols"] = [{ wch: 30 }, { wch: 20 }, { wch: 26 }, { wch: 15 }, { wch: 14 }, { wch: 20 }, { wch: 12 }, { wch: 7 }];
+      XLSX.utils.book_append_sheet(wb, wsFor, "Fornecedores");
+
+      const roleLabel = (r: string) => (r === "ADMIN" ? "adm" : r === "ESTOQUE" ? "estoquista" : "nutrição");
+      const wsUs = XLSX.utils.aoa_to_sheet([
+        ["Usuários"],
+        ["Nome", "Email", "Papel", "Escolas atribuídas", "Ativo", "Último acesso"],
+        ...us.users.map((u) => [
+          u.name, u.email, roleLabel(u.role), (escByUser.get(u.id) ?? []).join(", "), yn(u.active),
+          u.lastSeenAt ? fmtBR(new Date(u.lastSeenAt)) : "—",
+        ]),
+      ]);
+      wsUs["!cols"] = [{ wch: 28 }, { wch: 30 }, { wch: 11 }, { wch: 40 }, { wch: 7 }, { wch: 13 }];
+      XLSX.utils.book_append_sheet(wb, wsUs, "Usuários");
+
+      const wsCal = XLSX.utils.aoa_to_sheet([
+        [`Calendário ${year}`],
+        ["Semana", "Início", "Fechamento", "Despacho de", "Despacho até", "Entrega fornecedores", "Situação", "Nota"],
+        ...wk.weeks.map((w) => [
+          w.label, fmtDate(w.startDate), fmtDate(w.closeDue), fmtDate(w.dispatchFrom), fmtDate(w.dispatchTo),
+          fmtDate(w.deliveryDate), w.status === "ABERTA" ? "aberta" : w.status === "FECHADA" ? "fechada" : "enviada", w.note ?? "",
+        ]),
+      ]);
+      wsCal["!cols"] = [{ wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 10 }, { wch: 22 }];
+      XLSX.utils.book_append_sheet(wb, wsCal, `Calendário ${year}`);
+
+      XLSX.writeFile(wb, `cadastros-lrv-alimenta-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      toast.success("Cadastros exportados — 6 abas (escolas, produtos, licitados, fornecedores, usuários, calendário)");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Cadastros</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">Escolas, produtos, fornecedores, usuários e o calendário do ano.</p>
+      <div className="flex items-start gap-3 flex-wrap">
+        <div className="flex-1 min-w-56">
+          <h1 className="text-2xl font-bold tracking-tight">Cadastros</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">Escolas, produtos, fornecedores, usuários e o calendário do ano.</p>
+        </div>
+        <Button size="sm" variant="outline" onClick={exportXlsx} disabled={exporting} data-cad="export-xlsx" title="Baixa tudo em uma planilha Excel (6 abas)">
+          {exporting ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
+          Exportar XLSX
+        </Button>
       </div>
       <Tabs defaultValue="escolas">
         <TabsList className="flex-wrap h-auto">
@@ -89,9 +202,11 @@ export function CadastrosView() {
 // ─── ESCOLAS ─────────────────────────────────────────────────────────────────
 function EscolasTab() {
   const [schools, setSchools] = useState<School[] | null>(null);
+  const [q, setQ] = useState("");
   const [edit, setEdit] = useState<School | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [form, setForm] = useState<Partial<School>>({});
+  const [delOf, setDelOf] = useState<School | null>(null);
 
   const load = () => api<{ schools: School[] }>("/api/schools").then((r) => setSchools(r.schools)).catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
@@ -118,19 +233,51 @@ function EscolasTab() {
     } catch (e) { toast.error((e as Error).message); }
   };
 
+  // exclusão (v0.14): SEM histórico → exclui de vez; COM histórico → o diálogo
+  // vira "inativar" (o histórico é a memória do sistema e não se apaga)
+  const del = async () => {
+    if (!delOf) return;
+    const u = delOf.usage;
+    const hasHistory = u.entries + u.guides + u.fits > 0;
+    try {
+      if (hasHistory) {
+        await api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: delOf.id, active: false }) });
+        toast.success(`${delOf.name} inativada — o histórico foi preservado`);
+      } else {
+        await api("/api/schools", { method: "DELETE", body: JSON.stringify({ id: delOf.id }) });
+        toast.success(`${delOf.name} excluída`);
+      }
+      setDelOf(null);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
   if (!schools) return <Loading />;
   const ativas = schools.filter((s) => s.active);
+  const term = q.trim().toLowerCase();
+  const shown = term
+    ? schools.filter((s) => s.name.toLowerCase().includes(term)
+      || (s.contactName ?? "").toLowerCase().includes(term)
+      || (s.route ?? "").toLowerCase() === term)
+    : schools;
   return (
     <>
-      <div className="flex gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
         <Button size="sm" onClick={openNew}><Plus className="w-3.5 h-3.5" /> Nova escola</Button>
+        <div className="relative flex-1 max-w-xs min-w-44">
+          <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar escola, contato ou rota…" className="pl-8 h-9" data-cad="busca-escola" />
+        </div>
         <span className="text-xs text-muted-foreground self-center">
           {ativas.length} unidades ativas · {ativas.reduce((a, s) => a + s.totalStudents, 0).toLocaleString("pt-BR")} alunos
         </span>
       </div>
       <Card><CardContent className="p-0">
         <div className="divide-y text-sm max-h-[70vh] overflow-y-auto thin-scroll">
-          {schools.map((s) => (
+          {shown.map((s) => {
+            const u = s.usage;
+            const hasHistory = u.entries + u.guides + u.fits > 0;
+            return (
             <div key={s.id} className={cn("flex items-center gap-3 px-4 py-2.5", !s.active && "opacity-50")}>
               <div className="min-w-0 flex-1">
                 <div className="font-medium truncate">
@@ -145,12 +292,16 @@ function EscolasTab() {
                   </span>
                   <span>· rota {s.route ?? "—"} · {s.totalStudents} alunos · {s.mealsPerDay} ref/dia</span>
                   {s.contactName && <span>· {s.contactName}</span>}
+                  {hasHistory && <span title={`${u.entries} lançamentos · ${u.guides} guias`} className="text-[10px]">· {u.entries} lançamentos</span>}
                 </div>
               </div>
               <Switch checked={s.active} onCheckedChange={(v) => { setForm(s); setEdit(s); setTimeout(async () => { await api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: s.id, active: v }) }); load(); }, 0); }} />
               <Button size="sm" variant="ghost" onClick={() => open(s)}><Pencil className="w-3.5 h-3.5" /></Button>
+              <Button size="sm" variant="ghost" onClick={() => setDelOf(s)} title={hasHistory ? "Tem histórico — inativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
             </div>
-          ))}
+            );
+          })}
+          {shown.length === 0 && <div className="p-6 text-center text-muted-foreground text-sm">nenhuma escola encontrada</div>}
         </div>
       </CardContent></Card>
 
@@ -211,6 +362,42 @@ function EscolasTab() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!delOf} onOpenChange={(o) => !o && setDelOf(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {delOf
+                ? delOf.usage.entries + delOf.usage.guides + delOf.usage.fits > 0
+                  ? `Inativar ${delOf.name}?`
+                  : `Excluir ${delOf.name}?`
+                : ""}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {delOf && delOf.usage.entries + delOf.usage.guides + delOf.usage.fits > 0 ? (
+                <>
+                  Esta escola tem histórico ({delOf.usage.entries} lançamentos, {delOf.usage.guides} guias de despacho) — apagar
+                  quebraria a memória do sistema. Ela será <b>inativada</b>: sai das grades e dos lançamentos novos, e pode ser
+                  reativada depois se precisar. O histórico fica intacto.
+                </>
+              ) : (
+                <>
+                  Sem lançamentos, guias ou encaixes — esta escola pode ser <b>excluída de vez</b>. Esta ação não pode ser desfeita.
+                </>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className={cn(delOf && delOf.usage.entries + delOf.usage.guides + delOf.usage.fits === 0 && "bg-destructive text-white hover:bg-destructive/90")}
+              onClick={(e) => { e.preventDefault(); del(); }}
+            >
+              {delOf && delOf.usage.entries + delOf.usage.guides + delOf.usage.fits > 0 ? "Inativar escola" : "Excluir escola"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
@@ -218,37 +405,78 @@ function EscolasTab() {
 // ─── PRODUTOS ────────────────────────────────────────────────────────────────
 function ProdutosTab() {
   const [products, setProducts] = useState<Product[] | null>(null);
+  const [catOrder, setCatOrder] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [edit, setEdit] = useState<Product | null>(null);
+  const [isNew, setIsNew] = useState(false);
   const [form, setForm] = useState<Partial<Product>>({});
+  const [delOf, setDelOf] = useState<Product | null>(null);
 
-  const load = () => api<{ products: Product[] }>("/api/products").then((r) => setProducts(r.products)).catch((e) => toast.error(e.message));
+  const load = () => api<{ products: Product[]; catOrder: string[] }>("/api/products")
+    .then((r) => { setProducts(r.products); setCatOrder(r.catOrder); })
+    .catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
 
+  // ordem dos PRODUTOS dentro da categoria (setinha da linha — v0.13)
   const move = async (id: string, dir: "up" | "down") => {
     try {
       await api("/api/products", { method: "PATCH", body: JSON.stringify({ id, move: dir }) });
       load();
     } catch (e) { toast.error((e as Error).message); }
   };
+  // ordem das CATEGORIAS (setinha do título — v0.14): vale na grade de
+  // lançamento, no estoque CD, nos relatórios e nos impressos
+  const moveCat = async (category: string, dir: "up" | "down") => {
+    try {
+      await api("/api/products", { method: "PATCH", body: JSON.stringify({ category, moveCategory: dir }) });
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
+  const openNew = () => {
+    setEdit({ id: "" } as Product);
+    setIsNew(true);
+    setForm({ name: "", unit: "", category: "", origin: "MERCADO", isStockable: false, approvedBrand: "", licitCode: "", price: 0, price2: null });
+  };
   const save = async () => {
     if (!edit) return;
     try {
-      await api("/api/products", { method: "PATCH", body: JSON.stringify({ ...form, id: edit.id }) });
-      toast.success("Produto atualizado");
+      if (isNew) {
+        await api("/api/products", { method: "POST", body: JSON.stringify(form) });
+        toast.success("Produto criado — nasce no fim da categoria");
+      } else {
+        await api("/api/products", { method: "PATCH", body: JSON.stringify({ ...form, id: edit.id }) });
+        toast.success("Produto atualizado");
+      }
       setEdit(null);
+      setIsNew(false);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
+  // exclusão (v0.14): sem histórico → exclui; com histórico → desativa
+  const del = async () => {
+    if (!delOf) return;
+    const u = delOf.usage;
+    const hasHistory = u.entries + u.movements + u.licits + u.fits > 0;
+    try {
+      if (hasHistory) {
+        await api("/api/products", { method: "PATCH", body: JSON.stringify({ id: delOf.id, active: false }) });
+        toast.success(`${delOf.name} desativado — o histórico foi preservado`);
+      } else {
+        await api("/api/products", { method: "DELETE", body: JSON.stringify({ id: delOf.id }) });
+        toast.success(`${delOf.name} excluído`);
+      }
+      setDelOf(null);
       load();
     } catch (e) { toast.error((e as Error).message); }
   };
 
   if (!products) return <Loading />;
-  const cats = [...new Set(products.map((p) => p.category))];
   const shown = q ? products.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())) : products;
-  // mesma ordem da grade de lançamento e dos impressos: categoria (A→Z),
-  // depois a ordem ajustada pelas setinhas (adminOrder) — o que você vê aqui
-  // é o que sai no papel.
+  // a ordem dos grupos é a que veio do servidor (catOrder Setting → a mesma
+  // da grade de lançamento e dos impressos); dentro do grupo, adminOrder
   const groups = [...new Set(shown.map((p) => p.category))]
-    .sort((a, b) => a.localeCompare(b))
     .map((c) => ({
       cat: c,
       list: shown
@@ -258,24 +486,35 @@ function ProdutosTab() {
 
   return (
     <>
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1 max-w-xs">
+      <div className="flex items-center gap-2 flex-wrap">
+        <Button size="sm" onClick={openNew}><Plus className="w-3.5 h-3.5" /> Novo produto</Button>
+        <div className="relative flex-1 max-w-xs min-w-44">
           <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar produto…" className="pl-8 h-9" />
         </div>
         <span className="text-xs text-muted-foreground">
-          {products.length} produtos · {cats.length} categorias
-          {!q && " · as setinhas mudam a ordem dentro da categoria (mesma ordem da grade e dos impressos)"}
+          {products.length} produtos · {catOrder.length} categorias
+          {!q && " · setinhas da linha: ordem dentro da categoria; do título: ordem das categorias (vale na grade e nos impressos)"}
         </span>
       </div>
       <Card><CardContent className="p-0">
         <div className="text-sm max-h-[66vh] overflow-y-auto thin-scroll">
           {groups.map(({ cat, list }) => (
             <div key={cat}>
-              <div className="sticky top-0 z-10 bg-card px-4 py-1.5 border-b text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                {cat} <span className="font-normal normal-case">· {list.length}</span>
+              <div className="sticky top-0 z-10 bg-card px-4 py-1.5 border-b text-[11px] font-bold uppercase tracking-wide text-muted-foreground flex items-center gap-1">
+                {!q && (
+                  <span className="flex gap-0.5 shrink-0">
+                    <button onClick={() => moveCat(cat, "up")} className="p-1 rounded hover:bg-accent" title="Subir a categoria (muda a ordem na grade e nos impressos)" data-cat-move="up"><ArrowUp className="w-3 h-3" /></button>
+                    <button onClick={() => moveCat(cat, "down")} className="p-1 rounded hover:bg-accent" title="Descer a categoria (muda a ordem na grade e nos impressos)" data-cat-move="down"><ArrowDown className="w-3 h-3" /></button>
+                  </span>
+                )}
+                <span className="truncate">{cat}</span>
+                <span className="font-normal normal-case">· {list.length}</span>
               </div>
-              {list.map((p) => (
+              {list.map((p) => {
+                const u = p.usage;
+                const hasHistory = u.entries + u.movements + u.licits + u.fits > 0;
+                return (
                 <div key={p.id} className={cn("flex items-center gap-2 px-3 py-2 border-b last:border-0", !p.active && "opacity-50")}>
                   <div className="w-12 flex gap-0.5 shrink-0">
                     {!q && (
@@ -297,9 +536,11 @@ function ProdutosTab() {
                       {p.licitations.length > 0 && ` · ${p.licitations.map((l) => l.supplier).join(", ")}`}
                     </div>
                   </div>
-                  <Button size="sm" variant="ghost" onClick={() => { setEdit(p); setForm(p); }}><Pencil className="w-3.5 h-3.5" /></Button>
+                  <Button size="sm" variant="ghost" onClick={() => { setEdit(p); setIsNew(false); setForm(p); }}><Pencil className="w-3.5 h-3.5" /></Button>
+                  <Button size="sm" variant="ghost" onClick={() => setDelOf(p)} title={hasHistory ? "Tem histórico — desativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           ))}
           {shown.length === 0 && (
@@ -308,13 +549,27 @@ function ProdutosTab() {
         </div>
       </CardContent></Card>
 
-      <Dialog open={!!edit} onOpenChange={(o) => !o && setEdit(null)}>
+      {/* lista de categorias existentes p/ o datalist do "Novo produto" */}
+      <datalist id="categorias-existentes">
+        {catOrder.map((c) => <option key={c} value={c} />)}
+      </datalist>
+
+      <Dialog open={!!edit} onOpenChange={(o) => { if (!o) { setEdit(null); setIsNew(false); } }}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Editar produto</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{isNew ? "Novo produto" : "Editar produto"}</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2 space-y-1.5"><Label>Nome</Label><Input value={form.name ?? ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
-            <div className="space-y-1.5"><Label>Unidade</Label><Input value={form.unit ?? ""} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
-            <div className="space-y-1.5"><Label>Categoria</Label><Input value={form.category ?? ""} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Unidade</Label><Input value={form.unit ?? ""} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} placeholder="kg, pct, un, maço, L…" /></div>
+            <div className="space-y-1.5">
+              <Label>Categoria</Label>
+              <Input
+                list="categorias-existentes"
+                value={form.category ?? ""}
+                onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
+                placeholder="escolha uma ou digite nova"
+              />
+              <p className="text-[11px] text-muted-foreground">Categoria nova nasce no fim da lista — depois ordene com as setinhas do título.</p>
+            </div>
             <div className="space-y-1.5">
               <Label>Origem</Label>
               <Select value={form.origin ?? "MERCADO"} onValueChange={(v) => setForm((f) => ({ ...f, origin: v }))}>
@@ -332,14 +587,50 @@ function ProdutosTab() {
             <div className="space-y-1.5"><Label>Código (CD)</Label><Input value={form.licitCode ?? ""} onChange={(e) => setForm((f) => ({ ...f, licitCode: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Marca aprovada</Label><Input value={form.approvedBrand ?? ""} onChange={(e) => setForm((f) => ({ ...f, approvedBrand: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Preço ref. 1º sem</Label><Input type="number" step="any" value={form.price ?? 0} onChange={(e) => setForm((f) => ({ ...f, price: Number(e.target.value) }))} /></div>
-            <div className="space-y-1.5"><Label>Preço ref. 2º sem</Label><Input type="number" step="any" value={form.price2 ?? 0} onChange={(e) => setForm((f) => ({ ...f, price2: Number(e.target.value) }))} /></div>
+            <div className="space-y-1.5"><Label>Preço ref. 2º sem</Label><Input type="number" step="any" value={form.price2 ?? 0} onChange={(e) => setForm((f) => ({ ...f, price2: e.target.value === "" ? null : Number(e.target.value) }))} /></div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEdit(null)}>Cancelar</Button>
-            <Button onClick={save}>Salvar</Button>
+            <Button variant="outline" onClick={() => { setEdit(null); setIsNew(false); }}>Cancelar</Button>
+            <Button onClick={save}>{isNew ? "Criar produto" : "Salvar"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!delOf} onOpenChange={(o) => !o && setDelOf(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {delOf
+                ? delOf.usage.entries + delOf.usage.movements + delOf.usage.licits + delOf.usage.fits > 0
+                  ? `Desativar ${delOf.name}?`
+                  : `Excluir ${delOf.name}?`
+                : ""}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.licits + delOf.usage.fits > 0 ? (
+                <>
+                  Este produto tem histórico ({delOf.usage.entries} lançamentos, {delOf.usage.movements} movimentos de estoque,
+                  {" "}{delOf.usage.licits} itens licitados) — apagar quebraria relatórios e a memória do sistema. Ele será{" "}
+                  <b>desativado</b>: sai da grade de lançamento e das novas guias, e pode ser reativado depois. O histórico fica intacto.
+                </>
+              ) : (
+                <>
+                  Sem lançamentos, movimentos ou licitações — este produto pode ser <b>excluído de vez</b>. Esta ação não pode ser desfeita.
+                </>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className={cn(delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.licits + delOf.usage.fits === 0 && "bg-destructive text-white hover:bg-destructive/90")}
+              onClick={(e) => { e.preventDefault(); del(); }}
+            >
+              {delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.licits + delOf.usage.fits > 0 ? "Desativar produto" : "Excluir produto"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
@@ -351,9 +642,31 @@ function FornecedoresTab() {
   const [form, setForm] = useState<Record<string, unknown>>({});
   const [newOpen, setNewOpen] = useState(false);
   const [newSup, setNewSup] = useState({ name: "", isAF: false, contractNumber: "" });
+  const [editSup, setEditSup] = useState<Supplier | null>(null);
+  const [supForm, setSupForm] = useState({ name: "", cnpj: "", email: "", phone: "", contractNumber: "", isAF: false, active: true });
 
   const load = () => api<{ suppliers: Supplier[] }>("/api/suppliers").then((r) => setSuppliers(r.suppliers)).catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
+
+  const openEditSup = (s: Supplier) => {
+    setEditSup(s);
+    setSupForm({
+      name: s.name, cnpj: s.cnpj ?? "", email: s.email ?? "", phone: s.phone ?? "",
+      contractNumber: s.contractNumber ?? "", isAF: s.isAF, active: s.active,
+    });
+  };
+  const saveSup = async () => {
+    if (!editSup) return;
+    try {
+      await api("/api/suppliers", {
+        method: "PUT",
+        body: JSON.stringify({ id: editSup.id, ...supForm }),
+      });
+      toast.success("Fornecedor atualizado");
+      setEditSup(null);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
 
   const saveLicit = async () => {
     if (!editLicit) return;
@@ -402,11 +715,19 @@ function FornecedoresTab() {
           <Card key={s.id}>
             <CardContent className="p-4 space-y-2">
               <div className="flex items-center gap-2">
-                <span className="font-bold">{s.name}</span>
+                <span className="font-bold truncate" title={s.cnpj ? `${s.name} — CNPJ ${s.cnpj}` : s.name}>{s.name}</span>
                 {s.isAF && <Badge className="h-5 bg-emerald-600 text-white text-[10px]"><Leaf className="w-3 h-3" /> AF</Badge>}
                 {!s.active && <Badge variant="outline" className="h-5 text-[10px]">inativo</Badge>}
-                <span className="ml-auto text-xs text-muted-foreground">{s.licitations.filter((l) => l.active).length} itens</span>
+                <span className="ml-auto text-xs text-muted-foreground shrink-0">{s.licitations.filter((l) => l.active).length} itens</span>
+                <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => openEditSup(s)} title="Editar dados do fornecedor"><Pencil className="w-3.5 h-3.5" /></Button>
               </div>
+              {(s.cnpj || s.email || s.phone) && (
+                <div className="text-xs text-muted-foreground -mt-1 flex flex-wrap gap-x-3">
+                  {s.cnpj && <span>CNPJ {s.cnpj}</span>}
+                  {s.email && <span>{s.email}</span>}
+                  {s.phone && <span>{s.phone}</span>}
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground shrink-0">Contrato nº</Label>
                 <Input
@@ -480,6 +801,34 @@ function FornecedoresTab() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={!!editSup} onOpenChange={(o) => !o && setEditSup(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Editar fornecedor</DialogTitle>
+            <DialogDescription>Nome, CNPJ, e-mail e telefone saem nos pedidos e no contato com a assessoria.</DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2 space-y-1.5"><Label>Nome</Label><Input value={supForm.name} onChange={(e) => setSupForm((f) => ({ ...f, name: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>CNPJ</Label><Input value={supForm.cnpj} onChange={(e) => setSupForm((f) => ({ ...f, cnpj: e.target.value }))} placeholder="00.000.000/0000-00" /></div>
+            <div className="space-y-1.5"><Label>Telefone</Label><Input value={supForm.phone} onChange={(e) => setSupForm((f) => ({ ...f, phone: e.target.value }))} placeholder="(65) 99999-0000" /></div>
+            <div className="col-span-2 space-y-1.5"><Label>E-mail</Label><Input type="email" value={supForm.email} onChange={(e) => setSupForm((f) => ({ ...f, email: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Contrato nº</Label><Input value={supForm.contractNumber} onChange={(e) => setSupForm((f) => ({ ...f, contractNumber: e.target.value }))} placeholder="ex.: 123/2025" /></div>
+            <div className="flex items-center gap-2 pt-6">
+              <Switch id="sup-af" checked={supForm.isAF} onCheckedChange={(v) => setSupForm((f) => ({ ...f, isAF: v }))} />
+              <Label htmlFor="sup-af">Agricultura Familiar</Label>
+            </div>
+            <div className="col-span-2 flex items-center gap-2">
+              <Switch id="sup-active" checked={supForm.active} onCheckedChange={(v) => setSupForm((f) => ({ ...f, active: v }))} />
+              <Label htmlFor="sup-active">Fornecedor ativo</Label>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditSup(null)}>Cancelar</Button>
+            <Button onClick={saveSup}>Salvar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
@@ -497,6 +846,7 @@ function UsuariosTab() {
   const [editOf, setEditOf] = useState<UserRow | null>(null);
   const [editForm, setEditForm] = useState({ name: "", email: "", role: "NUTRI", password: "" });
   const [delOf, setDelOf] = useState<UserRow | null>(null);
+  const [q, setQ] = useState("");
 
   const load = async () => {
     try {
@@ -559,15 +909,21 @@ function UsuariosTab() {
   };
 
   if (!users) return <Loading />;
+  const term = q.trim().toLowerCase();
+  const shown = term ? users.filter((u) => u.name.toLowerCase().includes(term) || u.email.toLowerCase().includes(term)) : users;
   return (
     <>
-      <div className="flex gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
         <Button size="sm" onClick={() => setNewOpen(true)}><Plus className="w-3.5 h-3.5" /> Nova conta</Button>
+        <div className="relative flex-1 max-w-xs min-w-44">
+          <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nome ou email…" className="pl-8 h-9" />
+        </div>
         <span className="text-xs text-muted-foreground self-center">atribuição é organizacional: “minhas escolas” aparecem primeiro, sem travar ninguém</span>
       </div>
       <Card><CardContent className="p-0">
         <div className="divide-y text-sm">
-          {users.map((u) => {
+          {shown.map((u) => {
             const mine = assignments.filter((a) => a.userId === u.id);
             const self = me?.id === u.id;
             return (
@@ -593,6 +949,7 @@ function UsuariosTab() {
               </div>
             );
           })}
+          {shown.length === 0 && <div className="p-6 text-center text-muted-foreground text-sm">nenhum usuário encontrado</div>}
         </div>
       </CardContent></Card>
 
@@ -717,6 +1074,7 @@ function CalendarioTab() {
   const [reopenOf, setReopenOf] = useState<WeekRow | null>(null);
   const [reason, setReason] = useState("");
   const [prepareYear, setPrepareYear] = useState(false);
+  const [shiftFollowing, setShiftFollowing] = useState(false);
 
   const load = (y: number) => {
     api<{ weeks: WeekRow[] }>(`/api/weeks?year=${y}`).then((r) => setWeeks(r.weeks)).catch((e) => toast.error(e.message));
@@ -726,16 +1084,21 @@ function CalendarioTab() {
   const saveDates = async () => {
     if (!editId) return;
     try {
-      const body: Record<string, unknown> = { id: editId };
+      const body: Record<string, unknown> = { id: editId, shiftFollowing };
       if (form.startDate) body.startDate = `${form.startDate}T12:00:00`;
       if (form.closeDue) body.closeDue = `${form.closeDue}T17:00:00`;
       if (form.dispatchFrom) body.dispatchFrom = `${form.dispatchFrom}T08:00:00`;
       if (form.dispatchTo) body.dispatchTo = `${form.dispatchTo}T16:00:00`;
       if (form.deliveryDate) body.deliveryDate = `${form.deliveryDate}T07:00:00`;
       if (form.note !== undefined) body.note = form.note || null;
-      await api("/api/weeks", { method: "PATCH", body: JSON.stringify(body) });
-      toast.success("Datas atualizadas — o rótulo segue a data");
+      const r = await api<{ moved: number; deltaDays: number }>("/api/weeks", { method: "PATCH", body: JSON.stringify(body) });
+      toast.success(
+        r.moved > 0
+          ? `Datas atualizadas — ${r.moved} semanas seguintes deslocadas em ${Math.abs(r.deltaDays)} dia${Math.abs(r.deltaDays) === 1 ? "" : "s"}`
+          : "Datas atualizadas — o rótulo segue a data"
+      );
       setEditId(null);
+      setShiftFollowing(false);
       load(year);
     } catch (e) { toast.error((e as Error).message); }
   };
@@ -800,7 +1163,7 @@ function CalendarioTab() {
                   )}
                   {w.note && <span className="text-xs text-amber-700 dark:text-amber-400">{w.note}</span>}
                   <div className="ml-auto flex gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => { setEditId(w.id); setForm({ startDate: toInputDate(w.startDate), closeDue: toInputDate(w.closeDue), dispatchFrom: toInputDate(w.dispatchFrom), dispatchTo: toInputDate(w.dispatchTo), deliveryDate: toInputDate(w.deliveryDate), note: w.note ?? "" }); }}>
+                    <Button size="sm" variant="ghost" onClick={() => { setEditId(w.id); setShiftFollowing(false); setForm({ startDate: toInputDate(w.startDate), closeDue: toInputDate(w.closeDue), dispatchFrom: toInputDate(w.dispatchFrom), dispatchTo: toInputDate(w.dispatchTo), deliveryDate: toInputDate(w.deliveryDate), note: w.note ?? "" }); }}>
                       <Pencil className="w-3.5 h-3.5" />
                     </Button>
                     {w.status !== "ABERTA" && (
@@ -830,6 +1193,20 @@ function CalendarioTab() {
             <div className="space-y-1.5"><Label>Despacho até</Label><Input type="date" value={form.dispatchTo ?? ""} onChange={(e) => setForm((f) => ({ ...f, dispatchTo: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Entrega fornecedores</Label><Input type="date" value={form.deliveryDate ?? ""} onChange={(e) => setForm((f) => ({ ...f, deliveryDate: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Nota</Label><Input value={form.note ?? ""} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder="recesso, feriado…" /></div>
+          </div>
+          <div className="flex items-start gap-2 rounded-lg border bg-muted/30 px-3 py-2.5" data-cad="shift-following">
+            <Checkbox
+              id="shift-following"
+              checked={shiftFollowing}
+              onCheckedChange={(v) => setShiftFollowing(Boolean(v))}
+              className="mt-0.5"
+            />
+            <label htmlFor="shift-following" className="text-sm cursor-pointer">
+              Deslocar também as semanas seguintes deste ano
+              <span className="block text-xs text-muted-foreground">
+                No recesso, em vez de arrastar semana por semana: mude esta e todas as seguintes andam os mesmos dias.
+              </span>
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditId(null)}>Cancelar</Button>
