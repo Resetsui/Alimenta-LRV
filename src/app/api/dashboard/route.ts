@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
+import { stockLayers } from "@/lib/estoque";
 
 // Painel inicial — todas as semanas + pendências + semáforo contratos
 // ?weekId= → detalhe da semana para o calendário:
@@ -204,12 +205,32 @@ export async function GET(req: Request) {
   }));
 
   const pendencias: { kind: string; label: string; weekId?: string }[] = [];
-  for (const w of all) {
-    if (w.startDate > new Date(now.getTime() + 14 * 86400000)) continue;
+  // v0.17 — fim do N+1 das pendências: antes eram 2–3 consultas POR semana
+  // (entries distintas + count de escolas + guias pendentes, tudo dentro do
+  // loop); agora 3 consultas no total, agrupadas por semana
+  const totalSchools = await db.school.count({ where: { active: true } });
+  const horizon = new Date(now.getTime() + 14 * 86400000);
+  const inWindow = all.filter((w) => w.startDate <= horizon);
+  const openIds = inWindow.filter((w) => w.status === "ABERTA").map((w) => w.id);
+  const sentIds = inWindow.filter((w) => w.status === "ENVIADA").map((w) => w.id);
+  const entryRows = openIds.length
+    ? await db.weekEntry.groupBy({ by: ["weekId", "schoolId"], where: { weekId: { in: openIds } } })
+    : [];
+  const schoolsWithEntries = new Map<string, number>();
+  for (const r of entryRows) {
+    schoolsWithEntries.set(r.weekId, (schoolsWithEntries.get(r.weekId) ?? 0) + 1);
+  }
+  const guideRows = sentIds.length
+    ? await db.dispatchGuide.groupBy({
+        by: ["weekId"],
+        where: { weekId: { in: sentIds }, confirmedAt: null, isSupplement: false },
+        _count: { _all: true },
+      })
+    : [];
+  const pendGuides = new Map(guideRows.map((r) => [r.weekId, r._count._all]));
+  for (const w of inWindow) {
     if (w.status === "ABERTA") {
-      const entries = await db.weekEntry.findMany({ where: { weekId: w.id }, distinct: ["schoolId"] });
-      const totalSchools = await db.school.count({ where: { active: true } });
-      const faltam = totalSchools - entries.length;
+      const faltam = totalSchools - (schoolsWithEntries.get(w.id) ?? 0);
       pendencias.push({
         kind: "lancamento",
         label: w.closeDue < now
@@ -222,7 +243,7 @@ export async function GET(req: Request) {
       pendencias.push({ kind: "distribuir", label: `Semana ${fmtBR(w.startDate)} — fechada, aguardando distribuição e envio`, weekId: w.id });
     }
     if (w.status === "ENVIADA") {
-      const pend = await db.dispatchGuide.count({ where: { weekId: w.id, confirmedAt: null, isSupplement: false } });
+      const pend = pendGuides.get(w.id) ?? 0;
       if (pend > 0) {
         pendencias.push({ kind: "despacho", label: `Semana ${fmtBR(w.startDate)} — ${pend} guias a confirmar despacho`, weekId: w.id });
       }
@@ -230,21 +251,13 @@ export async function GET(req: Request) {
   }
 
   // Estoque: disponível por produto (físico − comprometido) — alerta quando ≤ 0
-  const movements = await db.stockMovement.findMany({
-    where: { product: { isStockable: true, active: true } },
-  });
-  const avail = new Map<string, number>();
-  for (const m of movements) {
-    const cur = avail.get(m.productId) ?? 0;
-    const d =
-      m.type === "INVENTARIO" || m.type === "ENTRADA" || m.type === "DEVOLUCAO" ? m.quantity :
-      m.type === "PERDA" || m.type === "BAIXA" || m.type === "DESPACHO" ? -m.quantity :
-      m.type === "RESERVA" ? -m.quantity : m.quantity;
-    avail.set(m.productId, cur + d);
-  }
+  // v0.17 — mesmo motor do Estoque CD (stockLayers): UMA implementação da
+  // verdade (o painel recalculava na mão — 2ª cópia da mesma conta, que um
+  // dia ia divergir)
   const prods = await db.product.findMany({ where: { isStockable: true, active: true } });
+  const layers = await stockLayers(prods.map((p) => p.id));
   const alerts = prods
-    .map((p) => ({ name: p.name, available: avail.get(p.id) ?? 0, unit: p.unit }))
+    .map((p) => ({ name: p.name, available: layers.get(p.id)?.available ?? 0, unit: p.unit }))
     .filter((p) => p.available <= 0)
     .sort((a, b) => a.available - b.available);
 

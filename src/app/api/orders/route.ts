@@ -28,16 +28,43 @@ export async function GET(req: Request) {
     include: { supplier: true },
     orderBy: { version: "asc" },
   });
-  const items = await db.supplierOrderItem.findMany({
-    where: { orderId: { in: orders.map((o) => o.id) } },
+  const extraOrders = await db.supplierOrder.findMany({
+    where: { weekId, isExtra: true },
+    include: { supplier: true },
+    orderBy: { generatedAt: "desc" },
   });
+
+  // v0.17 — TODOS os itens (semanais + extras) em 1 consulta, agrupados por
+  // pedido em memória (antes: itens semanais numa tacada, mas licits com 1
+  // consulta POR pedido dentro do loop — N+1 que crescia a cada fornecedor)
+  const allOrderIds = [...orders, ...extraOrders].map((o) => o.id);
+  const items = allOrderIds.length
+    ? await db.supplierOrderItem.findMany({ where: { orderId: { in: allOrderIds } } })
+    : [];
+  const itemsByOrder = new Map<string, typeof items>();
+  for (const i of items) {
+    const arr = itemsByOrder.get(i.orderId) ?? [];
+    arr.push(i);
+    itemsByOrder.set(i.orderId, arr);
+  }
   const productIds = [...new Set(items.map((i) => i.productId))];
   const schoolIds = [...new Set(items.map((i) => i.schoolId ?? ""))].filter(Boolean);
-  const products = await db.product.findMany({ where: { id: { in: productIds } } });
-  const schools = await db.school.findMany({ where: { id: { in: schoolIds } } });
+  const [products, schools, licits] = await Promise.all([
+    // (findMany com in: [] devolve [] — sem ternário, a tipagem fica limpa)
+    db.product.findMany({ where: { id: { in: productIds } } }),
+    db.school.findMany({ where: { id: { in: schoolIds } } }),
+    // v0.17 — itens licitados de TODOS os produtos de uma vez, indexados por
+    // fornecedor|produto (a mesma informação que era buscada pedido a pedido)
+    db.licitation.findMany({
+      where: { productId: { in: productIds }, active: true },
+      select: { supplierId: true, productId: true, licitName: true },
+    }),
+  ]);
 
   const prodById = new Map(products.map((p) => [p.id, p]));
   const schoolById = new Map(schools.map((s) => [s.id, s]));
+  const licitNameBy = new Map(licits.map((l) => [`${l.supplierId}|${l.productId}`, l.licitName]));
+  const licitNameOf = (supplierId: string, productId: string) => licitNameBy.get(`${supplierId}|${productId}`) ?? null;
 
   // agrupar por fornecedor, mantendo apenas a MAIOR versão (a atual; anteriores = histórico REV)
   const bySupplier = new Map<string, {
@@ -48,17 +75,13 @@ export async function GET(req: Request) {
   for (const o of orders) {
     const cur = bySupplier.get(o.supplierId);
     if (!cur || o.version > cur.version) {
-      const myItems = items.filter((i) => i.orderId === o.id);
+      const myItems = itemsByOrder.get(o.id) ?? [];
       const byProduct = new Map<string, { schoolId: string; quantity: number }[]>();
       for (const i of myItems) {
         const arr = byProduct.get(i.productId) ?? [];
         arr.push({ schoolId: i.schoolId ?? "", quantity: i.quantity });
         byProduct.set(i.productId, arr);
       }
-      const licits = await db.licitation.findMany({
-        where: { productId: { in: [...byProduct.keys()] }, supplierId: o.supplierId, active: true },
-      });
-      const licitByProduct = new Map(licits.map((l) => [l.productId, l.licitName]));
       const rows = [...byProduct.entries()]
         .map(([pid, list]) => {
           const p = prodById.get(pid);
@@ -71,7 +94,7 @@ export async function GET(req: Request) {
             }))
             .sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || a.school.localeCompare(b.school));
           return {
-            productId: pid, product: p?.name ?? "?", licitName: licitByProduct.get(pid) ?? null,
+            productId: pid, product: p?.name ?? "?", licitName: licitNameOf(o.supplierId, pid),
             unit: p?.unit ?? "un", perSchool, total: list.reduce((s, x) => s + x.quantity, 0),
           };
         })
@@ -84,29 +107,13 @@ export async function GET(req: Request) {
   }
 
   // pedidos EXTRA (fora do ciclo) — lista de itens sem matriz por escola
-  const extraOrders = await db.supplierOrder.findMany({
-    where: { weekId, isExtra: true },
-    include: { supplier: true },
-    orderBy: { generatedAt: "desc" },
-  });
-  const extraItemRows = extraOrders.length
-    ? await db.supplierOrderItem.findMany({ where: { orderId: { in: extraOrders.map((o) => o.id) } } })
-    : [];
-  const extraProductIds = [...new Set([...productIds, ...extraItemRows.map((i) => i.productId)])];
-  if (extraProductIds.length > productIds.length) {
-    for (const p of await db.product.findMany({ where: { id: { in: extraProductIds } } })) prodById.set(p.id, p);
-  }
   const extras: {
     id: string; reason: string | null; destination: string | null; generatedAt: string;
     supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
     items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number }[];
   }[] = [];
   for (const o of extraOrders) {
-    const myItems = extraItemRows.filter((i) => i.orderId === o.id);
-    const licits = await db.licitation.findMany({
-      where: { productId: { in: myItems.map((i) => i.productId) }, supplierId: o.supplierId, active: true },
-    });
-    const licitByProduct = new Map(licits.map((l) => [l.productId, l.licitName]));
+    const myItems = itemsByOrder.get(o.id) ?? [];
     extras.push({
       id: o.id, reason: o.reason, destination: o.destination, generatedAt: o.generatedAt.toISOString(),
       supplier: { id: o.supplier.id, name: o.supplier.name, isAF: o.supplier.isAF, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
@@ -114,7 +121,7 @@ export async function GET(req: Request) {
         .map((i) => ({
           productId: i.productId,
           product: prodById.get(i.productId)?.name ?? "?",
-          licitName: licitByProduct.get(i.productId) ?? null,
+          licitName: licitNameOf(o.supplierId, i.productId),
           licitCode: prodById.get(i.productId)?.licitCode ?? null,
           unit: i.unit, quantity: i.quantity,
         }))
@@ -193,15 +200,22 @@ export async function POST(req: Request) {
     where: { weekId: b.weekId, supplierId: b.supplierId },
     orderBy: { version: "desc" },
   });
-  const order = await db.supplierOrder.create({
-    data: { weekId: b.weekId, supplierId: b.supplierId, version: (last?.version ?? 0) + 1, isExtra: true, reason, destination, createdBy: me.id },
-  });
-  for (const it of wanted) {
-    const p = prods.find((x) => x.id === it.productId)!;
-    await db.supplierOrderItem.create({
-      data: { orderId: order.id, productId: it.productId, schoolId: null, quantity: it.quantity, unit: p.unit },
+  // v0.17 — pedido + itens em UMA transação com createMany (antes: 1 insert
+  // por item; uma queda no meio deixava o pedido criado SEM os itens dele)
+  const wkId = b.weekId;   // string (guard acima) — narrowing não atravessa
+  const supId = b.supplierId; // o callback da transação
+  const order = await db.$transaction(async (tx) => {
+    const created = await tx.supplierOrder.create({
+      data: { weekId: wkId, supplierId: supId, version: (last?.version ?? 0) + 1, isExtra: true, reason, destination, createdBy: me.id },
     });
-  }
+    await tx.supplierOrderItem.createMany({
+      data: wanted.map((it) => ({
+        orderId: created.id, productId: it.productId, schoolId: null, quantity: it.quantity,
+        unit: prods.find((x) => x.id === it.productId)!.unit,
+      })),
+    });
+    return created;
+  }, { timeout: 30000, maxWait: 15000 });
   await sign({
     userId: me.id, userName: me.name, action: "CREATE", entity: "pedido extra", entityId: order.id,
     detail: { fornecedor: supplier.name, itens: wanted.length, motivo: reason, destino: destination },

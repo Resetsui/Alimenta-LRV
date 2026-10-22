@@ -41,8 +41,12 @@ export const authOptions: NextAuthOptions = {
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
-        token.id = (user as { id: string }).id ?? "";
-        token.role = (user as { role: string }).role ?? "NUTRI";
+        // v0.17 — cast via unknown: o tipo do NextAuth (User | AdapterUser)
+        // não conhece os campos extras que o authorize devolve (id/role) —
+        // erro de tipo REAL que o ignoreBuildErrors escondia desde o início
+        const u = user as unknown as { id?: string; role?: string };
+        token.id = u.id ?? "";
+        token.role = u.role ?? "NUTRI";
       }
       return token;
     },

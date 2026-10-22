@@ -4,6 +4,7 @@ import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { confirmGuideStock } from "@/lib/estoque";
 import { fmtBR } from "@/lib/calendar";
+import { resolveUserNames } from "@/lib/usernames";
 
 // /api/guides — guias de despacho do CD (2 vias) + confirmação + suplemento
 export async function GET(req: Request) {
@@ -20,6 +21,9 @@ export async function GET(req: Request) {
   const products = await db.product.findMany();
   const prodById = new Map(products.map((p) => [p.id, p]));
   const schoolById = new Map(schools.map((s) => [s.id, s]));
+  // v0.17 — confirmedBy guarda o ID do usuário; o impresso mostra o NOME
+  // (antes: guias confirmadas pelo fluxo normal exibiam o ID cru em "por …")
+  const confirmers = await resolveUserNames(guides.map((g) => g.confirmedBy ?? ""));
 
   const out = guides
     .sort((a, b) => a.number - b.number)
@@ -27,7 +31,7 @@ export async function GET(req: Request) {
       id: g.id, number: g.number, school: schoolById.get(g.schoolId)?.name ?? "?",
       schoolId: g.schoolId, route: g.route, isSupplement: g.isSupplement, reason: g.reason,
       generatedAt: g.generatedAt.toISOString(), confirmedAt: g.confirmedAt?.toISOString() ?? null,
-      confirmedBy: g.confirmedBy,
+      confirmedBy: g.confirmedBy ? (confirmers.get(g.confirmedBy) ?? g.confirmedBy) : null,
       contactName: schoolById.get(g.schoolId)?.contactName ?? null,
       items: items.filter((i) => i.guideId === g.id).map((i) => ({
         productId: i.productId, product: prodById.get(i.productId)?.name ?? "?",
@@ -125,7 +129,7 @@ export async function POST(req: Request) {
         data: {
           weekId: body.weekId!, schoolId: body.schoolId!, number: (maxNum?.number ?? 0) + 1,
           isSupplement: true, reason: body.reason, route: school!.route ?? null,
-          confirmedAt: new Date(), confirmedBy: me.name,
+          confirmedAt: new Date(), confirmedBy: me.id,
         },
       });
       const valid = body.items!
@@ -138,7 +142,7 @@ export async function POST(req: Request) {
         await tx.stockMovement.createMany({
           data: valid.map((v) => ({
             productId: v.it.productId, type: "DESPACHO" as const, quantity: v.it.quantity,
-            weekId: body.weekId!, schoolId: body.schoolId!, createdBy: me.name,
+            weekId: body.weekId!, schoolId: body.schoolId!, createdBy: me.id,
             note: `Suplemento: ${body.reason}`,
           })),
         });

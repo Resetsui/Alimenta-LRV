@@ -59,19 +59,30 @@ export async function PATCH(req: Request) {
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const { id, ...rest } = b;
 
+  // v0.17 — whitelist de campos: só o que é campo de verdade da escola passa.
+  // (A tela de edição mandava o objeto inteiro — com usage — e salvar dava
+  // erro 500 desde a v0.14: o mesmo bug do produto, corrigido na v0.16, que
+  // nas escolas tinha ficado.)
+  const ALLOWED = ["name", "phase", "route", "isProduction", "studentsPartial", "studentsIntegral", "mealsPerDay", "contactName", "contactPhone", "cookEmails", "active"] as const;
+  const clean: Record<string, unknown> = {};
+  for (const k of ALLOWED) if (rest[k] !== undefined) clean[k] = rest[k];
+  if (Object.keys(clean).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
+  if (typeof clean.name === "string") clean.name = clean.name.trim();
+  if (clean.name === "") return NextResponse.json({ error: "Nome da escola obrigatório" }, { status: 422 });
+
   // total de alunos acompanha parcial + integral (nunca fica defasado)
-  if (rest.studentsPartial !== undefined || rest.studentsIntegral !== undefined) {
+  if (clean.studentsPartial !== undefined || clean.studentsIntegral !== undefined) {
     const current = await db.school.findUnique({ where: { id }, select: { studentsPartial: true, studentsIntegral: true } });
     if (current) {
-      const partial = rest.studentsPartial !== undefined ? Math.max(0, Number(rest.studentsPartial) || 0) : current.studentsPartial;
-      const integral = rest.studentsIntegral !== undefined ? Math.max(0, Number(rest.studentsIntegral) || 0) : current.studentsIntegral;
-      rest.totalStudents = partial + integral;
+      const partial = clean.studentsPartial !== undefined ? Math.max(0, Number(clean.studentsPartial) || 0) : current.studentsPartial;
+      const integral = clean.studentsIntegral !== undefined ? Math.max(0, Number(clean.studentsIntegral) || 0) : current.studentsIntegral;
+      clean.totalStudents = partial + integral;
     }
   }
-  if (rest.phase === "PRODUCAO") rest.isProduction = true;
+  if (clean.phase === "PRODUCAO") clean.isProduction = true;
 
-  const s = await db.school.update({ where: { id }, data: rest as never });
-  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "escola", entityId: id, detail: { ...rest } });
+  const s = await db.school.update({ where: { id }, data: clean as never });
+  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "escola", entityId: id, detail: { ...clean } });
   return NextResponse.json({ ok: true, active: s.active });
 }
 

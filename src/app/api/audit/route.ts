@@ -25,12 +25,15 @@ export async function GET(req: Request) {
   if (action) where.action = action;
   if (user) where.userName = user;
   if (entity) where.entity = entity;
+  // v0.17 — busca case-INsensitive: no Postgres, contains sem mode só acha
+  // o texto com a MESMA caixa ("fechar" não achava "FECHAR")
   if (q) {
+    const has = { contains: q, mode: "insensitive" } as const;
     where.OR = [
-      { userName: { contains: q } },
-      { entity: { contains: q } },
-      { detail: { contains: q } },
-      { reason: { contains: q } },
+      { userName: has },
+      { entity: has },
+      { detail: has },
+      { reason: has },
     ];
   }
 

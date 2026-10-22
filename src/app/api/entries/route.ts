@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { stockLayers } from "@/lib/estoque";
 import { sign } from "@/lib/audit";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
+import { resolveUserNames } from "@/lib/usernames";
 
 // /api/entries — o lançamento (digitação contínua) e a grade de conferência
 // GET ?weekId[&schoolId][&matrix=1]
@@ -75,6 +76,9 @@ export async function GET(req: Request) {
   if (matrix) {
     // grade: todas as escolas lado a lado — 1ª e 2ª digitação + estado da conferência
     const schools = await db.school.findMany({ where: { active: true }, orderBy: { name: "asc" } });
+    // v0.17 — checkedBy guarda o ID do usuário; nome resolvido em 1 consulta
+    // (linhas antigas com nome passam direto — resolução tolerante)
+    const checkers = await resolveUserNames(weekEntries.map((e) => e.checkedBy ?? ""));
     const cells: Record<string, Record<string, number>> = {};
     const cells2: Record<string, Record<string, number>> = {};
     const checkMeta: Record<string, { checkedAt: string | null; checkedBy: string | null }> = {};
@@ -86,7 +90,7 @@ export async function GET(req: Request) {
       }
       const m = checkMeta[e.schoolId];
       if (e.checkedAt && (!m.checkedAt || e.checkedAt > new Date(m.checkedAt))) {
-        checkMeta[e.schoolId] = { checkedAt: e.checkedAt.toISOString(), checkedBy: e.checkedBy };
+        checkMeta[e.schoolId] = { checkedAt: e.checkedAt.toISOString(), checkedBy: e.checkedBy ? (checkers.get(e.checkedBy) ?? e.checkedBy) : null };
       }
     }
     return NextResponse.json({
@@ -97,10 +101,13 @@ export async function GET(req: Request) {
 
   if (schoolId) {
     const mine = weekEntries.filter((e) => e.schoolId === schoolId);
+    // v0.17 — quem digitou: createdBy guarda o ID (padrão do seed); nomes
+    // resolvidos em UMA consulta — antes era 1 findUnique por item (N+1) e o
+    // app gravava NOME, então a busca por ID exibia "?" (o bug provado)
+    const who = await resolveUserNames(mine.map((e) => e.createdBy));
     const entries: Record<string, { quantity: number; createdBy: string }> = {};
     for (const e of mine) {
-      const u = await db.user.findUnique({ where: { id: e.createdBy } });
-      entries[e.productId] = { quantity: e.quantity, createdBy: u?.name ?? "?" };
+      entries[e.productId] = { quantity: e.quantity, createdBy: who.get(e.createdBy) ?? e.createdBy };
     }
     const school = await db.school.findUnique({ where: { id: schoolId } });
     return NextResponse.json({
@@ -124,15 +131,19 @@ export async function POST(req: Request) {
 
   // ── 2ª digitação cega: entrega de UMA escola inteira ────────────────────────
   if (body.action === "check" && body.weekId && body.schoolId && body.values) {
-    const week = await db.week.findUnique({ where: { id: body.weekId } });
+    // locais com tipo fechado (string) — o narrowing do guard não atravessa
+    // os callbacks da transação
+    const wkId = body.weekId;
+    const scId = body.schoolId;
+    const week = await db.week.findUnique({ where: { id: wkId } });
     if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
     if (week.status !== "ABERTA") {
       return NextResponse.json({ error: "Semana fechada — a conferência cega só acontece com a semana aberta" }, { status: 409 });
     }
-    const school = await db.school.findUnique({ where: { id: body.schoolId } });
+    const school = await db.school.findUnique({ where: { id: scId } });
     if (!school) return NextResponse.json({ error: "Escola inexistente" }, { status: 404 });
 
-    const rows = await db.weekEntry.findMany({ where: { weekId: body.weekId, schoolId: body.schoolId } });
+    const rows = await db.weekEntry.findMany({ where: { weekId: wkId, schoolId: scId } });
     const byProduct = new Map(rows.map((r) => [r.productId, r]));
     const now = new Date();
     const typed = Object.entries(body.values).filter(([, v]) => Number.isFinite(v) && v > 0) as [string, number][];
@@ -153,47 +164,55 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Produto inexistente na conferência" }, { status: 422 });
       }
 
-      // itens digitados que NÃO existem na 1ª digitação → cria com quantity 0 (divergência "só na 2ª")
-      for (const [pid, v] of typed) {
-        if (!byProduct.has(pid)) {
-          const created = await db.weekEntry.create({
-            data: {
-              weekId: body.weekId, schoolId: body.schoolId, productId: pid,
-              quantity: 0, quantity2: v, checkedBy: me.name, checkedAt: now, createdBy: me.name,
-            },
+      const typedIds = new Set(typed.map(([pid]) => pid));
+      const toCreate = typed.filter(([pid]) => !byProduct.has(pid));
+      const toUpdate = typed.filter(([pid]) => byProduct.has(pid));
+      // itens da 1ª digitação que ficaram de fora da 2ª → volta a "não conferido"
+      const resetIds = rows.filter((r) => !typedIds.has(r.productId) && r.quantity > 0).map((r) => r.id);
+      const deleteIds = rows.filter((r) => !typedIds.has(r.productId) && r.quantity === 0).map((r) => r.id);
+
+      // v0.17 — a conferência inteira em UMA transação: criações em 1 lote,
+      // resets/limpezas em massa e updates juntos — ou tudo muda, ou nada muda
+      // (antes cada gravação era um comando isolado; uma queda no meio deixava
+      // a conferência PELA METADE)
+      await db.$transaction(async (tx) => {
+        if (toCreate.length > 0) {
+          await tx.weekEntry.createMany({
+            data: toCreate.map(([pid, v]) => ({
+              weekId: wkId, schoolId: scId, productId: pid,
+              quantity: 0, quantity2: v, checkedBy: me.id, checkedAt: now, createdBy: me.id,
+            })),
           });
-          byProduct.set(pid, created);
         }
-      }
-      // resultado por item
+        await Promise.all(toUpdate.map(([pid, v]) =>
+          tx.weekEntry.update({ where: { id: byProduct.get(pid)!.id }, data: { quantity2: v, checkedBy: me.id, checkedAt: now } }),
+        ));
+        if (resetIds.length > 0) {
+          await tx.weekEntry.updateMany({ where: { id: { in: resetIds } }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
+        }
+        if (deleteIds.length > 0) {
+          await tx.weekEntry.deleteMany({ where: { id: { in: deleteIds } } });
+        }
+      }, { timeout: 30000, maxWait: 15000 });
+
+      // resultado por item (pelos valores que já temos — sem reler o banco)
       const conferidos: { productId: string; name: string }[] = [];
       const divergentes: { productId: string; name: string; unit: string; q1: number; q2: number }[] = [];
       for (const [pid, v] of typed) {
-        const row = byProduct.get(pid)!;
-        if (Math.abs(row.quantity - v) < 0.001) {
+        const q1 = byProduct.get(pid)?.quantity ?? 0; // digitado só na 2ª → q1 = 0
+        if (Math.abs(q1 - v) < 0.001) {
           conferidos.push({ productId: pid, name: prodName(pid) });
-          await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: v, checkedBy: me.name, checkedAt: now } });
         } else {
-          divergentes.push({ productId: pid, name: prodName(pid), unit: prodUnit(pid), q1: row.quantity, q2: v });
-          await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: v, checkedBy: me.name, checkedAt: now } });
+          divergentes.push({ productId: pid, name: prodName(pid), unit: prodUnit(pid), q1, q2: v });
         }
       }
-      // itens da 1ª digitação que ficaram de fora da 2ª → volta a "não conferido"
-      const typedIds = new Set(typed.map(([pid]) => pid));
-      const faltaram: { productId: string; name: string; unit: string; q1: number }[] = [];
-      for (const row of rows) {
-        if (!typedIds.has(row.productId) && row.quantity > 0) {
-          faltaram.push({ productId: row.productId, name: prodName(row.productId), unit: prodUnit(row.productId), q1: row.quantity });
-          await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
-        } else if (!typedIds.has(row.productId) && row.quantity === 0) {
-          // resíduo de conferência antiga sem valor → limpa
-          await db.weekEntry.delete({ where: { id: row.id } }).catch(() => void 0);
-        }
-      }
+      const faltaram: { productId: string; name: string; unit: string; q1: number }[] = rows
+        .filter((r) => !typedIds.has(r.productId) && r.quantity > 0)
+        .map((r) => ({ productId: r.productId, name: prodName(r.productId), unit: prodUnit(r.productId), q1: r.quantity }));
 
       await sign({
         userId: me.id, userName: me.name, action: "CONFERIR", entity: "lancamento",
-        entityId: `${body.weekId}:${body.schoolId}`,
+        entityId: `${wkId}:${scId}`,
         detail: { escola: school.name, conferidos: conferidos.length, divergentes: divergentes.length, faltaram: faltaram.length },
       });
       return NextResponse.json({ ok: true, conferidos: conferidos.length, divergentes, faltaram });
@@ -202,21 +221,22 @@ export async function POST(req: Request) {
     // nada digitado (v0.6.1): zera a conferência da escola, mas NUNCA devolve
     // "tudo certo" — todo item da 1ª digitação volta como "não digitado na 2ª",
     // senão a tela mostra "Tudo confere" para uma conferência que não houve
-    const faltaramVazios: { productId: string; name: string; unit: string; q1: number }[] = [];
-    for (const row of rows) {
-      if (row.quantity > 0) {
-        faltaramVazios.push({
-          productId: row.productId, name: prodName(row.productId), unit: prodUnit(row.productId), q1: row.quantity,
-        });
-        await db.weekEntry.update({ where: { id: row.id }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
-      } else {
-        // resíduo de conferência antiga sem valor → limpa
-        await db.weekEntry.delete({ where: { id: row.id } }).catch(() => void 0);
+    const resetIdsVazio = rows.filter((r) => r.quantity > 0).map((r) => r.id);
+    const deleteIdsVazio = rows.filter((r) => r.quantity === 0).map((r) => r.id);
+    await db.$transaction(async (tx) => {
+      if (resetIdsVazio.length > 0) {
+        await tx.weekEntry.updateMany({ where: { id: { in: resetIdsVazio } }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
       }
-    }
+      if (deleteIdsVazio.length > 0) {
+        await tx.weekEntry.deleteMany({ where: { id: { in: deleteIdsVazio } } });
+      }
+    });
+    const faltaramVazios: { productId: string; name: string; unit: string; q1: number }[] = rows
+      .filter((r) => r.quantity > 0)
+      .map((r) => ({ productId: r.productId, name: prodName(r.productId), unit: prodUnit(r.productId), q1: r.quantity }));
     await sign({
       userId: me.id, userName: me.name, action: "CONFERIR", entity: "lancamento",
-      entityId: `${body.weekId}:${body.schoolId}`,
+      entityId: `${wkId}:${scId}`,
       detail: { escola: school.name, conferidos: 0, divergentes: 0, faltaram: faltaramVazios.length, vazio: true },
     });
     return NextResponse.json({ ok: true, conferidos: 0, divergentes: [], faltaram: faltaramVazios });
@@ -233,26 +253,38 @@ export async function POST(req: Request) {
     if (!school) return NextResponse.json({ error: "Escola inexistente" }, { status: 404 });
 
     const now = new Date();
-    let applied = 0;
-    let removed = 0;
-    for (const f of body.fixes) {
-      const final = Number(f.final);
-      if (!Number.isFinite(final) || final < 0) continue;
-      const row = await db.weekEntry.findUnique({
-        where: { weekId_schoolId_productId: { weekId: body.weekId, schoolId: body.schoolId, productId: f.productId } },
-      });
+    // v0.17 — resolução em UMA transação: leitura em lote (1 consulta em vez
+    // de 1 por item) + exclusões em massa + updates juntos
+    const validFixes = body.fixes
+      .map((f) => ({ productId: String(f.productId), final: Number(f.final) }))
+      .filter((f) => Number.isFinite(f.final) && f.final >= 0);
+    const fixRows = validFixes.length
+      ? await db.weekEntry.findMany({
+          where: { weekId: body.weekId, schoolId: body.schoolId, productId: { in: validFixes.map((f) => f.productId) } },
+        })
+      : [];
+    const fixByProduct = new Map(fixRows.map((r) => [r.productId, r]));
+    const delIds: string[] = [];
+    const updFixes: { id: string; final: number }[] = [];
+    for (const f of validFixes) {
+      const row = fixByProduct.get(f.productId);
       if (!row) continue;
-      if (final === 0) {
-        await db.weekEntry.delete({ where: { id: row.id } });
-        removed++;
-      } else {
-        await db.weekEntry.update({
-          where: { id: row.id },
-          data: { quantity: final, quantity2: final, updatedBy: me.name, checkedBy: me.name, checkedAt: now },
-        });
-        applied++;
-      }
+      if (f.final === 0) delIds.push(row.id);
+      else updFixes.push({ id: row.id, final: f.final });
     }
+    await db.$transaction(async (tx) => {
+      if (delIds.length > 0) {
+        await tx.weekEntry.deleteMany({ where: { id: { in: delIds } } });
+      }
+      await Promise.all(updFixes.map((u) =>
+        tx.weekEntry.update({
+          where: { id: u.id },
+          data: { quantity: u.final, quantity2: u.final, updatedBy: me.id, checkedBy: me.id, checkedAt: now },
+        }),
+      ));
+    }, { timeout: 30000, maxWait: 15000 });
+    const applied = updFixes.length;
+    const removed = delIds.length;
     await sign({
       userId: me.id, userName: me.name, action: "RESOLVER_CONFERENCIA", entity: "lancamento",
       entityId: `${body.weekId}:${body.schoolId}`,
@@ -286,13 +318,13 @@ export async function POST(req: Request) {
     await db.weekEntry.update({
       where: { id: existing.id },
       data: {
-        quantity: q, updatedBy: me.name,
+        quantity: q, updatedBy: me.id,
         ...(existing.quantity !== q ? { quantity2: null, checkedBy: null, checkedAt: null } : {}),
       },
     });
   } else {
     await db.weekEntry.create({
-      data: { weekId: body.weekId, schoolId: body.schoolId, productId: body.productId, quantity: q, createdBy: me.name },
+      data: { weekId: body.weekId, schoolId: body.schoolId, productId: body.productId, quantity: q, createdBy: me.id },
     });
   }
   return NextResponse.json({ ok: true, quantity: q });

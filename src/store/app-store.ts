@@ -62,7 +62,15 @@ export async function api<T = unknown>(url: string, init?: RequestInit): Promise
     throw new Error("Não autenticado");
   }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data?.error ?? `Erro ${res.status}`);
+  if (!res.ok) {
+    // v0.17 — status e corpo vêm grudados no erro: telas que precisam reagir
+    // a um caso específico (ex.: INVENTARIO_DUP → abrir a confirmação "lançar
+    // mesmo assim?") leem err.status / err.data sem enxugar mensagem
+    const err = new Error(data?.error ?? `Erro ${res.status}`) as Error & { status?: number; data?: unknown };
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data as T;
 }
 

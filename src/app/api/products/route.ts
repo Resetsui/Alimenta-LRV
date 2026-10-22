@@ -59,6 +59,14 @@ export async function POST(req: Request) {
   const unit = String(b?.unit ?? "").trim();
   const category = String(b?.category ?? "").trim();
   if (!name || !unit || !category) return NextResponse.json({ error: "name, unit, category obrigatórios" }, { status: 422 });
+  // v0.17 — nome repetido na MESMA categoria não passa (era erro de cadastro
+  // silencioso: 2 linhas iguais na grade de lançamento, uma sem história)
+  const dup = await db.product.findFirst({
+    where: { name: { equals: name, mode: "insensitive" }, category },
+  });
+  if (dup) {
+    return NextResponse.json({ error: `Já existe "${dup.name}" nesta categoria (${category}) — nome repetido geraria 2 linhas na grade` }, { status: 409 });
+  }
   // nasce no FIM da própria categoria (a ordem dentro dela é a que vale)
   const last = await db.product.findFirst({
     where: { category }, orderBy: { adminOrder: "desc" }, select: { adminOrder: true },
@@ -148,12 +156,14 @@ export async function PATCH(req: Request) {
   const ALLOWED = ["name", "unit", "category", "origin", "isStockable", "adminOrder", "approvedBrand", "licitCode", "price", "price2", "active"] as const;
   const clean: Record<string, unknown> = {};
   for (const k of ALLOWED) if (rest[k] !== undefined) clean[k] = rest[k];
-  if (Object.keys(clean).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
 
   // reordenar (setinha ↑/↓ da linha): troca com o vizinho DA MESMA categoria.
   // Normaliza a sequência da categoria antes (0..n-1) — cura empates de
   // adminOrder (produtos antigos criados com 0) e garante que o swap sempre
   // muda a ordem de verdade.
+  // v0.17 — este bloco vem ANTES do "nada para atualizar": a setinha manda
+  // { id, move } e nada além do id (o check no lugar antigo devolvia 422 —
+  // as setinhas de produto estavam quebradas desde a v0.16 sem ninguém notar)
   if (b.move === "up" || b.move === "down") {
     const prod = await db.product.findUnique({ where: { id } });
     if (!prod) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
@@ -171,15 +181,35 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  // troca de categoria → produto vai para o fim da categoria nova
-  if (typeof clean.category === "string" && clean.category) {
-    const current = await db.product.findUnique({ where: { id }, select: { category: true } });
-    if (current && current.category !== clean.category) {
-      const last = await db.product.findFirst({
-        where: { category: clean.category }, orderBy: { adminOrder: "desc" }, select: { adminOrder: true },
-      });
-      clean.adminOrder = (last?.adminOrder ?? -1) + 1;
+  if (Object.keys(clean).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
+  if (typeof clean.name === "string") clean.name = clean.name.trim();
+  if (typeof clean.category === "string") clean.category = clean.category.trim();
+  if (clean.name === "") return NextResponse.json({ error: "Nome obrigatório" }, { status: 422 });
+  if (clean.category === "") return NextResponse.json({ error: "Categoria obrigatória" }, { status: 422 });
+
+  const current = await db.product.findUnique({ where: { id }, select: { name: true, category: true } });
+  if (!current) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
+
+  // v0.17 — duplicidade ao EDITAR: mesmo nome na mesma categoria (ignorando o
+  // próprio produto) também é recusado — trocar de categoria com nome repetido
+  // caía no mesmo erro silencioso do POST
+  if (clean.name !== undefined || clean.category !== undefined) {
+    const name = (clean.name as string) || current.name;
+    const category = (clean.category as string) || current.category;
+    const dup = await db.product.findFirst({
+      where: { id: { not: id }, name: { equals: name, mode: "insensitive" }, category },
+    });
+    if (dup) {
+      return NextResponse.json({ error: `Já existe "${dup.name}" nesta categoria (${category}) — nome repetido geraria 2 linhas na grade` }, { status: 409 });
     }
+  }
+
+  // troca de categoria → produto vai para o fim da categoria nova
+  if (typeof clean.category === "string" && clean.category && current.category !== clean.category) {
+    const last = await db.product.findFirst({
+      where: { category: clean.category }, orderBy: { adminOrder: "desc" }, select: { adminOrder: true },
+    });
+    clean.adminOrder = (last?.adminOrder ?? -1) + 1;
   }
 
   if (clean.price2 === "") clean.price2 = null;

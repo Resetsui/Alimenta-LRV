@@ -257,7 +257,24 @@ function EscolasTab() {
         await api("/api/schools", { method: "POST", body: JSON.stringify(form) });
         toast.success("Escola criada");
       } else {
-        await api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: edit.id, ...form }) });
+        // v0.17 — payload limpo: só os campos do formulário. (A tela mandava o
+        // objeto inteiro — com usage — e salvar dava erro 500 desde a v0.14.)
+        await api("/api/schools", {
+          method: "PATCH",
+          body: JSON.stringify({
+            id: edit.id,
+            name: form.name?.trim(),
+            phase: form.phase ?? "REGULAR",
+            route: form.route || null,
+            isProduction: form.isProduction ?? false,
+            studentsPartial: Number(form.studentsPartial ?? 0) || 0,
+            studentsIntegral: Number(form.studentsIntegral ?? 0) || 0,
+            mealsPerDay: Number(form.mealsPerDay ?? 0) || 0,
+            contactName: form.contactName?.trim() || null,
+            contactPhone: form.contactPhone?.trim() || null,
+            cookEmails: form.cookEmails?.trim() || null,
+          }),
+        });
         toast.success("Escola atualizada");
       }
       setEdit(null);

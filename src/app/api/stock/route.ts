@@ -4,6 +4,7 @@ import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { stockLayers } from "@/lib/estoque";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
+import { resolveUserNames } from "@/lib/usernames";
 
 // /api/stock — estoque do CD (4 camadas) + movimentos + lançamentos do estocista
 // v0.16 — produto estocável INATIVO continua aparecendo ENQUANTO tiver saldo
@@ -24,6 +25,10 @@ export async function GET() {
     orderBy: { createdAt: "desc" },
     take: 120,
   });
+  // v0.17 — createdBy guarda o ID do usuário (padrão do seed e dos motores);
+  // nome resolvido em 1 consulta — antes as RESERVAS mostravam o ID cru na
+  // coluna "por" (o motor gravava id, o lançamento manual gravava nome)
+  const who = await resolveUserNames(movements.map((m) => m.createdBy));
   const prodsById = new Map(products.map((p) => [p.id, p]));
   const movs = [] as { id: string; type: string; quantity: number; note: string | null; nf: string | null; createdAt: string; product: string; unit: string; by: string }[];
   for (const m of movements) {
@@ -31,7 +36,7 @@ export async function GET() {
     if (!p) continue;
     movs.push({
       id: m.id, type: m.type, quantity: m.quantity, note: m.note, nf: m.nf,
-      createdAt: m.createdAt.toISOString(), product: p.name, unit: p.unit, by: m.createdBy,
+      createdAt: m.createdAt.toISOString(), product: p.name, unit: p.unit, by: who.get(m.createdBy) ?? m.createdBy,
     });
   }
 
@@ -59,7 +64,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Somente Adm ou estoquista" }, { status: 403 });
   }
 
-  const body = await req.json() as { productId: string; type: string; quantity: number; note?: string; nf?: string };
+  const body = await req.json() as { productId: string; type: string; quantity: number; note?: string; nf?: string; force?: boolean };
   const TYPES = ["INVENTARIO", "ENTRADA", "PERDA", "BAIXA", "DEVOLUCAO"];
   if (!body?.productId || !TYPES.includes(body.type)) {
     return NextResponse.json({ error: "productId e type (INVENTARIO|ENTRADA|PERDA|BAIXA|DEVOLUCAO) obrigatórios" }, { status: 400 });
@@ -69,8 +74,28 @@ export async function POST(req: Request) {
   const prod = await db.product.findUnique({ where: { id: body.productId } });
   if (!prod?.isStockable) return NextResponse.json({ error: "Produto não é estocável" }, { status: 422 });
 
+  // v0.17 — inventário repetido em menos de 24h: o sistema DEVOLVE antes de
+  // gravar (2ª contagem por engano dobrava o físico — o erro clássico). A UI
+  // mostra a confirmação e reenvia com force: true se for contagem nova.
+  if (body.type === "INVENTARIO" && body.force !== true) {
+    const since = new Date(Date.now() - 24 * 3600 * 1000);
+    const lastInv = await db.stockMovement.findFirst({
+      where: { productId: body.productId, type: "INVENTARIO", createdAt: { gte: since } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (lastInv) {
+      const quando = lastInv.createdAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })
+        + " " + lastInv.createdAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      return NextResponse.json({
+        error: `Já existe inventário deste produto nas últimas 24h (${quando} — ${lastInv.quantity} ${prod.unit}). Inventário SOMA ao estoque físico.`,
+        code: "INVENTARIO_DUP",
+        last: { at: lastInv.createdAt.toISOString(), quantity: lastInv.quantity, unit: prod.unit },
+      }, { status: 409 });
+    }
+  }
+
   await db.stockMovement.create({
-    data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.name },
+    data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
   });
   await sign({
     userId: me.id, userName: me.name, action: "ESTOQUE", entity: "produto", entityId: body.productId,

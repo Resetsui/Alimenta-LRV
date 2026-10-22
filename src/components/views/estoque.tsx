@@ -13,6 +13,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AlertTriangle, Boxes, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search } from "lucide-react";
 
 interface StockRow {
@@ -39,6 +42,9 @@ export function EstoqueView() {
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [soPendentes, setSoPendentes] = useState(false);
+  // v0.17 — inventário duplicado (<24h): o servidor devolve 409 e a tela
+  // pergunta antes de somar de novo (2ª contagem por engano dobrava o físico)
+  const [dup, setDup] = useState<{ product: string; at: string; quantity: number; unit: string } | null>(null);
 
   const load = async () => {
     try { setData(await api("/api/stock")); }
@@ -58,15 +64,44 @@ export function EstoqueView() {
     if (!(q > 0)) return toast.error("Quantidade inválida");
     setBusy(true);
     try {
-      await api("/api/stock", {
-        method: "POST",
-        body: JSON.stringify({ productId: form.productId, type: dlg, quantity: q, nf: form.nf || undefined, note: form.note || undefined }),
-      });
+      await postMovement(false);
       toast.success(`${TYPE_LABEL[dlg]} registrado`);
       setDlg(null);
       load();
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+    } catch (e) {
+      const err = e as Error & { data?: { code?: string; last?: { at: string; quantity: number; unit: string } } };
+      if (err.data?.code === "INVENTARIO_DUP" && err.data.last) {
+        setDup({
+          product: data?.products.find((p) => p.id === form.productId)?.name ?? "produto",
+          at: err.data.last.at, quantity: err.data.last.quantity, unit: err.data.last.unit,
+        });
+        return; // diálogo aberto esperando a decisão
+      }
+      toast.error((e as Error).message);
+    } finally { setBusy(false); }
   };
+
+  // reenvio com force — o usuário confirmou que é contagem nova de verdade
+  const confirmDup = async () => {
+    if (!dlg) return;
+    setBusy(true);
+    try {
+      await postMovement(true);
+      toast.success(`${TYPE_LABEL[dlg]} registrado`);
+      setDup(null);
+      setDlg(null);
+      load();
+    } catch (e) {
+      setDup(null);
+      toast.error((e as Error).message);
+    } finally { setBusy(false); }
+  };
+
+  const postMovement = (force: boolean) =>
+    api("/api/stock", {
+      method: "POST",
+      body: JSON.stringify({ productId: form.productId, type: dlg, quantity: Number(form.quantity), nf: form.nf || undefined, note: form.note || undefined, force: force || undefined }),
+    });
 
   if (!data) {
     return <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>;
@@ -222,7 +257,7 @@ export function EstoqueView() {
             </DialogTitle>
             <DialogDescription>
               {dlg === "INVENTARIO"
-                ? "Lançamento da contagem física (soma ao estoque)."
+                ? "Contagem física — SOMA ao estoque (se já contou este produto nas últimas 24h, o sistema pede confirmação antes)."
                 : dlg === "ENTRADA"
                 ? "Sobe o físico. Sinalize o recebimento no sistema de contratos — aqui é o espelho."
                 : "Baixa/devolve o físico do CD."}
@@ -272,6 +307,32 @@ export function EstoqueView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!dup} onOpenChange={(o) => !o && setDup(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Já existe inventário nas últimas 24h</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div>
+                {dup && (
+                  <>
+                    <b>{dup.product}</b> já teve inventário em{" "}
+                    {new Date(dup.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}{" "}
+                    — {dup.quantity} {dup.unit}. Inventário <b>soma</b> ao estoque físico: lançar de novo só se
+                    esta contagem é nova de verdade (contar 2× por engano dobra o saldo).
+                  </>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setDup(null)}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDup} disabled={busy}>
+              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Lançar mesmo assim"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

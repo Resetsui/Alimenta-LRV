@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.16
+# LRV Alimenta · v0.17
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,57 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.17 (patch — no Codespace, ~3 min + deploy)
+
+> **Versão de acabamento** — 2 correções de bugs reais (edição de escola e o
+> "quem digitou ?"), conferência cega e pedido extra em transação, e uma leva
+> de melhorias de consistência que a 2ª leitura completa do sistema apontou.
+
+**O que mudou, em resumo:**
+
+- **Corrigido: editar escola dava erro 500** desde a v0.14 (o mesmo bug do
+  produto que a v0.16 corrigiu — nas escolas tinha ficado). Agora o lápis
+  salva normal.
+- **"Quem digitou" volta a aparecer** — o lançamento gravava o nome onde a
+  leitura esperava o ID, e exibia "?" para itens digitados pelo app. Padronizado:
+  autoria (quem digitou / conferiu / confirmou despacho) guarda o ID e a tela
+  mostra o nome — inclusive nas guias impressas ("por …") e na coluna "por" do
+  Estoque, onde as reservas mostravam um código ilegível.
+- **2ª digitação (conferência cega) e resolução de divergências em transação** —
+  a conferência inteira de uma escola entra de uma vez (ou tudo muda, ou nada
+  muda); antes cada item era um comando isolado.
+- **Pedido extra em transação** — pedido + todos os itens de uma vez (antes,
+  uma queda no meio deixava o pedido criado sem os itens).
+- **Inventário duplicado pede confirmação** — lançar inventário de um produto
+  que já teve inventário nas últimas 24h faz o sistema perguntar antes
+  (inventário SOMA ao físico; contar 2× por engano dobrava o saldo). É só
+  confirmar se for contagem nova de verdade.
+- **Produto com nome repetido na mesma categoria é recusado** (criar e editar)
+  — antes nasciam 2 linhas iguais na grade, uma sem história.
+- **Auditoria: busca ignora maiúsculas/minúsculas** ("fechar" agora acha
+  "FECHAR").
+- **Debaixo do capô**: painel e pedidos com menos consultas ao banco (fim dos
+  N+1), painel usando o MESMO motor de saldo do Estoque (1 implementação da
+  verdade), e o build do sistema voltou a quebrar quando há erro de tipo
+  (a válvula que estava aberta fechou — erros de tipo não passam mais
+  despercebidos).
+- **Corrigido de carona**: as setinhas de reordenar PRODUTO dentro da categoria
+  estavam quebradas desde a v0.16 (devolviam "nada para atualizar" sem tocar na
+  tela) — voltaram a funcionar.
+
+1. Faça upload do `lrv-alimenta-patch-v0.17.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.17.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.17: edição de escola ok, autoria padronizada, conferência/resolução/pedido extra em transação, inventário com confirmação, produto duplicado bloqueado, busca da auditoria insensível a caixa" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
 
 ---
 
