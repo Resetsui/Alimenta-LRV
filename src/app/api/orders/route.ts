@@ -152,6 +152,8 @@ export async function POST(req: Request) {
   if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
   const supplier = await db.supplier.findUnique({ where: { id: b.supplierId } });
   if (!supplier) return NextResponse.json({ error: "Fornecedor inexistente" }, { status: 404 });
+  // v0.16 — fornecedor inativado (com histórico) não recebe pedido novo
+  if (!supplier.active) return NextResponse.json({ error: "Fornecedor inativo — reative antes de pedir extra" }, { status: 422 });
 
   const reason = String(b.reason ?? "").trim();
   if (reason.length < 3) return NextResponse.json({ error: "Descreva o motivo (mínimo 3 letras)" }, { status: 422 });

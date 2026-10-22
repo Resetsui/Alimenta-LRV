@@ -55,6 +55,12 @@ export async function api<T = unknown>(url: string, init?: RequestInit): Promise
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
+  // v0.16 — sessão inválida (expirou ou a conta foi desativada): volta para o
+  // login em vez de ficar mostrando erro em cada tela
+  if (res.status === 401 && typeof window !== "undefined") {
+    window.location.assign("/?sessao=expirada");
+    throw new Error("Não autenticado");
+  }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data?.error ?? `Erro ${res.status}`);
   return data as T;

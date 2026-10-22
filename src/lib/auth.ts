@@ -58,13 +58,29 @@ export const authOptions: NextAuthOptions = {
   secret: process.env.NEXTAUTH_SECRET,
 };
 
-// Helper para APIs: exige sessão; retorna null se não autenticado
+// Helper para APIs: exige sessão; retorna null se não autenticado.
+// v0.16 — o JWT dura 8h, mas a conta pode ter sido DESATIVADA ou EXCLUÍDA
+// desde o login (ou trocado de papel). Antes o token mandava: quem foi
+// desativado continuava usando o sistema até o token expirar. Agora cada
+// chamada confere a conta no banco (1 consulta) e usa o papel ATUAL —
+// desativou, saiu na hora; promoveu, valeu na hora (sem re-login).
 export async function requireSession(): Promise<{ id: string; name: string; role: string } | null> {
   const { getServerSession } = await import("next-auth");
   const session = await getServerSession(authOptions);
   const u = session?.user as { id?: string; name?: string; role?: string } | undefined;
   if (!u?.id) return null;
-  return { id: u.id, name: u.name ?? "", role: u.role ?? "NUTRI" };
+  try {
+    const user = await db.user.findUnique({
+      where: { id: u.id },
+      select: { name: true, role: true, active: true },
+    });
+    if (!user || !user.active) return null;
+    return { id: u.id, name: user.name, role: user.role };
+  } catch {
+    // banco indisponível neste instante: mantém o que o token diz — o erro
+    // de verdade vai aparecer na consulta da rota em si
+    return { id: u.id, name: u.name ?? "", role: u.role ?? "NUTRI" };
+  }
 }
 
 export function isAdmin(u: { role: string } | null): boolean {

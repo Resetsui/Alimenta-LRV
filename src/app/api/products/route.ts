@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
-import { orderedCategories, catRankFn } from "@/lib/cat-order";
+import { orderedCategories, catRankFn, CAT_ORDER_KEY } from "@/lib/cat-order";
 
 // /api/products — catálogo (produto × item de licitação separados — junção, não posição)
 // A ordem que importa tem DOIS níveis, e o Cadastros mostra exatamente o que
@@ -17,7 +17,9 @@ export async function GET() {
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   const [products, licits, catOrder, entriesBy, movsBy, licitsBy, fitsBy] = await Promise.all([
     db.product.findMany({ orderBy: [{ adminOrder: "asc" }, { name: "asc" }] }),
-    db.licitation.findMany({ where: { active: true }, include: { supplier: true } }),
+    // v0.16 — item de fornecedor INATIVO não aparece como fornecedor do
+    // produto (ele não vai gerar pedido na distribuição)
+    db.licitation.findMany({ where: { active: true, supplier: { active: true } }, include: { supplier: true } }),
     orderedCategories(),
     db.weekEntry.groupBy({ by: ["productId"], _count: { _all: true } }),
     db.stockMovement.groupBy({ by: ["productId"], _count: { _all: true } }),
@@ -105,8 +107,48 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ ok: true, catOrder: cats });
   }
 
+  // renomear CATEGORIA em lote (v0.16): todas as linhas da categoria antiga
+  // passam para a nova de uma vez (antes era editar produto por produto).
+  // A ordem salva (Setting catOrder) acompanha; se o novo nome já existe,
+  // as categorias se JUNTAM (o gestor escolhe o nome que vale).
+  const rc = b.renameCategory as { from?: unknown; to?: unknown } | undefined;
+  if (rc && typeof rc.from === "string" && typeof rc.to === "string") {
+    const from = rc.from.trim();
+    const to = rc.to.trim();
+    if (!from || !to) return NextResponse.json({ error: "Informe a categoria atual e o novo nome" }, { status: 422 });
+    if (from === to) return NextResponse.json({ error: "O novo nome é igual ao atual" }, { status: 422 });
+    const count = await db.product.count({ where: { category: from } });
+    if (count === 0) return NextResponse.json({ error: "Categoria não encontrada" }, { status: 404 });
+    const cats = await orderedCategories();
+    const moved = await db.$transaction(async (tx) => {
+      const r = await tx.product.updateMany({ where: { category: from }, data: { category: to } });
+      if (cats.includes(from)) {
+        const next = cats.includes(to) ? cats.filter((c) => c !== from) : cats.map((c) => (c === from ? to : c));
+        await tx.setting.upsert({
+          where: { key: CAT_ORDER_KEY },
+          update: { value: JSON.stringify(next) },
+          create: { key: CAT_ORDER_KEY, value: JSON.stringify(next) },
+        });
+      }
+      return r.count;
+    });
+    await sign({
+      userId: me.id, userName: me.name, action: "RENOMEAR_CATEGORIA", entity: "categoria", entityId: from,
+      detail: { de: from, para: to, produtos: moved },
+    });
+    return NextResponse.json({ ok: true, count: moved });
+  }
+
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const { id, ...rest } = b;
+
+  // v0.16 — whitelist de campos: só o que é campo de verdade do produto passa.
+  // (A tela antiga mandava o objeto inteiro — com usage e licitations — e a
+  // edição de produto dava erro 500 desde a v0.14.)
+  const ALLOWED = ["name", "unit", "category", "origin", "isStockable", "adminOrder", "approvedBrand", "licitCode", "price", "price2", "active"] as const;
+  const clean: Record<string, unknown> = {};
+  for (const k of ALLOWED) if (rest[k] !== undefined) clean[k] = rest[k];
+  if (Object.keys(clean).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
 
   // reordenar (setinha ↑/↓ da linha): troca com o vizinho DA MESMA categoria.
   // Normaliza a sequência da categoria antes (0..n-1) — cura empates de
@@ -130,19 +172,19 @@ export async function PATCH(req: Request) {
   }
 
   // troca de categoria → produto vai para o fim da categoria nova
-  if (typeof rest.category === "string" && rest.category) {
+  if (typeof clean.category === "string" && clean.category) {
     const current = await db.product.findUnique({ where: { id }, select: { category: true } });
-    if (current && current.category !== rest.category) {
+    if (current && current.category !== clean.category) {
       const last = await db.product.findFirst({
-        where: { category: rest.category }, orderBy: { adminOrder: "desc" }, select: { adminOrder: true },
+        where: { category: clean.category }, orderBy: { adminOrder: "desc" }, select: { adminOrder: true },
       });
-      rest.adminOrder = (last?.adminOrder ?? -1) + 1;
+      clean.adminOrder = (last?.adminOrder ?? -1) + 1;
     }
   }
 
-  if (rest.price2 === "") rest.price2 = null;
-  const p = await db.product.update({ where: { id }, data: rest as never });
-  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "produto", entityId: id, detail: { ...rest } });
+  if (clean.price2 === "") clean.price2 = null;
+  const p = await db.product.update({ where: { id }, data: clean as never });
+  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "produto", entityId: id, detail: { ...clean } });
   return NextResponse.json({ ok: true, active: p.active });
 }
 

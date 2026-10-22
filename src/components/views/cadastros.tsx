@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2, FileDown,
+  DatabaseBackup, Power, PowerOff, Tags,
 } from "lucide-react";
 
 // tipos resumidos
@@ -41,6 +42,7 @@ interface Product {
 }
 interface Supplier {
   id: string; name: string; isAF: boolean; cnpj: string | null; email: string | null; phone: string | null; contractNumber: string | null; active: boolean;
+  usage: { licits: number; orders: number; fits: number; total: number };
   licitations: { id: string; productId: string; product: string; unit: string; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null; active: boolean }[];
 }
 interface UserRow { id: string; name: string; email: string; role: string; active: boolean; lastSeenAt: string | null }
@@ -55,6 +57,7 @@ const fmtDate = (iso: string | null) => (iso ? fmtBR(new Date(iso)) : "—");
 export function CadastrosView() {
   const me = useApp((s) => s.me);
   const [exporting, setExporting] = useState(false);
+  const [backing, setBacking] = useState(false);
   if (me?.role !== "ADMIN") {
     return (
       <div className="p-8 max-w-3xl mx-auto">
@@ -65,6 +68,32 @@ export function CadastrosView() {
       </div>
     );
   }
+
+  // v0.16 — backup COMPLETO em JSON (o XLSX abaixo é para leitura; este é o
+  // plano B do sistema: tudo — cadastros, semanas, lançamentos, estoque e
+  // auditoria — num arquivo só, para reconstruir o banco se um dia precisar)
+  const backupJson = async () => {
+    setBacking(true);
+    try {
+      const res = await fetch("/api/backup", { cache: "no-store" });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(d.error ?? `Erro ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `backup-lrv-alimenta-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success("Backup completo baixado — guarde o arquivo em lugar seguro (recomendação: 1× por semana)");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBacking(false);
+    }
+  };
 
   // exportar tudo em XLSX (v0.14): 6 abas — escolas, produtos, itens licitados,
   // fornecedores, usuários e calendário do ano corrente. Mesma rotina de XLSX
@@ -176,6 +205,10 @@ export function CadastrosView() {
           <h1 className="text-2xl font-bold tracking-tight">Cadastros</h1>
           <p className="text-sm text-muted-foreground mt-0.5">Escolas, produtos, fornecedores, usuários e o calendário do ano.</p>
         </div>
+        <Button size="sm" variant="outline" onClick={backupJson} disabled={backing} data-cad="backup-json" title="Baixa uma cópia COMPLETA do banco em JSON — o plano B do sistema (guarde 1× por semana)">
+          {backing ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <DatabaseBackup className="w-3.5 h-3.5" />}
+          Backup JSON
+        </Button>
         <Button size="sm" variant="outline" onClick={exportXlsx} disabled={exporting} data-cad="export-xlsx" title="Baixa tudo em uma planilha Excel (6 abas)">
           {exporting ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
           Exportar XLSX
@@ -411,11 +444,46 @@ function ProdutosTab() {
   const [isNew, setIsNew] = useState(false);
   const [form, setForm] = useState<Partial<Product>>({});
   const [delOf, setDelOf] = useState<Product | null>(null);
+  // v0.16 — renomear categoria em lote (lápis do título da categoria)
+  const [renameCat, setRenameCat] = useState<{ from: string; to: string } | null>(null);
 
   const load = () => api<{ products: Product[]; catOrder: string[] }>("/api/products")
     .then((r) => { setProducts(r.products); setCatOrder(r.catOrder); })
     .catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
+
+  // v0.16 — ativar/desativar direto na linha (pedido do gestor): produto
+  // inativo sai da grade de lançamento e das novas guias — útil entre uma
+  // licitação e outra, quando o item não está no cardápio da vez. O histórico
+  // e o saldo no CD ficam intactos (enquanto tiver saldo, o CD continua
+  // vendo o produto no Estoque).
+  const toggleActive = async (p: Product) => {
+    try {
+      await api("/api/products", { method: "PATCH", body: JSON.stringify({ id: p.id, active: !p.active }) });
+      toast.success(
+        p.active
+          ? `${p.name} desativado — sai da grade de lançamento (reativa quando voltar à licitação)`
+          : `${p.name} ativado — volta para a grade de lançamento`,
+      );
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
+  // v0.16 — renomear a categoria inteira (todos os produtos de uma vez)
+  const doRenameCat = async () => {
+    if (!renameCat) return;
+    const to = renameCat.to.trim();
+    if (!to || to === renameCat.from) { toast.error("Digite um novo nome diferente do atual"); return; }
+    try {
+      const r = await api<{ count: number }>("/api/products", {
+        method: "PATCH",
+        body: JSON.stringify({ renameCategory: { from: renameCat.from, to } }),
+      });
+      toast.success(`Categoria renomeada — ${r.count} produtos passaram para “${to}”`);
+      setRenameCat(null);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
 
   // ordem dos PRODUTOS dentro da categoria (setinha da linha — v0.13)
   const move = async (id: string, dir: "up" | "down") => {
@@ -440,12 +508,33 @@ function ProdutosTab() {
   };
   const save = async () => {
     if (!edit) return;
+    if (!form.name?.trim() || !form.unit?.trim() || !form.category?.trim()) {
+      toast.error("Nome, unidade e categoria são obrigatórios");
+      return;
+    }
     try {
       if (isNew) {
         await api("/api/products", { method: "POST", body: JSON.stringify(form) });
         toast.success("Produto criado — nasce no fim da categoria");
       } else {
-        await api("/api/products", { method: "PATCH", body: JSON.stringify({ ...form, id: edit.id }) });
+        // v0.16 — só campos de produto (a tela antiga mandava o objeto inteiro
+        // e a edição dava erro 500 desde a v0.14)
+        await api("/api/products", {
+          method: "PATCH",
+          body: JSON.stringify({
+            id: edit.id,
+            name: form.name?.trim(),
+            unit: form.unit?.trim(),
+            category: form.category?.trim(),
+            origin: form.origin ?? "MERCADO",
+            isStockable: Boolean(form.isStockable),
+            approvedBrand: form.approvedBrand?.trim() || null,
+            licitCode: form.licitCode?.trim() || null,
+            price: Number(form.price) || 0,
+            price2: form.price2 == null ? null : Number(form.price2),
+            active: form.active ?? true,
+          }),
+        });
         toast.success("Produto atualizado");
       }
       setEdit(null);
@@ -474,6 +563,7 @@ function ProdutosTab() {
 
   if (!products) return <Loading />;
   const shown = q ? products.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())) : products;
+  const inativos = products.filter((p) => !p.active).length;
   // a ordem dos grupos é a que veio do servidor (catOrder Setting → a mesma
   // da grade de lançamento e dos impressos); dentro do grupo, adminOrder
   const groups = [...new Set(shown.map((p) => p.category))]
@@ -494,7 +584,8 @@ function ProdutosTab() {
         </div>
         <span className="text-xs text-muted-foreground">
           {products.length} produtos · {catOrder.length} categorias
-          {!q && " · setinhas da linha: ordem dentro da categoria; do título: ordem das categorias (vale na grade e nos impressos)"}
+          {inativos > 0 && ` · ${inativos} inativo${inativos === 1 ? "" : "s"} (fora da grade de lançamento)`}
+          {!q && " · setinhas da linha: ordem na categoria; do título: ordem das categorias"}
         </span>
       </div>
       <Card><CardContent className="p-0">
@@ -506,6 +597,7 @@ function ProdutosTab() {
                   <span className="flex gap-0.5 shrink-0">
                     <button onClick={() => moveCat(cat, "up")} className="p-1 rounded hover:bg-accent" title="Subir a categoria (muda a ordem na grade e nos impressos)" data-cat-move="up"><ArrowUp className="w-3 h-3" /></button>
                     <button onClick={() => moveCat(cat, "down")} className="p-1 rounded hover:bg-accent" title="Descer a categoria (muda a ordem na grade e nos impressos)" data-cat-move="down"><ArrowDown className="w-3 h-3" /></button>
+                    <button onClick={() => setRenameCat({ from: cat, to: cat })} className="p-1 rounded hover:bg-accent" title="Renomear a categoria (todos os produtos dela de uma vez)" data-cat-rename="1"><Tags className="w-3 h-3" /></button>
                   </span>
                 )}
                 <span className="truncate">{cat}</span>
@@ -536,6 +628,16 @@ function ProdutosTab() {
                       {p.licitations.length > 0 && ` · ${p.licitations.map((l) => l.supplier).join(", ")}`}
                     </div>
                   </div>
+                  <Button
+                    size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0"
+                    onClick={() => toggleActive(p)}
+                    title={p.active ? "Desativar — tira da grade de lançamento (entre licitações) sem apagar nada" : "Ativar — volta para a grade de lançamento"}
+                    data-prod-toggle={p.active ? "off" : "on"}
+                  >
+                    {p.active
+                      ? <Power className="w-3.5 h-3.5 text-muted-foreground" />
+                      : <PowerOff className="w-3.5 h-3.5 text-amber-500" />}
+                  </Button>
                   <Button size="sm" variant="ghost" onClick={() => { setEdit(p); setIsNew(false); setForm(p); }}><Pencil className="w-3.5 h-3.5" /></Button>
                   <Button size="sm" variant="ghost" onClick={() => setDelOf(p)} title={hasHistory ? "Tem histórico — desativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
                 </div>
@@ -588,6 +690,12 @@ function ProdutosTab() {
             <div className="space-y-1.5"><Label>Marca aprovada</Label><Input value={form.approvedBrand ?? ""} onChange={(e) => setForm((f) => ({ ...f, approvedBrand: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Preço ref. 1º sem</Label><Input type="number" step="any" value={form.price ?? 0} onChange={(e) => setForm((f) => ({ ...f, price: Number(e.target.value) }))} /></div>
             <div className="space-y-1.5"><Label>Preço ref. 2º sem</Label><Input type="number" step="any" value={form.price2 ?? 0} onChange={(e) => setForm((f) => ({ ...f, price2: e.target.value === "" ? null : Number(e.target.value) }))} /></div>
+            {!isNew && (
+              <div className="col-span-2 flex items-center gap-2 border-t pt-3">
+                <Switch id="p-active" checked={form.active ?? true} onCheckedChange={(v) => setForm((f) => ({ ...f, active: v }))} />
+                <Label htmlFor="p-active" className="font-normal">Ativo (aparece na grade de lançamento e nas novas guias)</Label>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => { setEdit(null); setIsNew(false); }}>Cancelar</Button>
@@ -631,6 +739,35 @@ function ProdutosTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* v0.16 — renomear categoria (lápis/Tags do título): todos os produtos
+          da categoria passam para o novo nome de uma vez; se já existir uma
+          categoria com o novo nome, as duas se JUNTAM */}
+      <Dialog open={!!renameCat} onOpenChange={(o) => !o && setRenameCat(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Renomear categoria</DialogTitle>
+            <DialogDescription>
+              Todos os produtos de “{renameCat?.from}” passam para o novo nome — na grade de lançamento,
+              no estoque, nos relatórios e nos impressos. Se já existir uma categoria com o novo nome,
+              as duas se juntam numa só.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label>Novo nome da categoria</Label>
+            <Input
+              value={renameCat?.to ?? ""}
+              onChange={(e) => setRenameCat((r) => (r ? { ...r, to: e.target.value } : r))}
+              onKeyDown={(e) => e.key === "Enter" && doRenameCat()}
+              autoFocus
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenameCat(null)}>Cancelar</Button>
+            <Button onClick={doRenameCat}>Renomear categoria</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
@@ -644,9 +781,28 @@ function FornecedoresTab() {
   const [newSup, setNewSup] = useState({ name: "", isAF: false, contractNumber: "" });
   const [editSup, setEditSup] = useState<Supplier | null>(null);
   const [supForm, setSupForm] = useState({ name: "", cnpj: "", email: "", phone: "", contractNumber: "", isAF: false, active: true });
+  // v0.16 — exclusão/inativação de fornecedor (mesma regra de escolas e produtos)
+  const [delSup, setDelSup] = useState<Supplier | null>(null);
 
   const load = () => api<{ suppliers: Supplier[] }>("/api/suppliers").then((r) => setSuppliers(r.suppliers)).catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
+
+  // v0.16 — sem histórico exclui de vez; com histórico o servidor INATIVA o
+  // fornecedor e os itens licitados dele (saem da distribuição e da grade;
+  // pedidos/encaixes antigos intactos)
+  const delSupplier = async () => {
+    if (!delSup) return;
+    try {
+      const r = await api<{ deactivated: boolean }>("/api/suppliers", { method: "DELETE", body: JSON.stringify({ id: delSup.id }) });
+      toast.success(
+        r.deactivated
+          ? `${delSup.name} inativado — os itens licitados dele também saem da distribuição (histórico preservado)`
+          : `${delSup.name} excluído`,
+      );
+      setDelSup(null);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
 
   const openEditSup = (s: Supplier) => {
     setEditSup(s);
@@ -720,6 +876,7 @@ function FornecedoresTab() {
                 {!s.active && <Badge variant="outline" className="h-5 text-[10px]">inativo</Badge>}
                 <span className="ml-auto text-xs text-muted-foreground shrink-0">{s.licitations.filter((l) => l.active).length} itens</span>
                 <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => openEditSup(s)} title="Editar dados do fornecedor"><Pencil className="w-3.5 h-3.5" /></Button>
+                <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setDelSup(s)} title={s.usage.total > 0 ? "Tem histórico — inativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
               </div>
               {(s.cnpj || s.email || s.phone) && (
                 <div className="text-xs text-muted-foreground -mt-1 flex flex-wrap gap-x-3">
@@ -820,7 +977,10 @@ function FornecedoresTab() {
             </div>
             <div className="col-span-2 flex items-center gap-2">
               <Switch id="sup-active" checked={supForm.active} onCheckedChange={(v) => setSupForm((f) => ({ ...f, active: v }))} />
-              <Label htmlFor="sup-active">Fornecedor ativo</Label>
+              <div>
+                <Label htmlFor="sup-active">Fornecedor ativo</Label>
+                <p className="text-[11px] text-muted-foreground">Ao reativar, os itens licitados continuam inativos — religue um a um na lista abaixo.</p>
+              </div>
             </div>
           </div>
           <DialogFooter>
@@ -829,6 +989,42 @@ function FornecedoresTab() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* v0.16 — excluir/inativar fornecedor: mesmo princípio de escolas e
+          produtos — com histórico NÃO se apaga, se inativa */}
+      <AlertDialog open={!!delSup} onOpenChange={(o) => !o && setDelSup(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {delSup ? (delSup.usage.total > 0 ? `Inativar ${delSup.name}?` : `Excluir ${delSup.name}?`) : ""}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {delSup && delSup.usage.total > 0 ? (
+                <>
+                  Este fornecedor tem histórico ({delSup.usage.licits} itens licitados, {delSup.usage.orders} pedidos,
+                  {" "}{delSup.usage.fits} encaixes) — apagar quebraria os pedidos antigos e a memória do sistema.
+                  Ele será <b>inativado</b>: os itens licitados dele também ficam inativos e saem da distribuição e
+                  da grade de lançamento. Para voltar a receber pedido, reative o fornecedor e religue os itens um a um.
+                </>
+              ) : (
+                <>
+                  Sem itens licitados, pedidos ou encaixes — este fornecedor pode ser <b>excluído de vez</b>.
+                  Esta ação não pode ser desfeita.
+                </>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className={cn(delSup && delSup.usage.total === 0 && "bg-destructive text-white hover:bg-destructive/90")}
+              onClick={(e) => { e.preventDefault(); delSupplier(); }}
+            >
+              {delSup && delSup.usage.total > 0 ? "Inativar fornecedor" : "Excluir fornecedor"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

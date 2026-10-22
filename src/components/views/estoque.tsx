@@ -16,7 +16,7 @@ import {
 import { AlertTriangle, Boxes, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search } from "lucide-react";
 
 interface StockRow {
-  id: string; name: string; unit: string; category: string; licitCode: string | null;
+  id: string; name: string; unit: string; category: string; licitCode: string | null; active: boolean;
   physical: number; committed: number; available: number; toDispatch: number;
 }
 interface Movement { id: string; type: string; quantity: number; note: string | null; nf: string | null; createdAt: string; product: string; unit: string; by: string }
@@ -166,9 +166,10 @@ export function EstoqueView() {
               </thead>
               <tbody>
                 {visibleProducts.map((p) => (
-                  <tr key={p.id} className="border-b hover:bg-muted/40">
+                  <tr key={p.id} className={cn("border-b hover:bg-muted/40", !p.active && "opacity-60")}>
                     <td className="px-3 py-1.5 font-medium">
-                      {p.name} <span className="text-xs text-muted-foreground font-normal">{p.unit}</span>
+                      {p.name}{" "}<span className="text-xs text-muted-foreground font-normal">{p.unit}</span>
+                      {!p.active && <Badge variant="outline" className="ml-1.5 h-4 text-[10px]">inativo</Badge>}
                       <span className="block text-[10px] text-muted-foreground font-normal">{p.category}</span>
                     </td>
                     <td className="px-2 py-1.5 text-xs text-muted-foreground">{p.licitCode ?? "—"}</td>

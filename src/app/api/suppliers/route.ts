@@ -4,11 +4,19 @@ import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 
 // /api/suppliers — fornecedores + itens licitados (espelho do contratos; travado no saldo)
+// GET traz usage (contagem de histórico) por fornecedor — v0.16: o diálogo de
+// exclusão decide com isso, igual escolas e produtos.
 export async function GET() {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  const suppliers = await db.supplier.findMany({ orderBy: { name: "asc" } });
-  const licits = await db.licitation.findMany({ include: { product: true } });
+  const [suppliers, licits, orderCnt, fitCnt] = await Promise.all([
+    db.supplier.findMany({ orderBy: { name: "asc" } }),
+    db.licitation.findMany({ include: { product: true } }),
+    db.supplierOrder.groupBy({ by: ["supplierId"], _count: { _all: true } }),
+    db.fit.groupBy({ by: ["supplierId"], _count: { _all: true } }),
+  ]);
+  const orderBySupplier = new Map(orderCnt.map((r) => [r.supplierId, r._count._all]));
+  const fitBySupplier = new Map(fitCnt.map((r) => [r.supplierId, r._count._all]));
   const bySupplier = new Map<string, typeof licits>();
   for (const l of licits) {
     const arr = bySupplier.get(l.supplierId) ?? [];
@@ -16,16 +24,22 @@ export async function GET() {
     bySupplier.set(l.supplierId, arr);
   }
   return NextResponse.json({
-    suppliers: suppliers.map((s) => ({
-      ...s,
-      licitations: (bySupplier.get(s.id) ?? [])
-        .sort((a, b) => a.product.name.localeCompare(b.product.name))
-        .map((l) => ({
-          id: l.id, productId: l.productId, product: l.product.name, unit: l.product.unit,
-          licitName: l.licitName, price: l.price, price2: l.price2, balance: l.balance, capacity: l.capacity,
-          active: l.active,
-        })),
-    })),
+    suppliers: suppliers.map((s) => {
+      const mine = bySupplier.get(s.id) ?? [];
+      const orders = orderBySupplier.get(s.id) ?? 0;
+      const fits = fitBySupplier.get(s.id) ?? 0;
+      return {
+        ...s,
+        usage: { licits: mine.length, orders, fits, total: mine.length + orders + fits },
+        licitations: [...mine]
+          .sort((a, b) => a.product.name.localeCompare(b.product.name))
+          .map((l) => ({
+            id: l.id, productId: l.productId, product: l.product.name, unit: l.product.unit,
+            licitName: l.licitName, price: l.price, price2: l.price2, balance: l.balance, capacity: l.capacity,
+            active: l.active,
+          })),
+      };
+    }),
   });
 }
 
@@ -95,4 +109,40 @@ export async function PUT(req: Request) {
   });
   await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "fornecedor", entityId: id, detail: { nome: name, cnpj: clean(b.cnpj), email: clean(b.email), telefone: clean(b.phone), contrato: clean(b.contractNumber) } });
   return NextResponse.json({ ok: true, active: s.active });
+}
+
+// exclusão de fornecedor com verificação de histórico (v0.16) — mesmo
+// princípio de escolas, produtos e usuários:
+//   · SEM histórico (nenhum item licitado, pedido ou encaixe) → exclui de vez;
+//   · COM histórico → INATIVA o fornecedor E os itens licitados dele (saem da
+//     distribuição, da checagem de fechamento e da grade de lançamento) sem
+//     tocar nos pedidos/encaixes antigos — o histórico é a memória do sistema.
+//     Para reativar: editar o fornecedor e religar os itens um a um.
+export async function DELETE(req: Request) {
+  const me = await requireSession();
+  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  const b = await req.json() as { id?: string };
+  if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  const s = await db.supplier.findUnique({ where: { id: b.id } });
+  if (!s) return NextResponse.json({ error: "Fornecedor não encontrado" }, { status: 404 });
+  const [licits, orders, fits] = await Promise.all([
+    db.licitation.count({ where: { supplierId: s.id } }),
+    db.supplierOrder.count({ where: { supplierId: s.id } }),
+    db.fit.count({ where: { supplierId: s.id } }),
+  ]);
+  const total = licits + orders + fits;
+  if (total > 0) {
+    await db.$transaction([
+      db.supplier.update({ where: { id: s.id }, data: { active: false } }),
+      db.licitation.updateMany({ where: { supplierId: s.id }, data: { active: false } }),
+    ]);
+    await sign({
+      userId: me.id, userName: me.name, action: "DELETE", entity: "fornecedor", entityId: s.id,
+      detail: { nome: s.name, modo: "inativado (com histórico)", itensLicitadosDesativados: licits, pedidos: orders, encaixes: fits },
+    });
+    return NextResponse.json({ ok: true, deactivated: true, usage: { licits, orders, fits, total } });
+  }
+  await db.supplier.delete({ where: { id: s.id } });
+  await sign({ userId: me.id, userName: me.name, action: "DELETE", entity: "fornecedor", entityId: s.id, detail: { nome: s.name, modo: "excluído (sem histórico)" } });
+  return NextResponse.json({ ok: true, deactivated: false });
 }

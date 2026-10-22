@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Week } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
@@ -61,46 +62,58 @@ export async function PATCH(req: Request) {
   }
   if (body.note !== undefined) data.note = body.note;
 
-  const updated = await db.week.update({ where: { id: body.id }, data });
-
   // v0.14 — atalho "deslocar as semanas seguintes junto": em vez de arrastar
   // semana por semana no recesso/feriado, o Adm move UMA e assinala a opção;
   // todas as semanas seguintes do MESMO ano andam os mesmos dias (datas
   // relativas e horas personalizadas preservadas — é um deslocamento, não um
   // recálculo). Semestre/mês são recalculados a partir da nova data de início.
-  // ⚠️ a própria semana editada fica FORA da lista (id != week.id): com a data
+  // ⚠️ a própria semana editada fica FORA do UPDATE (id <> week.id): com a data
   // nova já gravada ela casaria no filtro "depois da data original" e seria
   // deslocada duas vezes.
+  // v0.16 — a edição da semana e o deslocamento das seguintes acontecem na
+  // MESMA transação, e as seguintes andam num UPDATE só (SQL com interval).
+  // Antes eram N updates 1-a-1 SEM transação — numa ano cheio (~45 semanas)
+  // podia estourar o tempo da função na Vercel e deixar o calendário
+  // deslocado PELA METADE.
+  const willShift = Boolean(body.shiftFollowing && body.startDate);
+  const newStart = body.startDate ? new Date(body.startDate) : null;
+  const deltaDays = willShift && newStart
+    ? Math.round((newStart.getTime() - week.startDate.getTime()) / 86400000)
+    : 0;
+
+  let updated: Week | null = null;
   let moved = 0;
-  let deltaDays = 0;
-  if (body.shiftFollowing && body.startDate && updated.startDate.getTime() !== week.startDate.getTime()) {
-    deltaDays = Math.round((updated.startDate.getTime() - week.startDate.getTime()) / 86400000);
-    const shift = (d: Date) => new Date(d.getTime() + deltaDays * 86400000);
-    const following = await db.week.findMany({
-      where: { yearId: week.yearId, startDate: { gt: week.startDate }, id: { not: week.id } },
-      orderBy: { startDate: "asc" },
-    });
-    for (const w of following) {
-      const nsd = shift(w.startDate);
-      await db.week.update({
-        where: { id: w.id },
-        data: {
-          startDate: nsd,
-          endDate: shift(w.endDate),
-          closeDue: shift(w.closeDue),
-          dispatchFrom: w.dispatchFrom ? shift(w.dispatchFrom) : null,
-          dispatchTo: w.dispatchTo ? shift(w.dispatchTo) : null,
-          deliveryDate: w.deliveryDate ? shift(w.deliveryDate) : null,
-          semester: nsd.getMonth() + 1 >= 2 && nsd.getMonth() + 1 <= 7 ? 1 : 2,
-          monthIndex: nsd.getMonth() + 1,
-        },
+  if (willShift && deltaDays !== 0) {
+    const r = await db.$transaction(async (tx) => {
+      const u = await tx.week.update({ where: { id: body.id }, data });
+      const n = await tx.$executeRaw`
+        UPDATE controle."Week" SET
+          "startDate"    = "startDate" + (${deltaDays} * interval '1 day'),
+          "endDate"      = "endDate" + (${deltaDays} * interval '1 day'),
+          "closeDue"     = "closeDue" + (${deltaDays} * interval '1 day'),
+          "dispatchFrom" = "dispatchFrom" + (${deltaDays} * interval '1 day'),
+          "dispatchTo"   = "dispatchTo" + (${deltaDays} * interval '1 day'),
+          "deliveryDate" = "deliveryDate" + (${deltaDays} * interval '1 day'),
+          "monthIndex"   = EXTRACT(MONTH FROM "startDate" + (${deltaDays} * interval '1 day'))::int,
+          "semester"     = CASE
+            WHEN EXTRACT(MONTH FROM "startDate" + (${deltaDays} * interval '1 day')) BETWEEN 2 AND 7 THEN 1
+            ELSE 2 END
+        WHERE "yearId" = ${week.yearId}
+          AND "startDate" > ${week.startDate}
+          AND "id" <> ${week.id}
+      `;
+      return { updated: u, moved: n };
+    }, { timeout: 30000, maxWait: 15000 });
+    updated = r.updated;
+    moved = r.moved;
+    if (moved > 0) {
+      await sign({
+        userId: me.id, userName: me.name, action: "UPDATE", entity: "semana", entityId: body.id,
+        detail: { de: fmtBR(week.startDate), para: fmtBR(updated.startDate), deslocadas: moved, dias: deltaDays },
       });
-      moved++;
     }
-    await sign({
-      userId: me.id, userName: me.name, action: "UPDATE", entity: "semana", entityId: body.id,
-      detail: { de: fmtBR(week.startDate), para: fmtBR(updated.startDate), deslocadas: moved, dias: deltaDays },
-    });
+  } else {
+    updated = await db.week.update({ where: { id: body.id }, data });
   }
 
   await sign({
@@ -143,20 +156,33 @@ export async function POST(req: Request) {
       return NextResponse.json({ requiresAck: true, check });
     }
 
-    const n = await reserveWeek(week.id, me.id);
-    await db.week.update({
-      where: { id: week.id },
-      data: { status: "FECHADA", closedAt: new Date(), closedBy: me.name },
-    });
+    // v0.16 — fechamento ATÔMICO com trava anti-clique-duplo: o updateMany só
+    // marca FECHADA se a semana ainda estiver ABERTA — quem chegar primeiro
+    // fecha e reserva tudo (1 INSERT para a semana inteira); o segundo clique
+    // (ou a 2ª aba aberta) não reserva nada e recebe "não está aberta".
+    // Antes: reserva item a item SEM transação — clique duplo podia reservar
+    // 2×, e uma queda no meio deixava a reserva pela metade.
+    const r = await db.$transaction(async (tx) => {
+      const lock = await tx.week.updateMany({
+        where: { id: week.id, status: "ABERTA" },
+        data: { status: "FECHADA", closedAt: new Date(), closedBy: me.name },
+      });
+      if (lock.count === 0) return { already: true as const, n: 0 };
+      const n = await reserveWeek(tx, week.id, me.id);
+      return { already: false as const, n };
+    }, { timeout: 60000, maxWait: 15000 });
+    if (r.already) {
+      return NextResponse.json({ error: "Semana não está aberta" }, { status: 409 });
+    }
     await sign({
       userId: me.id, userName: me.name, action: "FECHAR", entity: "semana", entityId: week.id,
       detail: {
-        reservas: n, label: `Semana ${fmtBR(week.startDate)}`,
+        reservas: r.n, label: `Semana ${fmtBR(week.startDate)}`,
         deficits: check.deficits.length, semLicitacao: check.semLicitacao.length,
         escolasSemLancamento: check.escolasSemLancamento.length,
       },
     });
-    return NextResponse.json({ ok: true, reservas: n, warnings: check.warnings });
+    return NextResponse.json({ ok: true, reservas: r.n, warnings: check.warnings });
   }
 
   if (body.action === "reopen" && body.weekId) {
@@ -173,38 +199,54 @@ export async function POST(req: Request) {
         { status: 409 }
       );
     }
-    const n = await releaseWeekReservations(week.id, me.id);
-    await db.week.update({ where: { id: week.id }, data: { status: "ABERTA" } });
+    // v0.16 — reabertura atômica com trava (2 abas reabrindo juntas não
+    // devolvem a reserva em dobro) e devolução em 1 INSERT só
+    const r = await db.$transaction(async (tx) => {
+      const lock = await tx.week.updateMany({
+        where: { id: week.id, status: { not: "ABERTA" } },
+        data: { status: "ABERTA" },
+      });
+      if (lock.count === 0) return { already: true as const, n: 0 };
+      const n = await releaseWeekReservations(tx, week.id, me.id);
+      return { already: false as const, n };
+    }, { timeout: 60000, maxWait: 15000 });
+    if (r.already) {
+      return NextResponse.json({ error: "Semana já está aberta" }, { status: 409 });
+    }
     await sign({
       userId: me.id, userName: me.name, action: "REABRIR", entity: "semana", entityId: week.id,
-      reason: body.reason, detail: { releases: n },
+      reason: body.reason, detail: { releases: r.n },
     });
-    return NextResponse.json({ ok: true, releases: n });
+    return NextResponse.json({ ok: true, releases: r.n });
   }
 
   if (body.action === "prepareYear") {
     const value = body.value ?? new Date().getFullYear() + 1;
     const exists = await db.year.findUnique({ where: { value } });
     if (exists) return NextResponse.json({ error: `Ano ${value} já existe` }, { status: 409 });
-    const year = await db.year.create({ data: { value } });
     const from = new Date(value, 1, 1);
     const to = new Date(value, 11, 21);
     const mondays = mondaysOf(from, to);
-    let idx = 0;
-    for (const sd of mondays) {
-      const def = pipelineDefaults(sd);
-      await db.week.create({
-        data: {
-          yearId: year.id, startDate: sd, endDate: def.endDate,
+    // v0.16 — ano inteiro numa transação, semanas num INSERT só (antes: 45
+    // creates 1-a-1 sem transação — uma queda no meio deixava o ano PELA
+    // METADE e o active ficava apontando para um ano sem semanas)
+    const year = await db.$transaction(async (tx) => {
+      const y = await tx.year.create({ data: { value } });
+      const rows = mondays.map((sd, i) => {
+        const def = pipelineDefaults(sd);
+        return {
+          yearId: y.id, startDate: sd, endDate: def.endDate,
           semester: sd.getMonth() + 1 >= 2 && sd.getMonth() + 1 <= 7 ? 1 : 2,
-          monthIndex: sd.getMonth() + 1, weekIndex: ++idx,
+          monthIndex: sd.getMonth() + 1, weekIndex: i + 1,
           closeDue: def.closeDue, dispatchFrom: def.dispatchFrom, dispatchTo: def.dispatchTo,
           deliveryDate: def.deliveryDate,
-        },
+        };
       });
-    }
-    await db.year.update({ where: { id: year.id }, data: { active: true } });
-    await db.year.updateMany({ where: { value: { not: value } }, data: { active: false } });
+      if (rows.length > 0) await tx.week.createMany({ data: rows });
+      await tx.year.update({ where: { id: y.id }, data: { active: true } });
+      await tx.year.updateMany({ where: { value: { not: value } }, data: { active: false } });
+      return y;
+    }, { timeout: 30000, maxWait: 15000 });
     await sign({
       userId: me.id, userName: me.name, action: "PREPARAR_ANO", entity: "ano", entityId: year.id,
       detail: { value, semanas: mondays.length },

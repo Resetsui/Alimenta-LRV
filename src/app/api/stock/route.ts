@@ -6,11 +6,15 @@ import { stockLayers } from "@/lib/estoque";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
 
 // /api/stock — estoque do CD (4 camadas) + movimentos + lançamentos do estocista
+// v0.16 — produto estocável INATIVO continua aparecendo ENQUANTO tiver saldo
+// (físico ou comprometido): o gestor desativa produtos entre licitações para
+// limpar a grade de lançamento, mas o CD não pode perder de vista o que ainda
+// está na prateleira. Sem saldo nenhum → some da lista (é só ruído).
 export async function GET() {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  const products = await db.product.findMany({ where: { isStockable: true, active: true } });
+  const products = await db.product.findMany({ where: { isStockable: true } });
   // mesma ordem de categorias do Cadastros e da grade (Setting catOrder)
   const rank = catRankFn(await orderedCategories());
   products.sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name, "pt-BR"));
@@ -31,14 +35,19 @@ export async function GET() {
     });
   }
 
-  const rows = products.map((p) => {
-    const l = layers.get(p.id) ?? { physical: 0, committed: 0, available: 0 };
-    return {
-      id: p.id, name: p.name, unit: p.unit, category: p.category, licitCode: p.licitCode,
-      physical: l.physical, committed: l.committed, available: l.available,
-      toDispatch: l.committed, // a despachar = comprometido
-    };
-  });
+  const temSaldo = (id: string) =>
+    Math.abs(layers.get(id)?.physical ?? 0) > 0.0001 || Math.abs(layers.get(id)?.committed ?? 0) > 0.0001;
+  const rows = products
+    .filter((p) => p.active || temSaldo(p.id))
+    .map((p) => {
+      const l = layers.get(p.id) ?? { physical: 0, committed: 0, available: 0 };
+      return {
+        id: p.id, name: p.name, unit: p.unit, category: p.category, licitCode: p.licitCode,
+        active: p.active,
+        physical: l.physical, committed: l.committed, available: l.available,
+        toDispatch: l.committed, // a despachar = comprometido
+      };
+    });
   return NextResponse.json({ products: rows, movements: movs });
 }
 

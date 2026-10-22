@@ -9,10 +9,13 @@
  *  - Calendário 2026 (out-dez) e 2027 completo
  *  - Estoque inicial demo + 3 semanas de histórico demo (para relatórios/rodízio/estoque terem vida)
  *
- * Executar: bun run seed   (idempotente — limpa e recria)
+ * Executar: bun run seed   (limpa e recria — v0.16: EXIGE CONFIRMAÇÃO
+ * quando o banco tem dados; digitar APAGAR para prosseguir. Banco vazio
+ * segue direto. Sem terminal interativo: SEED_FORCE=1 bun run seed)
  */
 import { db } from "../src/lib/db";
 import { hash } from "bcryptjs";
+import { createInterface } from "node:readline";
 import baseDados from "./seed-data/seed_data.json";
 import fornecedoresJson from "./seed-data/seed_fornecedores.json";
 import estocaveisJson from "./seed-data/seed_estocaveis.json";
@@ -68,7 +71,60 @@ async function wipe() {
   await db.user.deleteMany();
 }
 
+// ─── v0.16 — trava de confirmação ───────────────────────────────────────
+// O seed APAGA o banco inteiro. Um `bun run seed` disparado sem querer (ou
+// duas vezes seguidas) destruía semanas de trabalho sem perguntar nada.
+// Agora: banco vazio → segue direto (primeira instalação); banco com dados →
+// mostra o que existe e exige digitar APAGAR (maiúsculo) para prosseguir.
+// Sem terminal interativo (CI/script): só roda com SEED_FORCE=1.
+function ask(msg: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((res) => {
+    rl.question(msg, (a) => { rl.close(); res(a.trim()); });
+  });
+}
+
+async function confirmarWipe(): Promise<boolean> {
+  const [entries, movs, orders, guides, fits, logs] = await Promise.all([
+    db.weekEntry.count(), db.stockMovement.count(), db.supplierOrder.count(),
+    db.dispatchGuide.count(), db.fit.count(), db.auditLog.count(),
+  ]);
+  const total = entries + movs + orders + guides + fits;
+  console.log(
+    `O banco tem agora: ${entries} lançamentos · ${movs} movimentos de estoque · ` +
+    `${orders} pedidos · ${guides} guias · ${fits} encaixes · ${logs} registros de auditoria.`
+  );
+  if (total === 0) {
+    console.log("Banco sem dados de trabalho — seed segue direto.");
+    return true;
+  }
+  if (process.env.SEED_FORCE === "1") {
+    console.log("SEED_FORCE=1 — confirmação automática (rotina de teste).");
+    return true;
+  }
+  if (!process.stdin.isTTY) {
+    console.log("\n✗ Sem terminal interativo e o banco NÃO está vazio — NADA FOI APAGADO.");
+    console.log("  Para rodar mesmo assim: SEED_FORCE=1 bun run seed");
+    return false;
+  }
+  const resp = await ask(
+    "\n⚠  O seed vai APAGAR TUDO isso e recriar os dados de demonstração.\n" +
+    "  Esta ação não tem volta (só com um backup).\n" +
+    "  Digite APAGAR (em maiúsculo) para continuar: "
+  );
+  if (resp !== "APAGAR") {
+    console.log("✗ Não confirmado — NADA FOI APAGADO. Encerrando.");
+    return false;
+  }
+  return true;
+}
+
 async function main() {
+  // v0.16 — nada é apagado sem confirmação explícita (ver confirmarWipe)
+  if (!(await confirmarWipe())) {
+    await db.$disconnect();
+    process.exit(0);
+  }
   console.log("· limpando…");
   await wipe();
 

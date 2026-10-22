@@ -1,0 +1,85 @@
+import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { requireSession, isAdmin } from "@/lib/auth";
+import { sign } from "@/lib/audit";
+
+// /api/backup — cópia COMPLETA do banco em JSON (v0.16, somente Adm).
+//
+// O XLSX de cadastros é para leitura humana; este aqui é para RECONSTRUÇÃO:
+// todo o conteúdo de todas as tabelas (usuários com senha criptografada,
+// anos/semanas, lançamentos com as duas digitações, encaixes, pedidos, guias,
+// movimentos de estoque e a trilha de auditoria inteira) num arquivo só.
+//
+// Como usar (regra do gestor): baixar 1× por semana e guardar em lugar seguro
+// (OneDrive/pendrive da secretaria). O Supabase grátis não tem histórico de
+// restauração — este arquivo É o plano B do sistema.
+//
+// Para restaurar: não importar na mão — enviar o arquivo para o suporte.
+export async function GET() {
+  const me = await requireSession();
+  if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+
+  const [
+    users, years, weeks, schools, products, suppliers, licitations, assignments,
+    weekEntries, fits, supplierOrders, supplierOrderItems, dispatchGuides,
+    dispatchGuideItems, stockMovements, auditLogs, settings,
+  ] = await Promise.all([
+    db.user.findMany({ orderBy: { createdAt: "asc" } }),
+    db.year.findMany({ orderBy: { value: "asc" } }),
+    db.week.findMany({ orderBy: { startDate: "asc" } }),
+    db.school.findMany({ orderBy: { name: "asc" } }),
+    db.product.findMany({ orderBy: [{ adminOrder: "asc" }, { name: "asc" }] }),
+    db.supplier.findMany({ orderBy: { name: "asc" } }),
+    db.licitation.findMany({ orderBy: { createdAt: "asc" } }),
+    db.assignment.findMany(),
+    db.weekEntry.findMany({ orderBy: { createdAt: "asc" } }),
+    db.fit.findMany({ orderBy: { createdAt: "asc" } }),
+    db.supplierOrder.findMany({ orderBy: { generatedAt: "asc" } }),
+    db.supplierOrderItem.findMany(),
+    db.dispatchGuide.findMany({ orderBy: { generatedAt: "asc" } }),
+    db.dispatchGuideItem.findMany(),
+    db.stockMovement.findMany({ orderBy: { createdAt: "asc" } }),
+    db.auditLog.findMany({ orderBy: { createdAt: "asc" } }),
+    db.setting.findMany(),
+  ]);
+
+  const counts = {
+    usuarios: users.length, anos: years.length, semanas: weeks.length,
+    escolas: schools.length, produtos: products.length, fornecedores: suppliers.length,
+    itensLicitados: licitations.length, atribuicoes: assignments.length,
+    lancamentos: weekEntries.length, encaixes: fits.length,
+    pedidos: supplierOrders.length, itensPedidos: supplierOrderItems.length,
+    guias: dispatchGuides.length, itensGuias: dispatchGuideItems.length,
+    movimentos: stockMovements.length, auditoria: auditLogs.length,
+  };
+
+  const payload = {
+    _aviso:
+      "Backup completo do LRV Alimenta — guarde em local seguro (contém senhas criptografadas e dados da rede). Para restaurar, envie ao suporte; não edite este arquivo.",
+    app: "lrv-alimenta",
+    versao: "v0.16",
+    geradoEm: new Date().toISOString(),
+    geradoPor: me.name,
+    counts,
+    dados: {
+      users, years, weeks, schools, products, suppliers, licitations, assignments,
+      weekEntries, fits, supplierOrders, supplierOrderItems, dispatchGuides,
+      dispatchGuideItems, stockMovements, auditLogs, settings,
+    },
+  };
+
+  await sign({
+    userId: me.id, userName: me.name, action: "BACKUP", entity: "sistema",
+    detail: counts,
+  });
+
+  const nome = `backup-lrv-alimenta-${new Date().toISOString().slice(0, 10)}.json`;
+  return new NextResponse(JSON.stringify(payload, null, 1), {
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${nome}"`,
+      "Cache-Control": "no-store",
+    },
+  });
+}

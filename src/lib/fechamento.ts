@@ -62,8 +62,12 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
   // "tem fornecedor, saldo 0" (empenho pendente — só aviso, a distribuição gera
   // o pedido com os sliders livres)
   const directIds = [...byProduct.entries()].filter(([, p]) => !p.isStockable).map(([id]) => id);
+  // v0.16 — item licitado de fornecedor INATIVO não conta (fornecedor
+  // inativado sai da checagem e da distribuição, sem quebrar o histórico)
   const licits = directIds.length
-    ? await db.licitation.findMany({ where: { productId: { in: directIds }, active: true } })
+    ? await db.licitation.findMany({
+        where: { productId: { in: directIds }, active: true, supplier: { active: true } },
+      })
     : [];
   const licitSum = new Map<string, number>();
   const licitHas = new Set<string>();

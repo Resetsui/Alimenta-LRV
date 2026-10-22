@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.15
+# LRV Alimenta · v0.16
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,70 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.16 (patch — no Codespace, ~3 min + deploy)
+
+> **Versão de robustez + organização** — nada muda no dia a dia de quem lança
+> pedido; o que muda é a segurança contra imprevistos (e alguns atalhos novos
+> nos Cadastros). Fruto da leitura completa do sistema: 3 melhorias internas
+> importantes, a trava no seed e os itens verdes da lista.
+
+**O que mudou, em resumo:**
+
+- **Operações grandes agora são atômicas** (tudo-ou-nada): fechar semana,
+  reabrir, distribuir, confirmar despacho, guia suplementar, preparar ano e
+  deslocar semanas do recesso. Antes, se algo caísse no meio, ficava pela
+  metade (reserva dupla ou baixa incompleta). De quebra, o clique duplo em
+  “fechar semana” (ou a 2ª aba aberta) não reserva 2× — quem chega primeiro
+  fecha, o outro recebe “semana não está aberta”.
+- **Conta desativada perde o acesso na hora** — antes, quem foi desativado
+  continuava usando por até 8h (o tempo do login). Agora cada uso confere a
+  conta (e o papel ATUAL: promoveu alguém, vale sem re-login). Se sua
+  sessão terminar, o sistema volta para o login com um aviso amigável.
+- **Backup completo** — novo botão **“Backup JSON”** no topo dos Cadastros
+  (só Adm). Baixa TUDO (cadastros, semanas, lançamentos, estoque, pedidos,
+  guias e auditoria) num arquivo só. **Recomendação: baixar 1× por semana e
+  guardar no OneDrive/pendrive da secretaria** — o Supabase grátis não tem
+  restauração automática; esse arquivo é o plano B. Para restaurar, me
+  mande o arquivo (não importar na mão).
+- **Seed com trava de confirmação** — `bun run seed` agora MOSTRA o que o
+  banco tem e pede para digitar `APAGAR` antes de limpar (banco vazio segue
+  direto; para rotina de teste: `SEED_FORCE=1 bun run seed`). Acabou o
+  risco de rodar sem querer e perder tudo.
+- **Excluir fornecedor** (lixeira no card): sem histórico exclui de vez; com
+  histórico **inativa** o fornecedor **e os itens licitados dele** (saem da
+  distribuição e da grade; pedidos antigos intactos). Para voltar: editar o
+  fornecedor e religar os itens um a um.
+- **Renomear categoria em lote** (ícone de etiqueta no título da categoria):
+  todos os produtos passam para o novo nome de uma vez; se já existir uma
+  categoria com esse nome, **as duas se juntam**.
+- **Auditoria com filtros de verdade** — ação, usuário, entidade e busca
+  livre (ex.: digitar “reabrir” ou o nome de alguém), aplicados no servidor.
+- **Produto Ativo/Inativo** (botão de energia na linha do produto — pedido
+  seu): desativar tira o produto da grade de lançamento e das novas guias —
+  perfeito entre uma licitação e outra, sem poluir a digitação das escolas.
+  Reativar é um clique. No Estoque CD, o produto inativo **continua
+  aparecendo enquanto tiver saldo** (o CD não perde a prateleira de vista) e
+  some quando zerar. O histórico nunca é apagado.
+- **Corrigido: editar produto dava erro 500** desde a v0.14 (a tela mandava
+  campos a mais no salvamento) — agora edita normal.
+
+1. Faça upload do `lrv-alimenta-patch-v0.16.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.16.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.16: operações atômicas, sessão revalidada, backup completo, seed com confirmação, produto ativo/inativo, fornecedor com histórico, renomear categoria, filtros na auditoria" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+
+> 💡 Sobre as senhas padrão (lembrete da leitura do sistema): se ainda não
+> trocou as 6 senhas que vieram do seed (`Admin@2026` etc.), vale conferir em
+> Cadastros → Usuários — tentar entrar com a padrão é o teste mais rápido.
 
 ---
 

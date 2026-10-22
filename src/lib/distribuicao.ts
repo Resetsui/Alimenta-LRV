@@ -13,6 +13,12 @@ import { fitSchools, isDeficit, pctRanges, type SplitSchool } from "./split";
 //      aproxima os % (rodízio como desempate)
 //   4. Déficit (pedido > soma dos saldos): não trava — o pedido segue e o
 //      excedente vira pendência do fornecedor que receber (avisado na tela)
+//
+// v0.16 — applyPlan grava TUDO numa única transação (encaixes, pedidos REV,
+// guias de estocáveis e o avanço para ENVIADA): ou a semana inteira é
+// distribuída, ou nada é — nunca mais uma distribuição pela metade. As
+// gravações são em lote (createMany com ids gerados aqui), poucas viagens ao
+// banco: cabe com folga no limite de tempo da Vercel.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface PlanSupplier {
@@ -28,6 +34,8 @@ export interface PlanProduct {
 
 // Sugere o plano da semana: quem pediu cada perecível e quais fornecedores
 // têm saldo. A divisão em % é feita na tela (default proporcional ao saldo).
+// v0.16 — item licitado de fornecedor INATIVO não entra (fornecedor inativado
+// com histórico sai da distribuição sem quebrar os pedidos antigos).
 export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
   const entries = await db.weekEntry.findMany({
     where: { weekId, product: { isStockable: false } },
@@ -59,7 +67,7 @@ export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
   for (const [productId, list] of byProduct) {
     const product = list[0].product;
     const licits = await db.licitation.findMany({
-      where: { productId, active: true },
+      where: { productId, active: true, supplier: { active: true } },
       include: { supplier: true },
       orderBy: { supplier: { name: "asc" } },
     });
@@ -109,6 +117,7 @@ export async function applyPlan(
 
   // recalcula do banco — mesma fonte que alimentou a tela
   const suggested = new Map((await suggestPlan(weekId)).map((p) => [p.productId, p]));
+  const unitByProduct = new Map([...suggested.values()].map((p) => [p.productId, p.unit]));
   const fitsData: { productId: string; schoolId: string; quantity: number; supplierId: string }[] = [];
 
   for (const p of plans) {
@@ -164,86 +173,107 @@ export async function applyPlan(
     }
   }
 
-  // re-distribuição limpa o anterior (a semana ainda não despachou — garantido pela rota)
-  await db.fit.deleteMany({ where: { weekId } });
-  for (const f of fitsData) {
-    if (f.quantity <= 0) continue;
-    await db.fit.create({
-      data: {
-        weekId, productId: f.productId, schoolId: f.schoolId,
-        supplierId: f.supplierId, quantity: f.quantity, manual: false,
-      },
-    });
-  }
+  // ── gravação: UMA transação para tudo ──────────────────────────────────────
+  const result = await db.$transaction(async (tx) => {
+    // re-checagens DENTRO da transação (ninguém despacha/confere no meio)
+    const w = await tx.week.findUnique({ where: { id: weekId }, select: { status: true } });
+    if (!w) throw new Error("Semana inexistente");
+    if (w.status === "ABERTA") throw new Error("Feche a semana antes de distribuir");
+    const confirmed = await tx.dispatchGuide.count({ where: { weekId, confirmedAt: { not: null } } });
+    if (confirmed > 0) throw new Error("Semana já despachada — use lançamento extra (suplemento)");
 
-  // Pedidos por fornecedor — nova versão (REV)
-  const fits = await db.fit.findMany({ where: { weekId }, include: { product: true } });
-  const bySupplier = new Map<string, typeof fits>();
-  for (const f of fits) {
-    const arr = bySupplier.get(f.supplierId) ?? [];
-    arr.push(f);
-    bySupplier.set(f.supplierId, arr);
-  }
-  let orders = 0;
-  for (const [supplierId, list] of bySupplier) {
-    const last = await db.supplierOrder.findFirst({
-      where: { weekId, supplierId },
-      orderBy: { version: "desc" },
-    });
-    const order = await db.supplierOrder.create({
-      data: { weekId, supplierId, version: (last?.version ?? 0) + 1, createdBy: userId },
-    });
-    orders++;
-    for (const f of list) {
-      await db.supplierOrderItem.create({
-        data: { orderId: order.id, productId: f.productId, schoolId: f.schoolId, quantity: f.quantity, unit: f.product.unit },
+    // re-distribuição limpa o anterior (a semana ainda não despachou — garantido acima)
+    await tx.fit.deleteMany({ where: { weekId } });
+    const validFits = fitsData.filter((f) => f.quantity > 0);
+    if (validFits.length > 0) {
+      await tx.fit.createMany({
+        data: validFits.map((f) => ({
+          weekId, productId: f.productId, schoolId: f.schoolId,
+          supplierId: f.supplierId, quantity: f.quantity, manual: false,
+        })),
       });
     }
-  }
 
-  // Guias de estocáveis (CD) — só se não existirem ainda
-  const existingGuides = await db.dispatchGuide.count({ where: { weekId } });
-  let guides = 0;
-  if (existingGuides === 0) {
-    const stockEntries = await db.weekEntry.findMany({
-      where: { weekId, product: { isStockable: true } },
-      include: { school: true, product: true },
-      orderBy: { school: { name: "asc" } },
-    });
-    const bySchool = new Map<string, typeof stockEntries>();
-    for (const e of stockEntries) {
-      const arr = bySchool.get(e.schoolId) ?? [];
-      arr.push(e);
-      bySchool.set(e.schoolId, arr);
+    // Pedidos por fornecedor — nova versão (REV). Ids gerados aqui para gravar
+    // pedido + itens em 2 INSERTs só (versions vêm de um groupBy único).
+    const bySupplier = new Map<string, { productId: string; schoolId: string; quantity: number }[]>();
+    for (const f of validFits) {
+      const arr = bySupplier.get(f.supplierId) ?? [];
+      arr.push({ productId: f.productId, schoolId: f.schoolId, quantity: f.quantity });
+      bySupplier.set(f.supplierId, arr);
     }
-    const schools = await db.school.findMany({ orderBy: { name: "asc" } });
-    let num = 0;
-    for (const s of schools) {
-      const list = bySchool.get(s.id);
-      if (!list?.length) continue;
-      const guide = await db.dispatchGuide.create({
-        data: { weekId, schoolId: s.id, number: ++num, route: s.route ?? null },
+    let orders = 0;
+    if (bySupplier.size > 0) {
+      const lastVersions = await tx.supplierOrder.groupBy({
+        by: ["supplierId"], where: { weekId }, _max: { version: true },
       });
-      guides++;
-      for (const e of list) {
-        await db.dispatchGuideItem.create({
-          data: { guideId: guide.id, productId: e.productId, quantity: e.quantity, unit: e.product.unit },
-        });
+      const nextVersion = new Map(lastVersions.map((r) => [r.supplierId, (r._max.version ?? 0) + 1]));
+      const orderRows = [...bySupplier.entries()].map(([supplierId, list]) => ({
+        id: crypto.randomUUID(), weekId, supplierId,
+        version: nextVersion.get(supplierId) ?? 1, createdBy: userId,
+      }));
+      await tx.supplierOrder.createMany({ data: orderRows });
+      orders = orderRows.length;
+      const orderItems = orderRows.flatMap((o) =>
+        (bySupplier.get(o.supplierId) ?? []).map((f) => ({
+          orderId: o.id, productId: f.productId, schoolId: f.schoolId,
+          quantity: f.quantity, unit: unitByProduct.get(f.productId) ?? "",
+        })),
+      );
+      if (orderItems.length > 0) await tx.supplierOrderItem.createMany({ data: orderItems });
+    }
+
+    // Guias de estocáveis (CD) — só se não existirem ainda
+    const existingGuides = await tx.dispatchGuide.count({ where: { weekId } });
+    let guides = 0;
+    if (existingGuides === 0) {
+      const stockEntries = await tx.weekEntry.findMany({
+        where: { weekId, product: { isStockable: true } },
+        include: { product: true },
+      });
+      if (stockEntries.length > 0) {
+        const schools = await tx.school.findMany({ orderBy: { name: "asc" } });
+        const bySchool = new Map<string, typeof stockEntries>();
+        for (const e of stockEntries) {
+          const arr = bySchool.get(e.schoolId) ?? [];
+          arr.push(e);
+          bySchool.set(e.schoolId, arr);
+        }
+        const guideRows: { id: string; weekId: string; schoolId: string; number: number; route: string | null }[] = [];
+        let num = 0;
+        for (const s of schools) {
+          if (!bySchool.has(s.id)) continue;
+          guideRows.push({ id: crypto.randomUUID(), weekId, schoolId: s.id, number: ++num, route: s.route ?? null });
+        }
+        if (guideRows.length > 0) {
+          await tx.dispatchGuide.createMany({ data: guideRows });
+          guides = guideRows.length;
+          const guideItems = guideRows.flatMap((g) =>
+            (bySchool.get(g.schoolId) ?? []).map((e) => ({
+              guideId: g.id, productId: e.productId, quantity: e.quantity, unit: e.product.unit,
+            })),
+          );
+          await tx.dispatchGuideItem.createMany({ data: guideItems });
+        }
       }
     }
-  }
+
+    // Semana avança para ENVIADA (pedidos enviados aos fornecedores) — só na
+    // 1ª vez: re-distribuição preserva a data de envio original
+    await tx.week.updateMany({
+      where: { id: weekId, status: { not: "ENVIADA" } },
+      data: { status: "ENVIADA", sentAt: new Date() },
+    });
+
+    return { orders, guides };
+  }, { timeout: 60000, maxWait: 15000 });
 
   await sign({
     userId, userName, action: "DISTRIBUIR", entity: "semana", entityId: weekId,
-    detail: { produtos: plans.length, pedidos: orders, guias: guides },
+    detail: { produtos: plans.length, pedidos: result.orders, guias: result.guides },
   });
 
-  // Semana avança para ENVIADA (pedidos enviados aos fornecedores)
-  if (week.status !== "ENVIADA") {
-    await db.week.update({ where: { id: weekId }, data: { status: "ENVIADA", sentAt: new Date() } });
-  }
-
-  return { orders, guides };
+  return result;
 }
 
 export async function nextGuideNumber(weekId: string): Promise<number> {

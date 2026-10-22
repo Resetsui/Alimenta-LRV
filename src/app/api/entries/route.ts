@@ -33,12 +33,17 @@ export async function GET(req: Request) {
   const rank = catRankFn(await orderedCategories());
   products.sort((a, b) => rank(a.category) - rank(b.category) || a.adminOrder - b.adminOrder || a.name.localeCompare(b.name, "pt-BR"));
 
-  const licits = await db.licitation.findMany({ where: { active: true } });
+  // v0.16 — item licitado de fornecedor INATIVO não entra (mesma regra da
+  // distribuição e do fechamento) e o nome do fornecedor vem junto no include
+  // (antes era 1 consulta por item — a grade abria mais devagar a cada semana)
+  const licits = await db.licitation.findMany({
+    where: { active: true, supplier: { active: true } },
+    include: { supplier: true },
+  });
   const licitByProduct = new Map<string, { balance: number; price: number; licitName: string | null; supplier: string }[]>();
   for (const l of licits) {
-    const sup = await db.supplier.findUnique({ where: { id: l.supplierId } });
     const arr = licitByProduct.get(l.productId) ?? [];
-    arr.push({ balance: l.balance, price: l.price, licitName: l.licitName, supplier: sup?.name ?? "—" });
+    arr.push({ balance: l.balance, price: l.price, licitName: l.licitName, supplier: l.supplier.name });
     licitByProduct.set(l.productId, arr);
   }
   const licitTotal = (pid: string) => (licitByProduct.get(pid) ?? []).reduce((s, l) => s + l.balance, 0);
