@@ -1299,7 +1299,9 @@ function CalendarioTab() {
     try {
       const body: Record<string, unknown> = { id: editId, shiftFollowing };
       if (form.startDate) body.startDate = `${form.startDate}T12:00:00`;
-      if (form.closeDue) body.closeDue = `${form.closeDue}T17:00:00`;
+      // v0.19 — 15h de Cuiabá = 19:00 UTC (horário único do fechamento;
+      // o Z é intencional: independe do fuso do servidor)
+      if (form.closeDue) body.closeDue = `${form.closeDue}T19:00:00Z`;
       if (form.dispatchFrom) body.dispatchFrom = `${form.dispatchFrom}T08:00:00`;
       if (form.dispatchTo) body.dispatchTo = `${form.dispatchTo}T16:00:00`;
       if (form.deliveryDate) body.deliveryDate = `${form.deliveryDate}T07:00:00`;
@@ -1369,7 +1371,7 @@ function CalendarioTab() {
                     {w.label} →
                   </button>
                   <span className="text-xs text-muted-foreground">
-                    fecha <b className="text-foreground">{fmtDate(w.closeDue)} 17h</b> · vans {fmtDate(w.dispatchFrom)} e {fmtDate(w.dispatchTo)} · entrega {fmtDate(w.deliveryDate)}
+                    fecha <b className="text-foreground">{fmtDate(w.closeDue)} 15h</b> · vans {fmtDate(w.dispatchFrom)} e {fmtDate(w.dispatchTo)} · entrega {fmtDate(w.deliveryDate)}
                   </span>
                   {w.status !== "ABERTA" && (
                     <Badge variant="secondary" className="text-[10px]">{w.status === "FECHADA" ? "fechada" : "enviada"}</Badge>
@@ -1401,7 +1403,7 @@ function CalendarioTab() {
           </DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5"><Label>Início (seg/ter)</Label><Input type="date" value={form.startDate ?? ""} onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))} /></div>
-            <div className="space-y-1.5"><Label>Fechamento</Label><Input type="date" value={form.closeDue ?? ""} onChange={(e) => setForm((f) => ({ ...f, closeDue: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Fechamento · 15h</Label><Input type="date" value={form.closeDue ?? ""} onChange={(e) => setForm((f) => ({ ...f, closeDue: e.target.value }))} /><p className="text-[11px] text-muted-foreground -mt-0.5">prazo às 15h, horário de Cuiabá</p></div>
             <div className="space-y-1.5"><Label>Despacho de</Label><Input type="date" value={form.dispatchFrom ?? ""} onChange={(e) => setForm((f) => ({ ...f, dispatchFrom: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Despacho até</Label><Input type="date" value={form.dispatchTo ?? ""} onChange={(e) => setForm((f) => ({ ...f, dispatchTo: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Entrega fornecedores</Label><Input type="date" value={form.deliveryDate ?? ""} onChange={(e) => setForm((f) => ({ ...f, deliveryDate: e.target.value }))} /></div>

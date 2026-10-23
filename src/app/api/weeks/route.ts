@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { fmtBR, pipelineDefaults, mondaysOf } from "@/lib/calendar";
+import { fixLegacyCloseDue } from "@/lib/close-due";
 import { reserveWeek, releaseWeekReservations } from "@/lib/estoque";
 import { closeCheck } from "@/lib/fechamento";
 
@@ -11,6 +12,11 @@ import { closeCheck } from "@/lib/fechamento";
 export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+
+  // v0.19 — antes de listar: sobe closeDue legado (17:00 UTC) para a regra
+  // nova (19:00 UTC = 15h de Cuiabá). Idempotente — ver close-due.ts.
+  await fixLegacyCloseDue();
+
   const url = new URL(req.url);
   const year = Number(url.searchParams.get("year") ?? 0);
 

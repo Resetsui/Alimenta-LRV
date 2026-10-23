@@ -2,11 +2,19 @@
 //
 // Ciclo (defaults calculados; TODOS editáveis pelo admin — feriado/recesso):
 //   lançamento  qui/sex de W-2   (a semana abre na segunda de W-2)
-//   fechamento  sexta de W-2 17h (closeDue = startDate − 10d)
+//   fechamento  sexta de W-2 15h de Cuiabá (closeDue = startDate − 10d)
 //   envio       junto com o fechamento (sexta à tarde)
 //   despacho CD qui/sex de W-1 (dispatchFrom/To = startDate − 4d/−3d)
 //   entrega     início de W (deliveryDate — deslocável p/ terça pós-recesso)
 //   consumo     semana W (startDate .. endDate)
+
+// v0.19 — hora única de fechamento: 15:00 NO HORÁRIO DE CUIABÁ (UTC−4 — MT
+// não tem horário de verão) = 19:00 UTC. Toda comparação de atraso e toda
+// gravação de closeDue usa este instante. Antes era setHours(17) na hora
+// LOCAL do servidor (UTC na Vercel) = 13:00 em Cuiabá — o prazo “estourava”
+// 2h antes do que o rótulo “17h” prometia. setUTCHours deixa o instante
+// certo em QUALQUER fuso em que o servidor rode.
+export const CLOSE_HOUR_UTC = 19;
 
 export const WEEK_LABEL = (start: Date): string =>
   `Semana ${fmtBR(start)}`;
@@ -14,7 +22,7 @@ export const WEEK_LABEL = (start: Date): string =>
 export function fmtBR(dt: Date): string {
   // datas "puras" (startDate, deliveryDate…) são gravadas à meia-noite UTC —
   // ler pela data UTC evita o erro de dia-anterior quando o servidor roda em
-  // outro fuso; timestamps (17h, generatedAt…) usam a data local do servidor.
+  // outro fuso; timestamps (19h do closeDue, generatedAt…) usam a data local
   const pureDate = dt.getTime() % 86400000 === 0;
   const d = pureDate ? dt.getUTCDate() : dt.getDate();
   const m = pureDate ? dt.getUTCMonth() + 1 : dt.getMonth() + 1;
@@ -31,7 +39,8 @@ export function addDays(dt: Date, n: number): Date {
 
 // Defaults de pipeline a partir da data de início
 export function pipelineDefaults(startDate: Date) {
-  const closeDue = addDays(startDate, -10); closeDue.setHours(17, 0, 0, 0);
+  const closeDue = addDays(startDate, -10);
+  closeDue.setUTCHours(CLOSE_HOUR_UTC, 0, 0, 0); // 15:00 Cuiabá = 19:00 UTC
   return {
     closeDue,
     dispatchFrom: addDays(startDate, -4),

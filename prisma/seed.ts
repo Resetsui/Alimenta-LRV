@@ -327,7 +327,8 @@ async function main() {
         semester: w.sem,
         monthIndex: w.month,
         weekIndex: w.idx,
-        closeDue: (() => { const c = addDays(w.start, -10); c.setHours(17, 0, 0, 0); return c; })(),
+        // v0.19 — 15h de Cuiabá (UTC−4) = 19:00 UTC; ver CLOSE_HOUR_UTC no calendar.ts
+        closeDue: (() => { const c = addDays(w.start, -10); c.setUTCHours(19, 0, 0, 0); return c; })(),
         dispatchFrom: addDays(w.start, -4),
         dispatchTo: addDays(w.start, -3),
         deliveryDate: w.start,

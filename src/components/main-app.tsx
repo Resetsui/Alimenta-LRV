@@ -282,7 +282,7 @@ export function MainApp() {
             </div>
             {activeWeek && (
               <div className="hidden xl:flex items-center gap-2 text-xs text-muted-foreground pl-1">
-                <span>fecha {fmtBR(activeWeek.closeDue)} 17h</span>
+                <span>fecha {fmtBR(activeWeek.closeDue)} 15h</span>
                 <span className="text-border">|</span>
                 <span>despacho {activeWeek.deliveryDate ? "" : ""}{activeWeek.label.replace("Semana ", "sem. ")}</span>
               </div>

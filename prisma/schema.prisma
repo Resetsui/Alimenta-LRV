@@ -53,7 +53,7 @@ model Week {
   monthIndex   Int // 2..12
   weekIndex    Int // sequência dentro do ano
   status       String    @default("ABERTA") // ABERTA | FECHADA | ENVIADA
-  closeDue     DateTime // prazo de fechamento (default: startDate - 10d, 17h) — sex de W-2
+  closeDue     DateTime // prazo de fechamento (default: startDate - 10d, 15h de Cuiabá = 19:00 UTC) — sex de W-2
   dispatchFrom DateTime? // default: startDate - 4d (qui W-1)
   dispatchTo   DateTime? // default: startDate - 3d (sex W-1)
   deliveryDate DateTime? // entrega dos fornecedores (default: startDate; deslocável p/ terça pós-feriado)

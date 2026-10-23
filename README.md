@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.18
+# LRV Alimenta · v0.19
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,43 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.19 (patch — no Codespace, ~3 min + deploy)
+
+> **Versão do prazo de fechamento** — o prazo agora vale até as **15h, horário
+> de Cuiabá** (antes o servidor gravava 17h no fuso dele, que é UTC — ou seja,
+> 13h de Cuiabá: o aviso de "fechamento atrasado" estourava 2h antes do
+> combinado).
+
+**O que mudou, em resumo:**
+
+- **Regra única**: fechamento da semana sempre às **15h de Cuiabá (UTC−4) =
+  19h UTC** — no calendário gerado, na edição manual de datas (Cadastros) e
+  no seed. Mato Grosso não tem horário de verão, então é fixo o ano todo.
+- **As semanas que já existem se corrigem sozinhas**: ao abrir qualquer tela
+  que mostra prazo (Iniciar, Calendário, Cadastros), o sistema sobe o prazo
+  antigo (13h de Cuiabá) para 15h — uma vez só, sem passo manual. O aviso
+  "fechamento atrasado" que aparecia 2h mais cedo simplesmente para de
+  aparecer antes da hora.
+- **Rótulos atualizados**: a barra do topo e os Cadastros agora mostram
+  "fecha dd/mm **15h**"; o diálogo de ajuste de datas explica "prazo às 15h,
+  horário de Cuiabá".
+- A contagem regressiva do card "Semana em andamento" (Iniciar) segue o mesmo
+  instante de sempre — agora na hora certa.
+
+1. Faça upload do `lrv-alimenta-patch-v0.19.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.19.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed —
+   a correção dos prazos antigos acontece sozinha no primeiro acesso.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.19: prazo de fechamento às 15h de Cuiabá (19h UTC) em todo o sistema, com correção automática das semanas existentes" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
 
 ---
 
