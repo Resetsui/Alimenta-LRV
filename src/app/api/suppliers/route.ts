@@ -36,6 +36,9 @@ export async function GET() {
           .map((l) => ({
             id: l.id, productId: l.productId, product: l.product.name, unit: l.product.unit,
             licitName: l.licitName, price: l.price, price2: l.price2, balance: l.balance, capacity: l.capacity,
+            // v0.20 — saldo em R$ (empenhos.saldo_disponivel espelhado do
+            // contratos; null = ainda não sincronizado)
+            balanceMoney: l.balanceMoney,
             active: l.active,
           })),
       };

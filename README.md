@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.19
+# LRV Alimenta · v0.20
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,62 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.20 (patch — no Codespace, ~4 min + deploy)
+
+> **Versão do saldo real do contratos** — os saldos deixam de ser número de
+> demonstração e passam a vir dos **empenhos ativos do sistema de contratos**
+> (mesmo Supabase), com **soma quando o produto tem 2 fornecedores** e
+> **preço/valor por fornecedor** (2 fornecedores = 2 valores diferentes, cada
+> pedido sai com o preço dele).
+
+**O que mudou, em resumo:**
+
+- **Botão "Sincronizar saldos"** em Cadastros › Fornecedores: lê os empenhos
+  ativos do contratos e atualiza o espelho local — saldo por fornecedor em
+  unidade **e em R$**, teto licitado e preço licitado. Depois de registrar
+  pedidos LÁ, é só clicar AQUI para tudo (lançamento, distribuição, pedidos)
+  ficar em dia com o contrato. O relatório da sincronização mostra o que veio,
+  o que mudou e o que ficou de fora (e por quê).
+- **Por que o saldo estava "errado" até aqui**: os números vinham do seed de
+  demonstração (a planilha FORNECEDOR nunca trouxe saldos reais — chegaram
+  nulos e eram preenchidos com valores fictícios plausíveis). A partir desta
+  versão a fonte da verdade é o contratos, via sincronização.
+- **Produto com 2 fornecedores = SOMA**: a coluna "saldo" do lançamento mostra
+  a soma dos fornecedores (com selo "2 forn. · soma") e o tooltip traz a
+  composição: "COOPERLAF: 6.250 (R$ 56.875) · R$ 9,10/kg — M.A.E: 6.250 …".
+- **2 fornecedores, 2 valores**: o R$ estimado do lançamento usa a **média**
+  dos preços licitados e a linha mostra a **faixa** ("ref. R$ 8,75–9,10")
+  quando os preços divergem; a distribuição mostra o preço de cada fornecedor
+  no chip (para privilegiar o mais barato no corte); o **pedido impresso de
+  cada fornecedor sai com o preço DELE por item + VALOR TOTAL ESTIMADO** (e o
+  pedido extra também).
+- Itens que existem aqui mas NÃO têm empenho ativo no contratos aparecem no
+  relatório da sincronização ("Aqui, mas sem empenho ativo") — o saldo deles
+  não muda sozinho: zere ou inative pelo lápis se for resquício da planilha.
+
+**PASSO A PASSO** (esta versão TEM mudança de banco — 1 coluna nova):
+
+1. Faça upload do `lrv-alimenta-patch-v0.20.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.20.zip
+   ```
+2. Rode **uma vez** o push do banco (adiciona a coluna `balanceMoney` — saldo
+   em R$ do contratos; é adição segura, não apaga nada):
+   ```bash
+   bun run db:push
+   ```
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.20: saldos reais do contratos (sincronização), soma com 2 fornecedores e preço/valor por fornecedor" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+4. **Primeira sincronização**: Cadastros › Fornecedores › **Sincronizar
+   saldos** → confira o relatório (lidas/atualizadas/criadas e as listas de
+   fora). Recomenda-se sincronizar sempre depois de registrar pedidos no
+   sistema de contratos.
 
 ---
 

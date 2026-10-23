@@ -24,6 +24,10 @@ import { fitSchools, isDeficit, pctRanges, type SplitSchool } from "./split";
 export interface PlanSupplier {
   licitId: string; supplierId: string; supplierName: string;
   licitName: string | null; balance: number; balanceTotal: number | null;
+  // v0.20 — preço licitado DESTE fornecedor (mesmo produto, 2 fornecedores
+  // = 2 valores diferentes: aparece no chip da distribuição para decidir
+  // o corte e sai no pedido impresso de cada um)
+  price: number;
 }
 export interface PlanProduct {
   productId: string; productName: string; unit: string; total: number; category: string;
@@ -88,6 +92,7 @@ export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
     const suppliers: PlanSupplier[] = licits.map((l) => ({
       licitId: l.id, supplierId: l.supplierId, supplierName: l.supplier.name,
       licitName: l.licitName, balance: l.balance, balanceTotal: l.balanceTotal,
+      price: l.price,
     }));
     const lastSupplier: Record<string, string> = {};
     for (const s of schools) {

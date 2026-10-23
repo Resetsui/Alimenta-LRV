@@ -138,6 +138,10 @@ model Supplier {
 // No deploy compartilhado (mesmo Supabase), sincronizado por view read-only do schema contratos.
 // balance = volume licitado disponível (trava dura da distribuição)
 // capacity = capacidade semanal do fornecedor (default; ajustável na hora da distribuição)
+// v0.20: balanceMoney = saldo em R$ (empenhos.saldo_disponivel do contratos) —
+//        informativo; balance/balanceTotal/balanceMoney vêm da sincronização
+//        (Cadastros › Fornecedores › Sincronizar saldos), price/capacity/active
+//        continuam sendo ajuste fino local.
 model Licitation {
   id        String   @id @default(cuid())
   productId String
@@ -149,6 +153,7 @@ model Licitation {
   price2    Float? // 2º semestre
   balance   Float    @default(0) // saldo DISPONÍVEL para pedir (empenhado) — a trava dura
   balanceTotal Float? // teto LICITADO do contrato (referência; null = não informado)
+  balanceMoney Float? // saldo em R$ (empenhos.saldo_disponivel) — v0.20, só leitura do contratos
   capacity  Float? // null = sem limite além do saldo
   active    Boolean  @default(true)
   createdAt DateTime @default(now())

@@ -25,6 +25,8 @@ import {
 interface PlanSupplier {
   licitId: string; supplierId: string; supplierName: string; licitName: string | null;
   balance: number; balanceTotal: number | null;
+  // v0.20 — preço licitado DESTE fornecedor (2 fornecedores = 2 valores)
+  price: number;
 }
 interface PlanProduct {
   productId: string; productName: string; unit: string; total: number; category: string;
@@ -305,6 +307,13 @@ export function DistribuicaoView() {
                       title={`${s.supplierName}${s.licitName ? ` — ${s.licitName}` : ""}`}
                     >
                       {s.supplierName}
+                      {/* v0.20 — preço DESTE fornecedor no chip: com 2 preços
+                          diferentes, o corte pode privilegiar o mais barato */}
+                      {s.price > 0 && (
+                        <span className="ml-1.5 text-[11px] font-normal text-muted-foreground tabular-nums">
+                          R$ {s.price.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/{p.unit}
+                        </span>
+                      )}
                     </span>
                     {s.balance <= 0.001 && s.balanceTotal != null && s.balanceTotal > 0 && (
                       <Badge variant="outline" className="text-[10px] h-5 text-amber-600 border-amber-400/60">aguardando empenho</Badge>

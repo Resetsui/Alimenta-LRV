@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2, FileDown,
-  DatabaseBackup, Power, PowerOff, Tags,
+  DatabaseBackup, Power, PowerOff, Tags, RefreshCw,
 } from "lucide-react";
 
 // tipos resumidos
@@ -33,7 +33,16 @@ interface School {
   contactName: string | null; contactPhone: string | null; cookEmails: string | null; active: boolean;
   usage: { entries: number; guides: number; fits: number };
 }
-interface Licitation { id: string; supplier: string; supplierId: string; isAF: boolean; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null }
+interface Licitation { id: string; supplier: string; supplierId: string; isAF: boolean; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null; balanceMoney?: number | null }
+// v0.20 — relatório da sincronização de saldos com o contratos
+interface SyncReport {
+  at: string | null;
+  lidosContratos: number; atualizados: number; inalterados: number; itensCriados: number;
+  fornecedoresCriados: string[];
+  semProdutoAqui: { name: string; fornecedor: string; saldo: number }[];
+  semSaldoNoContratos: string[];
+  mudancas: { product: string; fornecedor: string; de: number; para: number }[];
+}
 interface Product {
   id: string; name: string; unit: string; category: string; origin: string; isStockable: boolean;
   adminOrder: number; approvedBrand: string | null; licitCode: string | null; price: number; price2: number | null; active: boolean;
@@ -43,7 +52,7 @@ interface Product {
 interface Supplier {
   id: string; name: string; isAF: boolean; cnpj: string | null; email: string | null; phone: string | null; contractNumber: string | null; active: boolean;
   usage: { licits: number; orders: number; fits: number; total: number };
-  licitations: { id: string; productId: string; product: string; unit: string; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null; active: boolean }[];
+  licitations: { id: string; productId: string; product: string; unit: string; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null; balanceMoney: number | null; active: boolean }[];
 }
 interface UserRow { id: string; name: string; email: string; role: string; active: boolean; lastSeenAt: string | null }
 interface WeekRow {
@@ -800,9 +809,33 @@ function FornecedoresTab() {
   const [supForm, setSupForm] = useState({ name: "", cnpj: "", email: "", phone: "", contractNumber: "", isAF: false, active: true });
   // v0.16 — exclusão/inativação de fornecedor (mesma regra de escolas e produtos)
   const [delSup, setDelSup] = useState<Supplier | null>(null);
+  // v0.20 — sincronização dos saldos reais (empenhos do sistema de contratos)
+  const [syncing, setSyncing] = useState(false);
+  const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
+  const [lastSync, setLastSync] = useState<SyncReport | null>(null);
 
   const load = () => api<{ suppliers: Supplier[] }>("/api/suppliers").then((r) => setSuppliers(r.suppliers)).catch((e) => toast.error(e.message));
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    // selo "última sincronização" (Setting do servidor)
+    api<SyncReport>("/api/sync-saldos").then(setLastSync).catch(() => {});
+  }, []);
+
+  // v0.20 — puxa os empenhos ativos do contratos e atualiza o espelho local
+  // (balance/balanceMoney/balanceTotal). Depois de registrar pedidos LÁ, é
+  // só clicar aqui para os saldos desta tela (e do lançamento/distribuição)
+  // ficarem em dia com o contrato.
+  const runSync = async () => {
+    setSyncing(true);
+    try {
+      const r = await api<SyncReport>("/api/sync-saldos", { method: "POST" });
+      setSyncReport(r);
+      setLastSync(r);
+      toast.success(`Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados`);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setSyncing(false); }
+  };
 
   // v0.16 — sem histórico exclui de vez; com histórico o servidor INATIVA o
   // fornecedor e os itens licitados dele (saem da distribuição e da grade;
@@ -877,10 +910,15 @@ function FornecedoresTab() {
   if (!suppliers) return <Loading />;
   return (
     <>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2 items-center">
         <Button size="sm" onClick={() => setNewOpen(true)}><Plus className="w-3.5 h-3.5" /> Novo fornecedor</Button>
-        <span className="text-xs text-muted-foreground self-center">
-          itens licitados = espelho do sistema de contratos (trava dura no saldo)
+        <Button size="sm" variant="secondary" onClick={runSync} disabled={syncing} title="Lê os empenhos ativos do sistema de contratos e atualiza os saldos desta tela, do lançamento e da distribuição">
+          {syncing ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          Sincronizar saldos
+        </Button>
+        <span className="text-xs text-muted-foreground">
+          saldos reais vêm do contratos (empenhos) — sincronize depois de registrar pedidos lá
+          {lastSync?.at && ` · última ${new Date(lastSync.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`}
         </span>
       </div>
       <div className="grid gap-3 lg:grid-cols-2">
@@ -920,8 +958,16 @@ function FornecedoresTab() {
                     className={cn("w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent/50", !l.active && "opacity-50")}
                   >
                     <span className="flex-1 truncate text-xs font-medium">{l.product}</span>
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      saldo {l.balance.toLocaleString("pt-BR")} · cap {l.capacity?.toLocaleString("pt-BR") ?? "∞"}
+                    {/* v0.20 — saldo em un. + R$ (espelho do contratos) e preço
+                        licitado DESTE fornecedor (2 fornecedores = 2 valores) */}
+                    <span
+                      className="text-xs text-muted-foreground tabular-nums shrink-0"
+                      title={`saldo ${l.balance.toLocaleString("pt-BR")}${l.balanceMoney != null ? ` · R$ ${l.balanceMoney.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}` : " (sem sincronização)"}${l.price > 0 ? ` · preço R$ ${l.price.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}` : ""}`}
+                    >
+                      saldo {l.balance.toLocaleString("pt-BR")}
+                      {l.balanceMoney != null && ` (R$ ${l.balanceMoney.toLocaleString("pt-BR", { maximumFractionDigits: 0 })})`}
+                      {l.price > 0 && ` · R$ ${l.price.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
+                      {` · cap ${l.capacity?.toLocaleString("pt-BR") ?? "∞"}`}
                     </span>
                   </button>
                 ))}
@@ -930,6 +976,85 @@ function FornecedoresTab() {
           </Card>
         ))}
       </div>
+
+      {/* v0.20 — relatório da sincronização de saldos com o contratos: o que
+          veio, o que mudou, o que ficou de fora (e por quê) */}
+      <Dialog open={!!syncReport} onOpenChange={(o) => !o && setSyncReport(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Sincronização de saldos — sistema de contratos</DialogTitle>
+            <DialogDescription>
+              Espelho atualizado com os empenhos ativos do contratos: saldo por fornecedor (unidade e R$),
+              teto licitado e preço. Itens que NÃO vieram do contratos mantêm o saldo atual — confira as listas abaixo.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="text-sm space-y-3 max-h-[60vh] overflow-y-auto thin-scroll pr-1">
+            <div className="grid grid-cols-4 gap-2 text-xs">
+              <div className="rounded-lg border p-2">
+                <div className="text-muted-foreground">lidas</div>
+                <div className="text-lg font-bold tabular-nums">{syncReport?.lidosContratos ?? 0}</div>
+              </div>
+              <div className="rounded-lg border p-2">
+                <div className="text-muted-foreground">atualizadas</div>
+                <div className="text-lg font-bold tabular-nums">{syncReport?.atualizados ?? 0}</div>
+              </div>
+              <div className="rounded-lg border p-2">
+                <div className="text-muted-foreground">inalteradas</div>
+                <div className="text-lg font-bold tabular-nums">{syncReport?.inalterados ?? 0}</div>
+              </div>
+              <div className="rounded-lg border p-2">
+                <div className="text-muted-foreground">criadas</div>
+                <div className="text-lg font-bold tabular-nums">{syncReport?.itensCriados ?? 0}</div>
+              </div>
+            </div>
+            {(syncReport?.fornecedoresCriados?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Fornecedores criados ({syncReport!.fornecedoresCriados.length})</div>
+                <div className="text-muted-foreground">{syncReport!.fornecedoresCriados.join(" · ")}</div>
+              </div>
+            )}
+            {(syncReport?.semProdutoAqui?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">No contratos, mas sem produto equivalente aqui ({syncReport!.semProdutoAqui.length})</div>
+                <div className="text-muted-foreground leading-relaxed">
+                  {syncReport!.semProdutoAqui.slice(0, 40).map((x) => `${x.name} — ${x.fornecedor} (saldo ${x.saldo.toLocaleString("pt-BR")})`).join(" · ")}
+                  {syncReport!.semProdutoAqui.length > 40 && " …"}
+                </div>
+                <div className="text-muted-foreground">
+                  O saldo deles não entra aqui enquanto não houver produto com o nome correspondente — crie ou renomeie pelo nome da licitação.
+                </div>
+              </div>
+            )}
+            {(syncReport?.semSaldoNoContratos?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Aqui, mas sem empenho ativo no contratos ({syncReport!.semSaldoNoContratos.length})</div>
+                <div className="text-muted-foreground leading-relaxed">
+                  {syncReport!.semSaldoNoContratos.slice(0, 40).join(" · ")}
+                  {syncReport!.semSaldoNoContratos.length > 40 && " …"}
+                </div>
+                <div className="text-muted-foreground">
+                  O saldo destes NÃO mudou nesta sincronização — pode ser saldo antigo da planilha, contrato encerrado ou empenho ainda não lançado lá. Zere ou inative pelo lápis se não servir.
+                </div>
+              </div>
+            )}
+            {(syncReport?.mudancas?.length ?? 0) > 0 && (
+              <details className="text-xs">
+                <summary className="font-semibold cursor-pointer">Mudanças de saldo ({syncReport!.mudancas.length}{syncReport!.mudancas.length >= 200 ? "+" : ""})</summary>
+                <div className="mt-1 space-y-0.5 text-muted-foreground max-h-40 overflow-y-auto thin-scroll">
+                  {syncReport!.mudancas.map((m, i) => (
+                    <div key={i} className="tabular-nums">
+                      {m.product} — {m.fornecedor}: {m.de.toLocaleString("pt-BR")} → {m.para.toLocaleString("pt-BR")}
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setSyncReport(null)}>Fechar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!editLicit} onOpenChange={(o) => !o && setEditLicit(null)}>
         <DialogContent className="max-w-md">

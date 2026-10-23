@@ -41,29 +41,36 @@ export async function GET(req: Request) {
     where: { active: true, supplier: { active: true } },
     include: { supplier: true },
   });
-  const licitByProduct = new Map<string, { balance: number; price: number; licitName: string | null; supplier: string }[]>();
+  const licitByProduct = new Map<string, { balance: number; balanceMoney: number | null; price: number; licitName: string | null; supplier: string }[]>();
   for (const l of licits) {
     const arr = licitByProduct.get(l.productId) ?? [];
-    arr.push({ balance: l.balance, price: l.price, licitName: l.licitName, supplier: l.supplier.name });
+    arr.push({ balance: l.balance, balanceMoney: l.balanceMoney, price: l.price, licitName: l.licitName, supplier: l.supplier.name });
     licitByProduct.set(l.productId, arr);
   }
   const licitTotal = (pid: string) => (licitByProduct.get(pid) ?? []).reduce((s, l) => s + l.balance, 0);
-  const licitPrice = (pid: string) => {
-    const ls = licitByProduct.get(pid) ?? [];
-    return ls.length ? ls[0].price : 0;
-  };
 
   const stockIds = products.filter((p) => p.isStockable).map((p) => p.id);
   const layers = await stockLayers(stockIds);
 
   const productInfo = products.map((p) => {
     const licitsP = licitByProduct.get(p.id) ?? [];
-    const priceRef = licitsP.length ? licitsP[0].price : p.price;
+    // v0.20 — preço com 2 fornecedores = 2 preços diferentes: o R$ estimado
+    // usa a MÉDIA dos preços licitados >0 (mesma regra determinística dos
+    // relatórios — nunca "o primeiro que vier"); a grade mostra a FAIXA
+    // (mín–máx) quando os preços divergem, e o tooltip traz o preço de cada
+    // fornecedor. Sem licitação → preço de referência do cadastro.
+    const licitPrices = licitsP.map((l) => l.price).filter((v) => v > 0);
+    const priceRef = licitPrices.length
+      ? licitPrices.reduce((s, v) => s + v, 0) / licitPrices.length
+      : p.price;
     return {
       id: p.id, name: p.name, unit: p.unit, category: p.category, origin: p.origin,
       isStockable: p.isStockable, approvedBrand: p.approvedBrand,
       licitName: licitsP.length ? licitsP[0].licitName : null,
       suppliers: licitsP.map((l) => l.supplier),
+      // v0.20 — saldo E preço por fornecedor (o lançamento mostra a SOMA do
+      // saldo e a composição: "COOPERLAF 6.250 + M.A.E 6.250" no tooltip)
+      saldos: licitsP.map((l) => ({ supplier: l.supplier, balance: l.balance, balanceMoney: l.balanceMoney, price: l.price })),
       price: priceRef,
       balance: p.isStockable
         ? (layers.get(p.id)?.available ?? 0)

@@ -55,22 +55,27 @@ export async function GET(req: Request) {
     db.school.findMany({ where: { id: { in: schoolIds } } }),
     // v0.17 — itens licitados de TODOS os produtos de uma vez, indexados por
     // fornecedor|produto (a mesma informação que era buscada pedido a pedido)
+    // v0.20 — price junto: o pedido de CADA fornecedor sai com O preço dele
+    // (mesmo produto com 2 fornecedores = 2 valores diferentes)
     db.licitation.findMany({
       where: { productId: { in: productIds }, active: true },
-      select: { supplierId: true, productId: true, licitName: true },
+      select: { supplierId: true, productId: true, licitName: true, price: true },
     }),
   ]);
 
   const prodById = new Map(products.map((p) => [p.id, p]));
   const schoolById = new Map(schools.map((s) => [s.id, s]));
-  const licitNameBy = new Map(licits.map((l) => [`${l.supplierId}|${l.productId}`, l.licitName]));
-  const licitNameOf = (supplierId: string, productId: string) => licitNameBy.get(`${supplierId}|${productId}`) ?? null;
+  const licitBy = new Map(licits.map((l) => [`${l.supplierId}|${l.productId}`, l]));
+  const licitNameOf = (supplierId: string, productId: string) => licitBy.get(`${supplierId}|${productId}`)?.licitName ?? null;
+  // preço licitado DESTE fornecedor para o produto (0 = sem preço cadastrado)
+  const priceOf = (supplierId: string, productId: string) => licitBy.get(`${supplierId}|${productId}`)?.price ?? 0;
 
   // agrupar por fornecedor, mantendo apenas a MAIOR versão (a atual; anteriores = histórico REV)
   const bySupplier = new Map<string, {
     supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null };
     version: number; generatedAt: string;
-    rows: { productId: string; product: string; licitName: string | null; unit: string; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[]; total: number }[];
+    rows: { productId: string; product: string; licitName: string | null; unit: string; price: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[]; total: number; value: number }[];
+    totalValue: number;
   }>();
   for (const o of orders) {
     const cur = bySupplier.get(o.supplierId);
@@ -85,6 +90,11 @@ export async function GET(req: Request) {
       const rows = [...byProduct.entries()]
         .map(([pid, list]) => {
           const p = prodById.get(pid);
+          const total = list.reduce((s, x) => s + x.quantity, 0);
+          // v0.20 — preço e valor DESTE fornecedor (0 quando não cadastrado;
+          // o impresso mostra "—" e não entra no total)
+          const price = priceOf(o.supplierId, pid);
+          const value = price > 0 ? price * total : 0;
           const perSchool = list
             .map((x) => ({
               schoolId: x.schoolId,
@@ -95,37 +105,46 @@ export async function GET(req: Request) {
             .sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || a.school.localeCompare(b.school));
           return {
             productId: pid, product: p?.name ?? "?", licitName: licitNameOf(o.supplierId, pid),
-            unit: p?.unit ?? "un", perSchool, total: list.reduce((s, x) => s + x.quantity, 0),
+            unit: p?.unit ?? "un", price, perSchool, total, value,
           };
         })
         .sort((a, b) => (a.licitName ?? a.product).localeCompare(b.licitName ?? b.product));
       bySupplier.set(o.supplierId, {
         supplier: { id: o.supplierId, name: o.supplier.name, isAF: o.supplier.isAF, email: o.supplier.email, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
         version: o.version, generatedAt: o.generatedAt.toISOString(), rows,
+        totalValue: rows.reduce((s, r) => s + r.value, 0),
       });
     }
   }
 
   // pedidos EXTRA (fora do ciclo) — lista de itens sem matriz por escola
+  // v0.20 — price/value por item + totalValue (mesma regra do pedido semanal)
   const extras: {
     id: string; reason: string | null; destination: string | null; generatedAt: string;
     supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
-    items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number }[];
+    items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number; price: number; value: number }[];
+    totalValue: number;
   }[] = [];
   for (const o of extraOrders) {
     const myItems = itemsByOrder.get(o.id) ?? [];
-    extras.push({
-      id: o.id, reason: o.reason, destination: o.destination, generatedAt: o.generatedAt.toISOString(),
-      supplier: { id: o.supplier.id, name: o.supplier.name, isAF: o.supplier.isAF, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
-      items: myItems
-        .map((i) => ({
+    const items = myItems
+      .map((i) => {
+        const price = priceOf(o.supplierId, i.productId);
+        return {
           productId: i.productId,
           product: prodById.get(i.productId)?.name ?? "?",
           licitName: licitNameOf(o.supplierId, i.productId),
           licitCode: prodById.get(i.productId)?.licitCode ?? null,
           unit: i.unit, quantity: i.quantity,
-        }))
-        .sort((a, b) => (a.licitName ?? a.product).localeCompare(b.licitName ?? b.product)),
+          price, value: price > 0 ? price * i.quantity : 0,
+        };
+      })
+      .sort((a, b) => (a.licitName ?? a.product).localeCompare(b.licitName ?? b.product));
+    extras.push({
+      id: o.id, reason: o.reason, destination: o.destination, generatedAt: o.generatedAt.toISOString(),
+      supplier: { id: o.supplier.id, name: o.supplier.name, isAF: o.supplier.isAF, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
+      items,
+      totalValue: items.reduce((s, i) => s + i.value, 0),
     });
   }
 

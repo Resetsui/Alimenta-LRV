@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, useApp, fmtBR, fmtQty } from "@/store/app-store";
+import { api, useApp, fmtBR, fmtQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { PHASE_ORDER } from "@/lib/phases";
 import { toast } from "sonner";
@@ -20,15 +20,16 @@ import {
   Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2,
 } from "lucide-react";
 
-interface OrderRow { productId: string; product: string; licitName: string | null; unit: string; total: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[] }
+interface OrderRow { productId: string; product: string; licitName: string | null; unit: string; total: number; price: number; value: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[] }
 interface ExtraOrder {
   id: string; reason: string | null; destination: string | null; generatedAt: string;
   supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
-  items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number }[];
+  items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number; price: number; value: number }[];
+  totalValue: number;
 }
 interface OrderData {
   week: { id: string; label: string; delivery: string; status: string };
-  orders: { supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null }; version: number; generatedAt: string; rows: OrderRow[] }[];
+  orders: { supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null }; version: number; generatedAt: string; rows: OrderRow[]; totalValue: number }[];
   extras: ExtraOrder[];
   schools: { id: string; name: string; phase: string | null }[];
 }
@@ -316,6 +317,7 @@ export function ImpressosView() {
                     )}
                     <span className="text-xs text-muted-foreground ml-auto tabular-nums">
                       {o.rows.length} produtos · {cols.length} escolas · entrega {fmtBR(orders.week.delivery)}
+                      {o.totalValue > 0 && ` · ${fmtMoney(o.totalValue)} estimado`}
                     </span>
                     <Button size="sm" onClick={() => doPrint({ kind: "order", supplierId: o.supplier.id })}>
                       <Printer className="w-3.5 h-3.5" /> Imprimir
@@ -333,6 +335,9 @@ export function ImpressosView() {
                             </th>
                           ))}
                           <th className="px-3 py-1.5 text-right bg-muted sticky right-0 z-20 border-l min-w-[64px]">TOTAL</th>
+                          {/* v0.20 — preço/valor DESTE fornecedor por item em tela */}
+                          <th className="px-2 py-1.5 text-right bg-muted sticky right-0 z-20 border-l min-w-[72px]">vl. unit.</th>
+                          <th className="px-2 py-1.5 text-right bg-muted sticky right-0 z-20 border-l min-w-[88px]">valor</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -345,6 +350,8 @@ export function ImpressosView() {
                               return <td key={c.schoolId} className="px-2 py-1 border-r text-right">{q > 0 ? fmtQty(q) : "·"}</td>;
                             })}
                             <td className="px-3 py-1 text-right font-bold sticky right-0 z-10 bg-card border-l">{fmtQty(r.total)}</td>
+                            <td className="px-2 py-1 text-right sticky right-0 z-10 bg-card border-l text-muted-foreground">{r.price > 0 ? fmtMoney(r.price) : "—"}</td>
+                            <td className="px-2 py-1 text-right sticky right-0 z-10 bg-card border-l font-semibold">{r.value > 0 ? fmtMoney(r.value) : "—"}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -358,6 +365,9 @@ export function ImpressosView() {
                           ))}
                           <td className="px-3 py-1 text-right sticky right-0 bg-muted/70">
                             {fmtQty(o.rows.reduce((s, r) => s + r.total, 0))}
+                          </td>
+                          <td className="px-2 py-1 text-right sticky right-0 bg-muted/70 border-l text-[10px] uppercase tracking-wide" colSpan={2}>
+                            {o.totalValue > 0 ? fmtMoney(o.totalValue) : ""}
                           </td>
                         </tr>
                       </tfoot>
@@ -387,7 +397,8 @@ export function ImpressosView() {
                   <div className="text-xs text-muted-foreground">Motivo: {x.reason}</div>
                   {x.destination && <div className="text-xs text-muted-foreground">Destino: {x.destination}</div>}
                   <div className="text-xs text-muted-foreground">
-                    {x.items.map((i) => `${i.licitName ?? i.product} ×${fmtQty(i.quantity)} ${i.unit}`).join(" · ")}
+                    {x.items.map((i) => `${i.licitName ?? i.product} ×${fmtQty(i.quantity)} ${i.unit}${i.value > 0 ? ` (${fmtMoney(i.value)})` : ""}`).join(" · ")}
+                    {x.totalValue > 0 && <span className="font-semibold text-foreground"> · total {fmtMoney(x.totalValue)}</span>}
                   </div>
                 </CardContent>
               </Card>
@@ -739,6 +750,47 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
             </tbody>
           </table>
 
+          {/* v0.20 — VALORES por item: o preço é o licitado DESTE fornecedor
+              (mesmo produto com 2 fornecedores = 2 valores diferentes nos
+              respectivos pedidos); "—" quando o item não tem preço cadastrado */}
+          {pi === last && o.rows.some((r) => r.price > 0) && (
+            <div className="po-values">
+              <div className="po-values-title">
+                VALORES — conforme contrato nº {o.supplier.contractNumber || "____________"}
+              </div>
+              <table className="po-values-table">
+                <colgroup>
+                  <col />
+                  <col style={{ width: "22mm" }} />
+                  <col style={{ width: "24mm" }} />
+                  <col style={{ width: "28mm" }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th className="po-th-left">Produto</th>
+                    <th style={{ textAlign: "center" }}>qtd</th>
+                    <th style={{ textAlign: "right" }}>vl. unit.</th>
+                    <th style={{ textAlign: "right" }}>valor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {o.rows.map((r) => (
+                    <tr key={r.productId}>
+                      <td className="po-td-left">{r.licitName ?? r.product}</td>
+                      <td style={{ textAlign: "center" }}>{fmtQty(r.total)} {r.unit}</td>
+                      <td style={{ textAlign: "right" }}>{r.price > 0 ? fmtMoney(r.price) : "—"}</td>
+                      <td style={{ textAlign: "right" }}>{r.value > 0 ? fmtMoney(r.value) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="po-values-total">
+                VALOR TOTAL ESTIMADO — {fmtMoney(o.totalValue)}
+                <span className="po-values-note">valores licitados por item (espelho do sistema de contratos); o saldo em R$ é baixado lá a cada pedido registrado</span>
+              </div>
+            </div>
+          )}
+
           {pi === last && cols.length > 0 && (
             <>
               <div className="po-sign-title">Recebimento — a escola assina no ato da entrega</div>
@@ -806,8 +858,12 @@ function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }
         <colgroup>
           <col style={{ width: "20mm" }} />
           <col />
-          <col style={{ width: "24mm" }} />
-          <col style={{ width: "16mm" }} />
+          <col style={{ width: "22mm" }} />
+          <col style={{ width: "14mm" }} />
+          {/* v0.20 — vl. unit. + valor: mesmo produto com 2 fornecedores são
+              2 preços diferentes — cada pedido sai com O preço do seu fornecedor */}
+          <col style={{ width: "22mm" }} />
+          <col style={{ width: "26mm" }} />
         </colgroup>
         <thead>
           <tr>
@@ -815,6 +871,8 @@ function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }
             <th className="po-th-left">Produto</th>
             <th style={{ textAlign: "right" }}>Qtd</th>
             <th style={{ textAlign: "center" }}>un.</th>
+            <th style={{ textAlign: "right" }}>vl. unit.</th>
+            <th style={{ textAlign: "right" }}>valor</th>
           </tr>
         </thead>
         <tbody>
@@ -824,11 +882,19 @@ function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }
               <td className="po-td-left t-strong">{it.licitName ?? it.product}</td>
               <td className="t-strong">{fmtQty(it.quantity)}</td>
               <td style={{ textAlign: "center" }}>{it.unit}</td>
+              <td style={{ textAlign: "right" }}>{it.price > 0 ? fmtMoney(it.price) : "—"}</td>
+              <td style={{ textAlign: "right" }}>{it.value > 0 ? fmtMoney(it.value) : "—"}</td>
             </tr>
           ))}
           {[0, 1].map((i) => (
-            <tr key={`blank-${i}`} className="blank-row"><td /><td /><td /><td /></tr>
+            <tr key={`blank-${i}`} className="blank-row"><td /><td /><td /><td /><td /><td /></tr>
           ))}
+          {x.totalValue > 0 && (
+            <tr className="po-tr-total">
+              <td colSpan={5} style={{ textAlign: "right" }}>VALOR TOTAL ESTIMADO</td>
+              <td style={{ textAlign: "right" }}>{fmtMoney(x.totalValue)}</td>
+            </tr>
+          )}
         </tbody>
       </table>
 

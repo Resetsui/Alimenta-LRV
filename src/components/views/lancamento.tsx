@@ -26,7 +26,37 @@ interface ProductCol {
   id: string; name: string; unit: string; category: string; origin: string;
   isStockable: boolean; approvedBrand: string | null; licitName: string | null;
   suppliers: string[]; price: number; balance: number;
+  // v0.20 — composição do saldo por fornecedor (o número da coluna é a SOMA);
+  // price por fornecedor: mesmo produto pode ter 2 preços licitados diferentes
+  saldos?: { supplier: string; balance: number; balanceMoney: number | null; price?: number }[];
 }
+
+// tooltip da coluna saldo: composição por fornecedor (v0.20) — a soma deixa
+// de ser um número opaco: "COOPERLAF: 6.250 · M.A.E: 6.250 — soma 2 forn.: 12.500"
+// (v0.20.1: preço de CADA fornecedor na linha — 2 fornecedores, 2 valores)
+const saldoTitle = (p: ProductCol): string => {
+  const parts = p.saldos ?? [];
+  if (p.isStockable) return `Estoque CD — disponível ${fmtQty(p.balance)} ${p.unit} (físico − comprometido; não conta saldo de fornecedor)`;
+  if (parts.length === 0) return "Sem fornecedor licitado — saldo 0 (item acima do saldo vira aviso no fechamento)";
+  const linhas = parts.map((s) =>
+    `${s.supplier}: ${fmtQty(s.balance)}${s.balanceMoney != null ? ` (R$ ${s.balanceMoney.toLocaleString("pt-BR", { maximumFractionDigits: 0 })})` : ""}${s.price && s.price > 0 ? ` · ${fmtMoney(s.price)}/${p.unit}` : ""}`);
+  return parts.length > 1
+    ? `${linhas.join("\n")}\n= soma ${parts.length} fornecedores: ${fmtQty(p.balance)} ${p.unit}`
+    : `${linhas[0]} — saldo disponível do contrato`;
+};
+
+// v0.20 — rótulo de preço da linha: com 2 fornecedores e preços diferentes
+// mostra a FAIXA (mín–máx) em vez de um número só que fingiria ser "o" preço
+const priceLabel = (p: ProductCol): string => {
+  const prices = (p.saldos ?? []).map((s) => s.price ?? 0).filter((v) => v > 0);
+  if (prices.length === 0) return p.price > 0 ? `ref. ${fmtMoney(p.price)}` : "";
+  const min = Math.min(...prices);
+  const max = Math.max(...prices);
+  if (prices.length === 1 || max - min <= Math.max(0.01, min * 0.005)) {
+    return `ref. ${fmtMoney(min)}`;
+  }
+  return `ref. ${fmtMoney(min)}–${fmtMoney(max).replace("R$", "").trim()}`;
+};
 interface SchoolCol {
   id: string; name: string; phase: string; isProduction: boolean; totalStudents: number; mealsPerDay: number;
 }
@@ -703,7 +733,7 @@ export function LancamentoView() {
                                   </div>
                                   <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
                                     <span>{p.unit}</span>
-                                    {p.price > 0 && <span>· ref. {fmtMoney(p.price)}</span>}
+                                    {p.price > 0 && <span>· {priceLabel(p)}</span>}
                                     {p.approvedBrand && <Badge variant="outline" className="h-3.5 px-1 text-[9px]">{p.approvedBrand}</Badge>}
                                   </div>
                                 </td>
@@ -770,7 +800,15 @@ export function LancamentoView() {
                                   "px-2 py-1 text-right text-[11px]",
                                   overTotal ? "text-destructive font-semibold" : "text-muted-foreground"
                                 )}>
-                                  {fmtQty(p.balance)} {p.unit}
+                                  <div className="flex flex-col items-end leading-tight" title={saldoTitle(p)}>
+                                    <span className="whitespace-nowrap">{fmtQty(p.balance)} {p.unit}</span>
+                                    {(p.saldos?.length ?? 0) > 1 && (
+                                      <span className="text-[9px] font-semibold text-primary/80 whitespace-nowrap">
+                                        {p.saldos!.length} forn. · soma
+                                      </span>
+                                    )}
+                                    {p.isStockable && <span className="text-[9px] text-muted-foreground/70">CD</span>}
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -1248,7 +1286,15 @@ function ConferenceTab({
                         i % 2 === 1 ? "bg-muted" : "bg-card",
                         over ? "text-destructive font-semibold" : "text-muted-foreground",
                       )}>
-                        {fmtQty(p.balance)}
+                        <div className="flex flex-col items-end leading-tight" title={saldoTitle(p)}>
+                          <span className="whitespace-nowrap">{fmtQty(p.balance)}</span>
+                          {(p.saldos?.length ?? 0) > 1 && (
+                            <span className="text-[9px] font-semibold text-primary/80 whitespace-nowrap">
+                              {p.saldos!.length} forn. · soma
+                            </span>
+                          )}
+                          {p.isStockable && <span className="text-[9px] text-muted-foreground/70">CD</span>}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1275,7 +1321,7 @@ function ConferenceTab({
             </table>
           </div>
           <div className="px-4 py-2 border-t text-[11px] text-muted-foreground leading-relaxed shrink-0">
-            ✓ conferida (1ª = 2ª digitação) · ⚠ divergência — relance a escola · ● lançada, sem conferência · R$ estimado usa o preço de referência do item licitado.
+            ✓ conferida (1ª = 2ª digitação) · ⚠ divergência — relance a escola · ● lançada, sem conferência · R$ estimado usa a média dos preços licitados quando o produto tem mais de um fornecedor.
           </div>
         </CardContent>
       </Card>
