@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
 import {
-  LayoutDashboard, PencilLine, Split, Printer, Boxes, FileBarChart,
+  Home, PencilLine, Split, Printer, Boxes, FileBarChart,
   Settings, ScrollText, Leaf, Moon, Sun, LogOut, CalendarDays,
   ChevronDown, Check, Users, AlertTriangle, LoaderCircle, Menu, X,
 } from "lucide-react";
@@ -23,7 +23,9 @@ import { CadastrosView } from "@/components/views/cadastros";
 import { AuditoriaView } from "@/components/views/auditoria";
 
 const NAV: { key: ViewKey; label: string; icon: React.ElementType; adminOnly?: boolean }[] = [
-  { key: "painel", label: "Painel", icon: LayoutDashboard },
+  // v0.18 — "Painel" virou "Iniciar": é a porta de entrada do fluxo semanal
+  // (semana em andamento → pendências → calendário), não só um painel de dados
+  { key: "painel", label: "Iniciar", icon: Home },
   { key: "lancamento", label: "Lançamento", icon: PencilLine },
   { key: "distribuicao", label: "Distribuição", icon: Split, adminOnly: true },
   { key: "impressos", label: "Impressos", icon: Printer },

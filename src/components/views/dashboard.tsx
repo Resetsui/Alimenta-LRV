@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, useApp, fmtBR, fmtQty, dateOnly } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -16,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
 import {
   ArrowRight, ArrowLeft, AlertTriangle, Boxes, Truck, PencilLine, Split, Printer,
-  CheckCircle2, Clock, Link2, LoaderCircle, Leaf, School, CalendarDays, CalendarClock,
+  CheckCircle2, Clock, LoaderCircle, Leaf, School, CalendarDays, CalendarClock,
   ChevronDown, Lock, Search, X, Package, Warehouse,
 } from "lucide-react";
 
@@ -26,17 +26,23 @@ interface LiveWeek {
 }
 interface Pend { kind: string; label: string; weekId?: string }
 interface AlertStock { name: string; available: number; unit: string }
+// v0.18 — semana em andamento (card de abertura): a LiveWeek do foco +
+// progresso do lançamento (ABERTA) / guias pendentes (ENVIADA)
+interface HeroWeek extends LiveWeek {
+  progresso: { escolasCom: number; totalEscolas: number } | null;
+  guiasPend: number | null;
+}
 interface DashboardData {
   weeks: LiveWeek[]; pendencias: Pend[]; estoqueAlertas: AlertStock[];
-  contrato: { status: string; hint: string };
+  atual: HeroWeek | null;
 }
-interface DetailItem { product: string; qty: number; unit: string; supplier: string | null; cd: boolean }
+interface DetailItem { product: string; qty: number; unit: string; supplier: string | null; cd: boolean; category: string }
 interface DetailSchool {
   schoolId: string; name: string; phase: string; itens: number; qty: number;
   items: DetailItem[];
 }
 interface DetailPorItem {
-  productId: string; name: string; unit: string; cd: boolean; qty: number;
+  productId: string; name: string; unit: string; cd: boolean; qty: number; category: string;
   escolas: { school: string; qty: number; supplier: string | null }[];
 }
 interface DetailGuide {
@@ -57,21 +63,24 @@ interface WeekDetail {
   pedidos: DetailOrder[];
 }
 
-const STATUS: Record<string, { txt: string; dot: string; row: string; badge: string }> = {
+const STATUS: Record<string, { txt: string; dot: string; row: string; badge: string; line: string }> = {
   ABERTA: {
     txt: "em lançamento", dot: "bg-amber-500",
     row: "hover:bg-amber-500/5 border-l-amber-500",
     badge: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+    line: "border-l-amber-500",
   },
   FECHADA: {
     txt: "fechada", dot: "bg-primary",
     row: "hover:bg-primary/5 border-l-primary",
     badge: "bg-primary/15 text-primary",
+    line: "border-l-primary",
   },
   ENVIADA: {
     txt: "enviada", dot: "bg-emerald-600",
     row: "hover:bg-emerald-600/5 border-l-emerald-600",
     badge: "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
+    line: "border-l-emerald-600",
   },
 };
 const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
@@ -82,6 +91,32 @@ const iso = (d: Date) =>
 
 // busca sem acento — "melao" acha "Melão"
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+// v0.18 — agrupa itens por categoria PRESERVANDO a ordem que veio do servidor
+// (a mesma da grade de lançamento: catOrder do Adm → adminOrder → nome);
+// faixas vazias não existem — a lista já vem só com o que foi pedido
+function groupByCat<T extends { category: string }>(items: T[]): [string, T[]][] {
+  const out: [string, T[]][] = [];
+  for (const it of items) {
+    const last = out[out.length - 1];
+    if (last && last[0] === it.category) last[1].push(it);
+    else out.push([it.category, [it]]);
+  }
+  return out;
+}
+
+// contagem regressiva até o fechamento — o mesmo instante que o servidor usa
+// para marcar atraso; arredonda para baixo ("2d 5h" segue 2d até virar 3d)
+function countdown(closeDue: string): { txt: string; cls: string } {
+  const ms = new Date(closeDue).getTime() - Date.now();
+  const abs = Math.abs(ms);
+  const d = Math.floor(abs / 86400000);
+  const h = Math.floor((abs % 86400000) / 3600000);
+  const rel = d >= 1 ? `${d}d ${h}h` : h >= 1 ? `${h}h` : "menos de 1h";
+  return ms >= 0
+    ? { txt: `fecha em ${rel}`, cls: "bg-amber-500/15 text-amber-700 dark:text-amber-400" }
+    : { txt: `fechamento atrasado há ${rel}`, cls: "bg-destructive/15 text-destructive" };
+}
 
 // ─── tags de origem (quem entrega) ───────────────────────────────────────────
 const TAG_TONES = {
@@ -139,6 +174,7 @@ export function DashboardView() {
   const [detail, setDetail] = useState<WeekDetail | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [heroCloseOpen, setHeroCloseOpen] = useState(false);
   const [q, setQ] = useState("");
 
   useEffect(() => {
@@ -180,6 +216,18 @@ export function DashboardView() {
   const today = new Date();
   const todayIso = iso(today);
 
+  // v0.18 — próximas semanas do card lateral (início estritamente futuro: a
+  // de hoje é a do card de abertura). useMemo ANTES de qualquer early return —
+  // hook depois do if(!data) muda a ordem entre renders e derruba a árvore
+  // inteira ("Rendered more hooks than during the previous render")
+  const proximas = useMemo(() => {
+    const t0 = new Date();
+    t0.setHours(0, 0, 0, 0);
+    return (data?.weeks ?? [])
+      .filter((x) => dateOnly(x.startDate).getTime() > t0.getTime())
+      .slice(0, 4);
+  }, [data]);
+
   const openWeek = async (w: LiveWeek) => {
     try {
       const d = await api<WeekDetail>(`/api/dashboard?weekId=${w.id}`);
@@ -200,6 +248,10 @@ export function DashboardView() {
 
   const w = detail?.week;
   const st = w ? STATUS[w.status] ?? STATUS.ABERTA : null;
+
+  // v0.18 — semana em andamento (card de abertura)
+  const hero = data.atual;
+  const heroSt = hero ? STATUS[hero.status] ?? STATUS.ABERTA : null;
 
   // filtro de busca (sem acento) — alimenta as três abas do detalhe
   const nq = norm(q.trim());
@@ -231,11 +283,98 @@ export function DashboardView() {
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Painel</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Iniciar</h1>
         <p className="text-sm text-muted-foreground mt-0.5">
-          {me?.name?.split(" ")[0]}, clique numa semana para conferir o pedido — item por item, quem entrega e o que ainda falta chegar.
+          {hero
+            ? `${me?.name?.split(" ")[0] ?? "Olá"}, a semana em andamento está no card abaixo — o calendário completo vem logo em seguida.`
+            : `${me?.name?.split(" ")[0] ?? "Olá"}, clique numa semana para conferir o pedido — item por item, quem entrega e o que ainda falta chegar.`}
         </p>
       </div>
+
+      {/* ── SEMANA EM ANDAMENTO (v0.18) ───────────────────────────── */}
+      {hero && heroSt ? (
+        <Card className={cn("border-l-4", heroSt.line)}>
+          <CardContent className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", heroSt.dot)} />
+              <h2 className="text-lg font-bold tracking-tight leading-none">{hero.label}</h2>
+              <Badge variant="secondary" className={heroSt.badge}>{heroSt.txt}</Badge>
+              {hero.status === "ABERTA" && (() => {
+                const c = countdown(hero.closeDue);
+                return (
+                  <span className={cn("ml-auto text-[11px] font-bold px-2 py-1 rounded-md tabular-nums shrink-0", c.cls)}>
+                    {c.txt}
+                  </span>
+                );
+              })()}
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> fecha {fmtBR(dateOnly(hero.closeDue))}</span>
+              <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> vans {hero.dispatchFrom ? `${fmtBR(dateOnly(hero.dispatchFrom))} e ${fmtBR(dateOnly(hero.dispatchTo ?? hero.dispatchFrom))}` : "—"}</span>
+              <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {hero.deliveryDate ? fmtBR(dateOnly(hero.deliveryDate)) : "—"}</span>
+            </div>
+            {hero.note && <p className="text-xs text-amber-600 dark:text-amber-400">📍 {hero.note}</p>}
+            {hero.status === "ABERTA" && hero.progresso && (
+              <div className="space-y-1.5">
+                <div className="flex items-baseline justify-between text-sm">
+                  <span className="font-semibold">Lançamento da semana</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {hero.progresso.escolasCom}/{hero.progresso.totalEscolas} escolas lançaram
+                  </span>
+                </div>
+                <Progress value={hero.progresso.totalEscolas ? (hero.progresso.escolasCom / hero.progresso.totalEscolas) * 100 : 0} className="h-2" />
+              </div>
+            )}
+            {hero.status === "FECHADA" && (
+              <p className="text-sm text-muted-foreground">
+                Fechada — aguardando distribuição e envio{me?.role === "ADMIN" ? "." : " (quem distribui é o Adm)."}
+              </p>
+            )}
+            {hero.status === "ENVIADA" && (
+              hero.guiasPend && hero.guiasPend > 0 ? (
+                <p className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="w-4 h-4 shrink-0" /> {hero.guiasPend} guias do CD a confirmar despacho
+                </p>
+              ) : (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> Guias do CD despachadas
+                </p>
+              )
+            )}
+            <div className="flex flex-wrap gap-2">
+              {hero.status === "ABERTA" && (
+                <Button size="sm" onClick={() => goWeek(hero, "lancamento")}>
+                  <PencilLine className="w-3.5 h-3.5" /> Lançar / conferir
+                </Button>
+              )}
+              {hero.status === "ABERTA" && me?.role === "ADMIN" && (
+                <Button size="sm" variant="outline" onClick={() => setHeroCloseOpen(true)}>
+                  <Lock className="w-3.5 h-3.5" /> Fechar semana
+                </Button>
+              )}
+              {hero.status === "FECHADA" && me?.role === "ADMIN" && (
+                <Button size="sm" onClick={() => goWeek(hero, "distribuicao")}>
+                  <Split className="w-3.5 h-3.5" /> Distribuir e enviar
+                </Button>
+              )}
+              {hero.status === "ENVIADA" && (
+                <Button size="sm" variant="outline" onClick={() => goWeek(hero, "impressos")}>
+                  <Printer className="w-3.5 h-3.5" /> Guias e pedidos
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => openWeek(hero)}>
+                Detalhes <ArrowRight className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent className="p-4 text-sm text-muted-foreground">
+            Nenhuma semana no horizonte — {me?.role === "ADMIN" ? "gere o calendário do ano em Cadastros." : "aguardando o Adm preparar o calendário do ano."}
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid gap-4 xl:grid-cols-3">
         {/* ── CALENDÁRIO INTERATIVO ─────────────────────────────────── */}
@@ -400,16 +539,34 @@ export function DashboardView() {
             </CardContent>
           </Card>
 
+          {/* v0.18 — o lugar do "Sistema de contratos" (placeholder estático
+              desde a v0.1) agora mostra o que vem DEPOIS da semana em andamento:
+              prazos das próximas semanas; um clique abre a conferência */}
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-base flex items-center gap-2"><Link2 className="w-4 h-4" /> Sistema de contratos</CardTitle>
+              <CardTitle className="text-base flex items-center gap-2"><CalendarClock className="w-4 h-4" /> Próximas semanas</CardTitle>
             </CardHeader>
-            <CardContent className="text-sm text-muted-foreground leading-relaxed">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                <span className="font-medium text-foreground">Aguardando integração</span>
-              </div>
-              <p className="mt-2">{data.contrato.hint}</p>
+            <CardContent className="space-y-1">
+              {proximas.length === 0 && (
+                <p className="text-sm text-muted-foreground">Nada marcado à frente — o calendário do ano é gerado em Cadastros.</p>
+              )}
+              {proximas.map((x) => {
+                const xs = STATUS[x.status] ?? STATUS.ABERTA;
+                return (
+                  <button
+                    key={x.id}
+                    onClick={() => openWeek(x)}
+                    className="w-full flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-accent/50 transition-colors text-sm"
+                  >
+                    <span className={cn("w-2 h-2 rounded-full shrink-0", xs.dot)} />
+                    <span className="font-medium tabular-nums">{fmtBR(x.startDate)}</span>
+                    <span className="text-[11px] text-muted-foreground">{xs.txt}</span>
+                    <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
+                      fecha {fmtBR(dateOnly(x.closeDue))}
+                    </span>
+                  </button>
+                );
+              })}
             </CardContent>
           </Card>
 
@@ -438,7 +595,7 @@ export function DashboardView() {
 
       {/* ── SHEET: detalhe da semana ─────────────────────────────── */}
       <Sheet open={detailOpen} onOpenChange={(o) => { setDetailOpen(o); if (!o) setDetail(null); }}>
-        <SheetContent className="w-full sm:max-w-lg p-0 flex flex-col">
+        <SheetContent className="w-full sm:max-w-xl p-0 flex flex-col">
           {w && st && detail && (
             <>
               <SheetHeader className="px-5 pt-5 pb-3 border-b shrink-0">
@@ -517,13 +674,25 @@ export function DashboardView() {
                               {s.itens === 0 ? (
                                 <p className="pt-2 text-xs text-muted-foreground">Nenhum pedido lançado para esta escola nesta semana.</p>
                               ) : (
-                                <div className="pt-2 mt-2 border-t divide-y">
-                                  {items.map((it) => (
-                                    <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs">
-                                      <span className="flex-1 truncate">{it.product}</span>
-                                      <SupplierTag supplier={it.supplier} cd={it.cd} />
-                                      <span className="tabular-nums shrink-0 font-medium">{fmtQty(it.qty)} {it.unit}</span>
-                                    </div>
+                                /* v0.18 — mesma organização da grade de lançamento:
+                                   faixa de categoria (ordem do Cadastros) e, por
+                                   baixo, os itens na ordem que a escola digitou */
+                                <div className="pt-2 mt-2 border-t">
+                                  {groupByCat(items).map(([cat, its]) => (
+                                    <Fragment key={cat}>
+                                      <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                        {cat}
+                                      </div>
+                                      <div className="divide-y">
+                                        {its.map((it) => (
+                                          <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs">
+                                            <span className="flex-1 truncate">{it.product}</span>
+                                            <SupplierTag supplier={it.supplier} cd={it.cd} />
+                                            <span className="tabular-nums shrink-0 font-medium">{fmtQty(it.qty)} {it.unit}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </Fragment>
                                   ))}
                                 </div>
                               )}
@@ -536,36 +705,41 @@ export function DashboardView() {
 
                   {/* ── Por item ────────────────────────────────── */}
                   <TabsContent value="item" className="mt-1 space-y-2">
-                    {itensVis.length === 0 ? <EmptyHint q={q} /> : itensVis.map((it) => {
-                      const nameHit = hasQ && norm(it.name).includes(nq);
-                      const schs = !hasQ || nameHit
-                        ? it.escolas
-                        : it.escolas.filter((e) => norm(e.school).includes(nq) || (e.supplier && norm(e.supplier).includes(nq)));
-                      return (
-                        <Collapsible key={it.productId}>
-                          <div className="rounded-lg border px-3 py-2">
-                            <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                              <Package className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                              <span className="font-medium text-sm truncate">{it.name}</span>
-                              <span className="ml-auto shrink-0"><ItemOriginTag it={it} /></span>
-                              <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(it.qty)} {it.unit}</span>
-                              <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                            </CollapsibleTrigger>
-                            <CollapsibleContent>
-                              <div className="pt-2 mt-2 border-t divide-y">
-                                {schs.map((e) => (
-                                  <div key={e.school} className="flex items-center gap-2 py-1.5 text-xs">
-                                    <span className="flex-1 truncate">{e.school}</span>
-                                    {!it.cd && <SupplierTag supplier={e.supplier} cd={false} />}
-                                    <span className="tabular-nums shrink-0 font-medium">{fmtQty(e.qty)} {it.unit}</span>
+                    {itensVis.length === 0 ? <EmptyHint q={q} /> : groupByCat(itensVis).map(([cat, its]) => (
+                      <Fragment key={cat}>
+                        <div className="pt-1.5 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
+                        {its.map((it) => {
+                          const nameHit = hasQ && norm(it.name).includes(nq);
+                          const schs = !hasQ || nameHit
+                            ? it.escolas
+                            : it.escolas.filter((e) => norm(e.school).includes(nq) || (e.supplier && norm(e.supplier).includes(nq)));
+                          return (
+                            <Collapsible key={it.productId}>
+                              <div className="rounded-lg border px-3 py-2">
+                                <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
+                                  <Package className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                                  <span className="font-medium text-sm truncate">{it.name}</span>
+                                  <span className="ml-auto shrink-0"><ItemOriginTag it={it} /></span>
+                                  <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(it.qty)} {it.unit}</span>
+                                  <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                                </CollapsibleTrigger>
+                                <CollapsibleContent>
+                                  <div className="pt-2 mt-2 border-t divide-y">
+                                    {schs.map((e) => (
+                                      <div key={e.school} className="flex items-center gap-2 py-1.5 text-xs">
+                                        <span className="flex-1 truncate">{e.school}</span>
+                                        {!it.cd && <SupplierTag supplier={e.supplier} cd={false} />}
+                                        <span className="tabular-nums shrink-0 font-medium">{fmtQty(e.qty)} {it.unit}</span>
+                                      </div>
+                                    ))}
                                   </div>
-                                ))}
+                                </CollapsibleContent>
                               </div>
-                            </CollapsibleContent>
-                          </div>
-                        </Collapsible>
-                      );
-                    })}
+                            </Collapsible>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
                   </TabsContent>
 
                   {/* ── Entregas ────────────────────────────────── */}
@@ -666,6 +840,13 @@ export function DashboardView() {
                     <Printer className="w-3.5 h-3.5" /> Guias e pedidos
                   </Button>
                 )}
+                {/* v0.18 — a grade completa (produtos × escolas, mesma tela que a
+                    escola digitou, agora em modo leitura) a um clique da conferência */}
+                {(w.status === "FECHADA" || w.status === "ENVIADA") && (
+                  <Button size="sm" variant="outline" onClick={() => { goWeek(w, "lancamento"); setDetailOpen(false); }}>
+                    <PencilLine className="w-3.5 h-3.5" /> Ver grade
+                  </Button>
+                )}
                 <Button
                   size="sm" variant="ghost" className="ml-auto"
                   onClick={() => { setWeek(w.id, w.label); setDetailOpen(false); }}
@@ -688,6 +869,20 @@ export function DashboardView() {
             bumpWeeks();
             api<DashboardData>("/api/dashboard").then(setData).catch(() => void 0);
             openWeek(detail.week);
+          }}
+        />
+      )}
+
+      {/* v0.18 — fechamento direto do card "Semana em andamento" */}
+      {hero && (
+        <CloseWeekDialog
+          weekId={hero.id}
+          label={hero.label}
+          open={heroCloseOpen}
+          onOpenChange={setHeroCloseOpen}
+          onClosed={() => {
+            bumpWeeks();
+            api<DashboardData>("/api/dashboard").then(setData).catch(() => void 0);
           }}
         />
       )}

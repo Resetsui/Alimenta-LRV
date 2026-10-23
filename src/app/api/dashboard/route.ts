@@ -3,8 +3,9 @@ import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
 import { stockLayers } from "@/lib/estoque";
+import { orderedCategories, catRankFn } from "@/lib/cat-order";
 
-// Painel inicial — todas as semanas + pendências + semáforo contratos
+// Iniciar (ex-Painel) — todas as semanas + pendências + semana em andamento
 // ?weekId= → detalhe da semana para o calendário:
 //   progresso, por escola (itens reais + quem entrega), por item (escolas +
 //   fornecedor de cada uma), guias CD por escola com estado e pedidos REV.
@@ -22,9 +23,17 @@ export async function GET(req: Request) {
       where: { weekId: detailId },
       include: {
         school: { select: { id: true, name: true, phase: true } },
-        product: { select: { id: true, name: true, unit: true, isStockable: true } },
+        product: { select: { id: true, name: true, unit: true, isStockable: true, category: true, adminOrder: true } },
       },
     });
+    // v0.18 — mesma ordem da grade de lançamento: categoria (catOrder do Adm)
+    // → adminOrder → nome. A conferência de uma semana já enviada lista os
+    // itens exatamente como a merendeira viu ao digitar.
+    const catRank = catRankFn(await orderedCategories());
+    entries.sort((a, b) =>
+      catRank(a.product.category) - catRank(b.product.category) ||
+      a.product.adminOrder - b.product.adminOrder ||
+      a.product.name.localeCompare(b.product.name, "pt-BR"));
     const schools = await db.school.findMany({ where: { active: true }, orderBy: { name: "asc" } });
 
     // distribuição (quando já feita): fornecedor designado por item × escola
@@ -42,7 +51,7 @@ export async function GET(req: Request) {
     // por escola — o que a escola pediu, item a item, com quem entrega
     type SchoolOut = {
       schoolId: string; name: string; phase: string; itens: number; qty: number;
-      items: { product: string; qty: number; unit: string; supplier: string | null; cd: boolean }[];
+      items: { product: string; qty: number; unit: string; supplier: string | null; cd: boolean; category: string }[];
     };
     const bySchool = new Map<string, SchoolOut>();
     for (const s of schools) {
@@ -59,26 +68,28 @@ export async function GET(req: Request) {
         unit: e.product.unit,
         supplier: fitSupplier.get(`${e.productId}|${e.schoolId}`) ?? null,
         cd: e.product.isStockable,
+        category: e.product.category,
       });
     }
     const escolas = [...bySchool.values()].sort((a, b) => (b.itens - a.itens) || a.name.localeCompare(b.name));
 
     // por item — todas as escolas que pediram, com o fornecedor de cada uma
+    // (v0.18: ordem de criação = ordem da grade, não mais A→Z por nome)
     const byItem = new Map<string, {
-      productId: string; name: string; unit: string; cd: boolean; qty: number;
+      productId: string; name: string; unit: string; cd: boolean; qty: number; category: string;
       escolas: { school: string; qty: number; supplier: string | null }[];
     }>();
     for (const e of entries) {
       let g = byItem.get(e.productId);
       if (!g) {
-        g = { productId: e.productId, name: e.product.name, unit: e.product.unit, cd: e.product.isStockable, qty: 0, escolas: [] };
+        g = { productId: e.productId, name: e.product.name, unit: e.product.unit, cd: e.product.isStockable, qty: 0, category: e.product.category, escolas: [] };
         byItem.set(e.productId, g);
       }
       g.qty += e.quantity;
       g.escolas.push({ school: e.school.name, qty: e.quantity, supplier: fitSupplier.get(`${e.productId}|${e.schoolId}`) ?? null });
     }
     for (const g of byItem.values()) g.escolas.sort((a, b) => a.school.localeCompare(b.school));
-    const porItem = [...byItem.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const porItem = [...byItem.values()];
 
     // quem entrega (agregado por fornecedor) — visão do que cada um vai entregar
     const bySupplier = new Map<string, {
@@ -261,10 +272,36 @@ export async function GET(req: Request) {
     .filter((p) => p.available <= 0)
     .sort((a, b) => a.available - b.available);
 
-  const contrato = {
-    status: "aguardando",
-    hint: "Integração com o sistema de contratos será ligada no deploy compartilhado (mesmo Supabase, view read-only)",
-  };
+  // v0.18 — semana em andamento (card de abertura do Iniciar): a cabeça do
+  // ciclo semanal. ABERTA mais antiga (a próxima a fechar — atrasada ou não);
+  // sem abertas, a FECHADA mais antiga (distribuir); sem fechadas, a ENVIADA
+  // mais recente (entregas em curso); nada na janela viva → a próxima semana
+  // do calendário (ex.: ano recém-preparado, primeira semana ainda longe).
+  const porInicio = (a: { startDate: Date }, b: { startDate: Date }) => a.startDate.getTime() - b.startDate.getTime();
+  const focus =
+    inWindow.filter((w) => w.status === "ABERTA").sort(porInicio)[0] ??
+    inWindow.filter((w) => w.status === "FECHADA").sort(porInicio)[0] ??
+    [...inWindow].sort(porInicio).reverse().find((w) => w.status === "ENVIADA") ??
+    weeksAll.filter((w) => w.startDate > now).sort(porInicio)[0] ??
+    null;
+  const atual = focus ? {
+    id: focus.id,
+    label: `Semana ${fmtBR(focus.startDate)}`,
+    status: focus.status,
+    startDate: focus.startDate,
+    closeDue: focus.closeDue,
+    closeLate: focus.status === "ABERTA" && focus.closeDue < now,
+    dispatchFrom: focus.dispatchFrom,
+    dispatchTo: focus.dispatchTo,
+    deliveryDate: focus.deliveryDate,
+    note: focus.note,
+    // ABERTA: quantas escolas já lançaram (do mesmo groupBy das pendências —
+    // sem consulta extra); ENVIADA: guias do CD ainda a confirmar despacho
+    progresso: focus.status === "ABERTA"
+      ? { escolasCom: schoolsWithEntries.get(focus.id) ?? 0, totalEscolas: totalSchools }
+      : null,
+    guiasPend: focus.status === "ENVIADA" ? pendGuides.get(focus.id) ?? 0 : null,
+  } : null;
 
-  return NextResponse.json({ weeks: live, pendencias, estoqueAlertas: alerts.slice(0, 8), contrato });
+  return NextResponse.json({ weeks: live, pendencias, estoqueAlertas: alerts.slice(0, 8), atual });
 }

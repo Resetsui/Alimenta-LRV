@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.17
+# LRV Alimenta · v0.18
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,52 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.18 (patch — no Codespace, ~3 min + deploy)
+
+> **Versão da página inicial** — o antigo "Painel" vira **Iniciar** e passa a
+> responder a primeira pergunta de todo dia: *"em que semana estamos e o que
+> eu preciso fazer agora?"* A conferência de semana enviada ganha a mesma
+> organização da grade de lançamento.
+
+**O que mudou, em resumo:**
+
+- **"Painel" agora é "Iniciar"** no menu (ícone de casa) e no título da
+  página — é a porta de entrada do fluxo semanal, não só um painel de dados.
+- **Card "Semana em andamento" no topo**: a semana que pede atenção agora
+  (a aberta mais antiga — atrasada ou não; sem abertas, a fechada esperando
+  distribuição; senão a última enviada, com as guias a confirmar). Mostra
+  estado, contagem regressiva até o fechamento ("fecha em 2d 5h" ou
+  "fechamento atrasado há…"), barra de progresso do lançamento
+  (X escolas lançaram) e as ações diretas: Lançar/conferir, Fechar semana
+  (Adm), Distribuir e enviar (Adm), Guias e pedidos e Detalhes.
+- **Conferir semana enviada no formato do lançamento**: ao clicar numa semana
+  já enviada no calendário, os itens de cada escola (abas "Por escola" e
+  "Por item") vêm agrupados por categoria — faixas em caixa alta na MESMA
+  ordem que a merendeira viu ao digitar (a ordem organizada pelo Adm nos
+  Cadastros). Antes era uma lista sem ordem nenhuma.
+- **Botão "Ver grade"** na conferência de semanas fechadas/enviadas: abre a
+  grade completa (produtos × escolas, com TOTAL e saldo) em modo somente
+  leitura — a mesma tela do lançamento, sem campo de digitação.
+- **Card "Próximas semanas"** no lugar do aviso estático "Sistema de
+  contratos": as 4 próximas semanas com data, estado e prazo de fechamento;
+  um clique abre a conferência. (A integração com o contratos continua
+  planejada — quando existir, volta pro painel com conteúdo de verdade.)
+- Painel de conferência um pouco mais largo (leitura mais confortável dos
+  itens com as faixas de categoria).
+
+1. Faça upload do `lrv-alimenta-patch-v0.18.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.18.zip
+   ```
+2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed.
+3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.18: Painel vira Iniciar com semana em andamento em destaque, conferência de semana enviada no formato do lançamento, botão Ver grade e próximas semanas" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
 
 ---
 
