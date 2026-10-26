@@ -49,6 +49,22 @@ import { sign } from "@/lib/audit";
 //   ("ERVILHA VERDE, CONGELADA" == "Ervilha verde congelada"). Verificado
 //   contra o catálogo inteiro do seed: nenhuma colisão nova.
 //
+// v0.22 — duas correções da PRIMEIRA corrida grande com criação automática
+//   (produção 2026-10-26: 78 itens criados, 4 fornecedores novos):
+//   1. RELATÓRIO "AQUI, SEM EMPENHO ATIVO": a lista era montada com a chave
+//      de AGREGAÇÃO (placeholder "+<razão social>") para os pares cujo
+//      fornecedor NASCEU na transação — mas o item gravado leva o id REAL
+//      do fornecedor novo. Todo item recém-nascido de fornecedor novo
+//      também aparecia como "sem empenho ativo" (32 falsos entre os 40
+//      listados, parecendo produto duplicado). Os DADOS sempre estiveram
+//      certos — o defeito era só da lista. Agora a chave usa o id real.
+//   2. SEGURO DO NOME LIVRE para itens ANTIGOS: item que já existia e casa
+//      pelo NOME do produto nunca ganhava o nome cru no licitName (só o
+//      item que nasce da sincronização ganhava) — renomear um desses
+//      produtos desligava o casamento e nascia um gêmeo na corrida
+//      seguinte. Agora o casamento por nome também GRAVA o nome cru quando
+//      o campo do item está vazio (nunca sobrescreve preenchimento manual).
+//
 // v0.20.1 — AGREGAÇÃO POR PAR (a correção do P2002):
 //   O contratos pode ter o MESMO produto × MESMO fornecedor em 2+ contratos
 //   (ex.: fornecedor com contratos 105 e 161). A v0.20 criava 1 registro por
@@ -316,8 +332,12 @@ export async function POST() {
   // ── decidir update × create (a unique (productId, supplierId) é GLOBAL —
   // o mapa cobre TODAS as licitações, ativas ou não) ─────────────────────────
   const existing = new Map(licits.map((l) => [`${l.productId}|${l.supplierId}`, l.id]));
-  const toUpdate: { id: string; saldo: number; saldoRs: number; licitado: number; price: number }[] = [];
+  const toUpdate: { id: string; saldo: number; saldoRs: number; licitado: number; price: number; licitName: string | null }[] = [];
   const toCreate: (Agg & { price: number })[] = [];
+  // v0.22 — backfill do licitName: item antigo que casou pelo nome do
+  // produto e está com o campo vazio ganha o nome cru AQUI (é o seguro do
+  // nome livre; nunca sobrescreve licitName que já existe)
+  const toLicitName: { id: string; licitName: string }[] = [];
   const changedRows: { product: string; fornecedor: string; de: number; para: number }[] = [];
 
   const current = await db.licitation.findMany({
@@ -337,16 +357,27 @@ export async function POST() {
         Math.abs((licit.balanceMoney ?? -1) - p.saldoRs) < 0.001 &&
         Math.abs((licit.balanceTotal ?? -1) - p.licitado) < 0.001 &&
         (price <= 0 || Math.abs(licit.price - price) < 0.005);
-      if (same) continue;
-      toUpdate.push({ id, saldo: p.saldo, saldoRs: p.saldoRs, licitado: p.licitado, price });
-      if (changedRows.length < 200) {
-        const label = isPlaceholder(p.productId)
-          ? (newProducts.get(p.productId)?.name ?? "?")
-          : (productById.get(p.productId) ?? "?");
-        changedRows.push({
-          product: label, fornecedor: p.supplierName,
-          de: licit.balance, para: p.saldo,
-        });
+      // v0.22 — o seguro do nome livre para itens ANTIGOS: casou pelo nome
+      // do produto e o campo está vazio → grava o nome cru junto (nunca
+      // sobrescreve; item que já tem licitName, manual ou de sync, não é
+      // tocado). Saldo igual → backfill puro, fora do contador "atualizados"
+      const wantLicitName = !licit.licitName && p.licitName ? p.licitName : null;
+      if (same && !wantLicitName) continue;
+      if (!same) {
+        toUpdate.push({ id, saldo: p.saldo, saldoRs: p.saldoRs, licitado: p.licitado, price, licitName: wantLicitName });
+        if (changedRows.length < 200) {
+          const label = isPlaceholder(p.productId)
+            ? (newProducts.get(p.productId)?.name ?? "?")
+            : (productById.get(p.productId) ?? "?");
+          changedRows.push({
+            product: label, fornecedor: p.supplierName,
+            de: licit.balance, para: p.saldo,
+          });
+        }
+      } else {
+        // aqui same === true e wantLicitName é certamente não-nulo (o
+        // continue acima já tratou o caso vazio) — o "!" é só p/ o tsc
+        toLicitName.push({ id, licitName: wantLicitName! });
       }
     } else {
       toCreate.push({ ...p, price: priceOf(p) });
@@ -369,6 +400,12 @@ export async function POST() {
   // productById original)
   const realIdByPlaceholder = new Map<string, string>();
   const nameByRealId = new Map<string, string>();
+  // id real dos FORNECEDORES novos (v0.22) — preenchido na transação e usado
+  // DEPOIS dela para montar as chaves reais dos pares no relatório "sem
+  // empenho ativo" (a chave de agregação "+<razão social>" era o bug da
+  // primeira corrida: o item gravado leva o id real, o par nunca batia e o
+  // item recém-nascido era listado como se não tivesse vindo do contratos)
+  const realSupplierIdByNorm = new Map<string, string>();
   const labelOf = (pid: string) =>
     (isPlaceholder(pid) ? newProducts.get(pid)?.name : productById.get(pid))
     ?? nameByRealId.get(pid) ?? "?";
@@ -380,12 +417,11 @@ export async function POST() {
       await tx.supplier.deleteMany({ where: { id: { in: orphanDupeIds } } });
     }
     // 2) fornecedores novos — criados aqui, com o nº do contrato
-    const newIdByNorm = new Map<string, string>();
     for (const s of newSupplierDefs) {
       const created = await tx.supplier.create({
         data: { name: s.supplierName, contractNumber: s.contractNumber },
       });
-      newIdByNorm.set(norm(s.supplierName), created.id);
+      realSupplierIdByNorm.set(norm(s.supplierName), created.id);
       createdSuppliers.push(s.supplierName);
     }
     // 3) PRODUTOS novos (v0.21): nascem com o nome exato da licitação, a
@@ -403,16 +439,24 @@ export async function POST() {
       realIdByPlaceholder.set(np.key, created.id);
       nameByRealId.set(created.id, np.name);
     }
-    // 4) updates dos pares que já existem
+    // 4) updates dos pares que já existem (v0.22: junto, quando faltava, o
+    //    nome cru no licitName — o seguro do nome livre)
     await Promise.all(toUpdate.map((u) =>
       tx.licitation.update({
         where: { id: u.id },
         data: {
           balance: u.saldo, balanceMoney: u.saldoRs, balanceTotal: u.licitado,
           ...(u.price > 0 ? { price: u.price } : {}),
+          ...(u.licitName ? { licitName: u.licitName } : {}),
         },
       }),
     ));
+    // 4b) backfill puro (v0.22): saldo igual, só o licitName que faltava
+    if (toLicitName.length > 0) {
+      await Promise.all(toLicitName.map((u) =>
+        tx.licitation.update({ where: { id: u.id }, data: { licitName: u.licitName } }),
+      ));
+    }
     // 5) creates dos pares novos — 1 por par agregado (a soma já foi feita; a
     //    chave nunca se repete no lote nem colide com as existentes). O item
     //    nasce com o nome CRU da licitação no licitName (v0.21): é ele que
@@ -423,7 +467,7 @@ export async function POST() {
           productId: isPlaceholder(p.productId)
             ? realIdByPlaceholder.get(p.productId)!
             : p.productId,
-          supplierId: p.supplierId ?? newIdByNorm.get(norm(p.supplierName))!,
+          supplierId: p.supplierId ?? realSupplierIdByNorm.get(norm(p.supplierName))!,
           licitName: p.licitName,
           price: p.price > 0 ? p.price : 0,
           balance: p.saldo, balanceMoney: p.saldoRs, balanceTotal: p.licitado,
@@ -438,7 +482,13 @@ export async function POST() {
   const planKeys = new Set(
     plans.map((p) => {
       const pid = isPlaceholder(p.productId) ? realIdByPlaceholder.get(p.productId) : p.productId;
-      return `${pid}|${p.supplierId ?? `+${norm(p.supplierName)}`}`;
+      // v0.22: fornecedor que NASCEU na transação → id REAL dele (é este que
+      // o item gravado usa; a chave antiga "+<razão social>" fazia o item
+      // recém-criado cair na lista abaixo como falso positivo)
+      const sid = p.supplierId
+        ?? realSupplierIdByNorm.get(norm(p.supplierName))
+        ?? `+${norm(p.supplierName)}`;
+      return `${pid}|${sid}`;
     }),
   );
   const licitFull = await db.licitation.findMany({
@@ -470,6 +520,7 @@ export async function POST() {
     fornecedoresRemovidos: orphanDupes.map((s) => s.name),
     produtosCriados: createdProductsReport,
     agregados,
+    licitPreenchidos: toUpdate.filter((u) => u.licitName).length + toLicitName.length,
     semSaldoNoContratos,
     mudancas: changedRows,
   };
@@ -484,6 +535,7 @@ export async function POST() {
       lidos: rows.length, atualizados: summary.atualizados, inalterados: summary.inalterados,
       criados: toCreate.length, fornecedoresCriados: createdSuppliers.length,
       produtosCriados: createdProductsReport.length,
+      licitPreenchidos: summary.licitPreenchidos,
       fornecedoresRemovidos: orphanDupeIds.length, agregados: agregados.length,
       semSaldoNoContratos: semSaldoNoContratos.length,
     },

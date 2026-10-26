@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.21
+# LRV Alimenta · v0.22
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,60 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.22 (patch — no Codespace, ~2 min + deploy)
+
+> **Correções da primeira sincronização grande** (a que criou 78 itens e 4
+> fornecedores novos). Os dados ficaram certos — o que corrigimos aqui é o
+> RELATÓRIO e um seguro para a fase de renomear.
+
+**O que mudou, em resumo:**
+
+- **A lista "Aqui, mas sem empenho ativo" estava inflada**: na primeira
+  corrida com criação automática, todo item que NASCEU na sincronização de
+> um fornecedor NOVO (NABELLA, MARTINS, NH2, UGOLINI) também aparecia nessa
+> lista — como se tivesse ficado de fora. Eram 32 falsos entre os 40
+> listados (pareciam produtos duplicados: "Fubá Mimoso de Milho — MARTINS"
+  nas duas listas ao mesmo tempo). **Nada estava duplicado no sistema** —
+  saldos, produtos e pedidos sempre estiveram certos. Corrigido: a lista
+  agora mostra só os itens de verdade (no seu banco, cai de 40 para ~8).
+- **Renomear produto ANTIGO ficou seguro (o seguro do nome livre)**: até a
+> v0.21, só os produtos que NASCIAM da sincronização tinham o nome da
+> licitação gravado no item. Os ~74 produtos antigos que casam pelo nome
+> não tinham — se você renomeasse um deles para o nome bonito, a próxima
+> sincronização não achava mais e criava uma CÓPIA com o nome cru da
+> licitação. Agora a sincronização grava o nome da licitação nesses itens
+> na primeira vez que casa com eles (e o relatório avisa quantos foram
+> protegidos). Depois disso, renomear qualquer produto pelo lápis é
+> seguro — antigo ou novo.
+- **Confirmações da sua primeira corrida (tudo certo, não mexer)**: a
+> Ervilha verde congelada caindo de 6.500 para 59 é o saldo REAL do
+> contratos (o 6.500 era número antigo da planilha); os 3 itens somados de
+> 2 contratos (Mamão, Pimentão, Tomate da COOPERLAF) estão com a soma
+> certa; alguns produtos novos vieram com saldo zero ou baixo porque o
+> empenho de lá está no fim — eles aparecem no fim da lista de criados.
+
+**PASSO A PASSO** (esta versão NÃO muda o banco — sem `db:push`):
+
+1. Faça upload do `lrv-alimenta-patch-v0.22.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.22.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.22: corrige lista 'sem empenho ativo' do relatório (itens recém-criados de fornecedor novo) e grava nome da licitação em itens antigos (renomear seguro)" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+3. **Sincronize de novo**: Cadastros › Fornecedores › **Sincronizar saldos**.
+   Ela não duplica nada — vai mostrar quase tudo "inalterado", a lista
+   "Aqui, mas sem empenho ativo" com só os itens de verdade e a linha
+   "Nome da licitação gravado em N itens antigos" (a proteção do renomear).
+4. Pode seguir com a organização (renomear, ajustar categoria, inativar o
+   que não serve) — agora também nos produtos antigos, sem medo de criar
+   cópia.
 
 ---
 

@@ -44,6 +44,9 @@ interface SyncReport {
   agregados?: { produto: string; fornecedor: string; contratos: string[]; saldo: number }[];
   // v0.21 — produtos que só existiam no contratos e nasceram sozinhos aqui
   produtosCriados?: { name: string; unit: string; fornecedores: string[]; saldo: number }[];
+  // v0.22 — itens antigos que casaram por nome e ganharam o nome da licitação
+  // gravado (o seguro do nome livre para produtos antigos)
+  licitPreenchidos?: number;
   semSaldoNoContratos: string[];
   mudancas: { product: string; fornecedor: string; de: number; para: number }[];
 }
@@ -1047,6 +1050,18 @@ function FornecedoresTab() {
                 </div>
                 <div className="text-muted-foreground">
                   O saldo em unidade e em R$ destes itens é a SOMA dos contratos do fornecedor — igual ao que o lançamento usa.
+                </div>
+              </div>
+            )}
+            {/* v0.22 — o seguro do nome livre aplicado aos itens antigos */}
+            {(syncReport?.licitPreenchidos ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">
+                  Nome da licitação gravado em {syncReport!.licitPreenchidos} {syncReport!.licitPreenchidos === 1 ? "item antigo" : "itens antigos"}
+                </div>
+                <div className="text-muted-foreground">
+                  Estes itens casaram pelo nome do produto e agora também têm o nome da licitação gravado — renomear esses
+                  produtos pelo lápis fica seguro, a sincronização continua encontrando (não nasce cópia).
                 </div>
               </div>
             )}
