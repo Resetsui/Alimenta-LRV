@@ -42,7 +42,8 @@ interface SyncReport {
   // v0.20.1 — limpeza do resíduo de sincronização que falhou no meio + pares somados
   fornecedoresRemovidos?: string[];
   agregados?: { produto: string; fornecedor: string; contratos: string[]; saldo: number }[];
-  semProdutoAqui: { name: string; fornecedor: string; saldo: number }[];
+  // v0.21 — produtos que só existiam no contratos e nasceram sozinhos aqui
+  produtosCriados?: { name: string; unit: string; fornecedores: string[]; saldo: number }[];
   semSaldoNoContratos: string[];
   mudancas: { product: string; fornecedor: string; de: number; para: number }[];
 }
@@ -689,7 +690,11 @@ function ProdutosTab() {
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{isNew ? "Novo produto" : "Editar produto"}</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-3">
-            <div className="col-span-2 space-y-1.5"><Label>Nome</Label><Input value={form.name ?? ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
+            <div className="col-span-2 space-y-1.5">
+              <Label>Nome</Label>
+              <Input value={form.name ?? ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+              <p className="text-[11px] text-muted-foreground">Pode renomear à vontade: produtos que vieram do contratos guardam o nome da licitação no item do fornecedor ("Nome na licitação") — a sincronização continua casando.</p>
+            </div>
             <div className="space-y-1.5"><Label>Unidade</Label><Input value={form.unit ?? ""} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} placeholder="kg, pct, un, maço, L…" /></div>
             <div className="space-y-1.5">
               <Label>Categoria</Label>
@@ -834,7 +839,8 @@ function FornecedoresTab() {
       const r = await api<SyncReport>("/api/sync-saldos", { method: "POST" });
       setSyncReport(r);
       setLastSync(r);
-      toast.success(`Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados`);
+      const novos = r.produtosCriados?.length ?? 0;
+      toast.success(`Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados${novos > 0 ? `, ${novos} produtos novos do contratos` : ""}`);
       load();
     } catch (e) { toast.error((e as Error).message); }
     finally { setSyncing(false); }
@@ -987,12 +993,12 @@ function FornecedoresTab() {
           <DialogHeader>
             <DialogTitle>Sincronização de saldos — sistema de contratos</DialogTitle>
             <DialogDescription>
-              Espelho atualizado com os empenhos ativos do contratos: saldo por fornecedor (unidade e R$),
-              teto licitado e preço. Itens que NÃO vieram do contratos mantêm o saldo atual — confira as listas abaixo.
+              Espelho atualizado com os empenhos ativos do contratos: saldo por fornecedor (unidade e R$), teto licitado e preço.
+              Produtos que só existem lá nascem sozinhos aqui com o nome da licitação; itens que NÃO vieram do contratos mantêm o saldo atual.
             </DialogDescription>
           </DialogHeader>
           <div className="text-sm space-y-3 max-h-[60vh] overflow-y-auto thin-scroll pr-1">
-            <div className="grid grid-cols-4 gap-2 text-xs">
+            <div className="grid grid-cols-5 gap-2 text-xs">
               <div className="rounded-lg border p-2">
                 <div className="text-muted-foreground">lidas</div>
                 <div className="text-lg font-bold tabular-nums">{syncReport?.lidosContratos ?? 0}</div>
@@ -1008,6 +1014,10 @@ function FornecedoresTab() {
               <div className="rounded-lg border p-2">
                 <div className="text-muted-foreground">criadas</div>
                 <div className="text-lg font-bold tabular-nums">{syncReport?.itensCriados ?? 0}</div>
+              </div>
+              <div className="rounded-lg border p-2">
+                <div className="text-muted-foreground">produtos novos</div>
+                <div className="text-lg font-bold tabular-nums">{syncReport?.produtosCriados?.length ?? 0}</div>
               </div>
             </div>
             {(syncReport?.fornecedoresCriados?.length ?? 0) > 0 && (
@@ -1040,15 +1050,20 @@ function FornecedoresTab() {
                 </div>
               </div>
             )}
-            {(syncReport?.semProdutoAqui?.length ?? 0) > 0 && (
+            {/* v0.21 — o catálogo vem do contratos: produtos que só existiam
+                lá nascem sozinhos, com o nome EXATO da licitação (é ele que
+                casa) — o nome bonito é ajuste depois, pelo lápis */}
+            {(syncReport?.produtosCriados?.length ?? 0) > 0 && (
               <div className="text-xs space-y-1">
-                <div className="font-semibold">No contratos, mas sem produto equivalente aqui ({syncReport!.semProdutoAqui.length})</div>
+                <div className="font-semibold">Produtos criados automaticamente ({syncReport!.produtosCriados!.length})</div>
                 <div className="text-muted-foreground leading-relaxed">
-                  {syncReport!.semProdutoAqui.slice(0, 40).map((x) => `${x.name} — ${x.fornecedor} (saldo ${x.saldo.toLocaleString("pt-BR")})`).join(" · ")}
-                  {syncReport!.semProdutoAqui.length > 40 && " …"}
+                  {syncReport!.produtosCriados!.slice(0, 60).map((x) => `${x.name} — ${x.fornecedores.join(", ")} (saldo ${x.saldo.toLocaleString("pt-BR")} ${x.unit})`).join(" · ")}
+                  {syncReport!.produtosCriados!.length > 60 && " …"}
                 </div>
                 <div className="text-muted-foreground">
-                  O saldo deles não entra aqui enquanto não houver produto com o nome correspondente — crie ou renomeie pelo nome da licitação.
+                  Nasceram com o nome exato da licitação, na categoria IMPORTADOS DO CONTRATOS (aparece no fim da grade). Para o nome bonito:
+                  edite o produto pelo lápis e renomeie à vontade — o nome da licitação fica gravado no item do fornecedor e a sincronização
+                  continua encontrando. Aproveite para ajustar categoria e ordem.
                 </div>
               </div>
             )}
@@ -1060,7 +1075,9 @@ function FornecedoresTab() {
                   {syncReport!.semSaldoNoContratos.length > 40 && " …"}
                 </div>
                 <div className="text-muted-foreground">
-                  O saldo destes NÃO mudou nesta sincronização — pode ser saldo antigo da planilha, contrato encerrado ou empenho ainda não lançado lá. Zere ou inative pelo lápis se não servir.
+                  O saldo destes NÃO mudou nesta sincronização — pode ser saldo antigo da planilha, contrato encerrado ou empenho ainda não lançado lá.
+                  Se lá for o mesmo produto com outro nome, preencha o campo "Nome na licitação" do item (lápis na lista do fornecedor) que a
+                  próxima sincronização passa a casar com ele. Zere ou inative pelo lápis se não servir.
                 </div>
               </div>
             )}

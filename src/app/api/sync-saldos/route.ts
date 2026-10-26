@@ -30,8 +30,24 @@ import { sign } from "@/lib/audit";
 //     Não achou → cria o Supplier (é uma entidade real) com o nº do contrato.
 //   · produto: nome do produto == Product.name OU == algum licitName da
 //     licitação (o DE_PARA — produtos do contratos costumam vir com o nome
-//     da licitação). Não achou → vai para o relatório "sem produto aqui".
+//     cru da licitação, tudo maiúsculo e sem acento).
 //   · NUNCA mexe em: active, capacity, price2, licitName (ajuste fino local).
+//
+// v0.21 — O CATÁLOGO VEM DO CONTRATOS (pedido do gestor 2026-10-26):
+//   produto do contratos sem equivalente aqui NÃO fica de fora — NASCE
+//   sozinho, com o nome EXATO da licitação (é ele que casa), a unidade e o
+//   preço de lá, na categoria de chegada "IMPORTADOS DO CONTRATOS" (aparece
+//   no fim da grade; o gestor organiza depois). Criar produto à mão ficou
+//   para caso estritamente especial.
+//   E o nome do produto fica LIVRE: todo item que nasce da sincronização
+//   guarda o nome cru no licitName (o DE_PARA que já existia) — renomear o
+//   produto pelo lápis para ficar bonito NÃO quebra o casamento, a próxima
+//   sincronização continua encontrando pelo licitName.
+//
+// v0.21 — norm() também ignora pontuação: o nome da licitação vem com
+//   vírgula, hífen e parêntese onde o catálogo antigo não tinha
+//   ("ERVILHA VERDE, CONGELADA" == "Ervilha verde congelada"). Verificado
+//   contra o catálogo inteiro do seed: nenhuma colisão nova.
 //
 // v0.20.1 — AGREGAÇÃO POR PAR (a correção do P2002):
 //   O contratos pode ter o MESMO produto × MESMO fornecedor em 2+ contratos
@@ -55,9 +71,18 @@ import { sign } from "@/lib/audit";
 // GET — última sincronização (Setting saldoSync), para o selo da tela.
 const NO_STORE = { "Cache-Control": "no-store" };
 
-// normalização p/ comparação: minúsculas, sem acento, espaços colapsados
+// normalização p/ comparação: minúsculas, sem acento, sem pontuação
+// (vírgula/hífen/parêntese/barra somem — o nome cru da licitação usa, o
+// catálogo bonito não), espaços colapsados
 const norm = (s: string) =>
-  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[.,;:()[\]{}"'«»“”‘’\-–—/\\|·]+/g, " ")
+    .replace(/\s+/g, " ").trim();
+
+// categoria de chegada dos produtos que nascem da sincronização (v0.21):
+// categoria desconhecida vai para o FIM da grade sozinha (catRank 100000) —
+// nada de catOrder para configurar; o gestor reorganiza pelo lápis
+const IMPORT_CATEGORY = "IMPORTADOS DO CONTRATOS";
 
 const num = (v: unknown): number => {
   const n = typeof v === "number" ? v : Number(v);
@@ -83,14 +108,14 @@ export async function POST() {
   // 1 consulta agregada só — empenhos ativos agrupados por (produto, contrato),
   // mesmas regras do /api/saldos do contratos (deleted_at nulo nos dois lados)
   interface ContratoRow {
-    product_id: string; product_name: string; unit_price: unknown; quantidade_licitada: unknown;
+    product_id: string; product_name: string; unit: unknown; unit_price: unknown; quantidade_licitada: unknown;
     contract_id: string; contract_name: string; contract_number: string;
     saldo_qtd: unknown; saldo_rs: unknown;
   }
   let rows: ContratoRow[];
   try {
     rows = await db.$queryRaw<ContratoRow[]>`
-      SELECT p.id AS product_id, p.name AS product_name, p.unit_price, p.quantidade_licitada,
+      SELECT p.id AS product_id, p.name AS product_name, p.unit, p.unit_price, p.quantidade_licitada,
              c.id AS contract_id, c.name AS contract_name, c.contract_number,
              COALESCE(SUM(e.saldo_quantidade), 0) AS saldo_qtd,
              COALESCE(SUM(e.saldo_disponivel), 0) AS saldo_rs
@@ -98,7 +123,7 @@ export async function POST() {
       JOIN public.products p ON p.id = e.product_id
       JOIN public.contracts c ON c.id = e.contract_id
       WHERE e.deleted_at IS NULL AND c.deleted_at IS NULL
-      GROUP BY p.id, p.name, p.unit_price, p.quantidade_licitada, c.id, c.name, c.contract_number
+      GROUP BY p.id, p.name, p.unit, p.unit_price, p.quantidade_licitada, c.id, c.name, c.contract_number
     `;
   } catch {
     return NextResponse.json(
@@ -109,7 +134,7 @@ export async function POST() {
 
   const [products, suppliers, licits, orderSuppliers] = await Promise.all([
     db.product.findMany({ select: { id: true, name: true } }),
-    db.supplier.findMany({ select: { id: true, name: true } }),
+    db.supplier.findMany({ select: { id: true, name: true, isAF: true } }),
     db.licitation.findMany({ select: { id: true, productId: true, supplierId: true, licitName: true } }),
     db.supplierOrder.findMany({ select: { supplierId: true }, distinct: ["supplierId"] }),
   ]);
@@ -153,11 +178,21 @@ export async function POST() {
       if (k && !byLicitName.has(k)) byLicitName.set(k, l.productId);
     }
   }
+  // produto por nome normalizado — determinístico (menor nome primeiro: dois
+  // produtos locais nunca dividem norm no seed, mas se um dia dividirem, o
+  // menor nome vence de forma estável)
   const productByName = new Map<string, string>();
-  for (const p of products) productByName.set(norm(p.name), p.id);
+  for (const p of [...products].sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id))) {
+    const k = norm(p.name);
+    if (k && !productByName.has(k)) productByName.set(k, p.id);
+  }
 
-  const matchProduct = (name: string): string | null =>
-    productByName.get(norm(name)) ?? byLicitName.get(norm(name)) ?? null;
+  // produto do contratos sem equivalente local → vira "novo:<norm>" (v0.21:
+  // nasce como produto de verdade dentro da transação). O placeholder é a
+  // chave de agregação; o id real entra no lugar antes de gravar.
+  const isPlaceholder = (pid: string) => pid.startsWith("novo:");
+  const matchProduct = (name: string): string =>
+    productByName.get(norm(name)) ?? byLicitName.get(norm(name)) ?? `novo:${norm(name)}`;
 
   // fornecedor: nome exato OU o nome local mais longo CONTIDO na razão social
   // do contrato (mais específico ganha; em empate de tamanho, ordem alfabética
@@ -176,6 +211,7 @@ export async function POST() {
     }
     return null;
   };
+  const supplierById = new Map(matchableSuppliers.map((s) => [s.id, s] as const));
 
   // ── AGREGAÇÃO por par local (productId × fornecedor) ──────────────────────
   // 2+ linhas do contratos no mesmo par (mesmo produto × mesmo fornecedor em
@@ -183,25 +219,28 @@ export async function POST() {
   // via DE_PARA) → SOMA. Era a causa do P2002 da v0.20 (createMany com chave
   // duplicada) e do saldo sobrescrito (2º update ganhava do 1º).
   interface Agg {
-    productId: string;
+    productId: string; // id real OU placeholder "novo:<norm>" (v0.21)
     supplierId: string | null; // null → criar o fornecedor na transação
     supplierName: string;
     contractNumber: string | null;
     rows: number; // quantas linhas do contratos caíram neste par
     contratos: string[]; // nºs dos contratos (relatório)
+    licitName: string | null; // nome cru da licitação deste par (v0.21: grava no item novo)
     saldo: number; saldoRs: number; licitado: number;
     priceEq: number | null; // unit_price quando TODAS as linhas >0 têm o mesmo
     prices: number[]; // todos os unit_price > 0 (média de emergência)
   }
   const agg = new Map<string, Agg>();
-  const semProdutoAqui: { name: string; fornecedor: string; saldo: number }[] = [];
+  // produtos a criar (v0.21) — 1 por NOME normalizado (2 fornecedores do mesmo
+  // item novo = 1 produto, 2 itens licitados)
+  interface NewProduct {
+    key: string; name: string; unit: string; saldo: number;
+    fornecedores: string[]; origin: "AF" | "MERCADO"; price: number;
+  }
+  const newProducts = new Map<string, NewProduct>();
 
   for (const r of rows) {
     const pid = matchProduct(r.product_name);
-    if (!pid) {
-      semProdutoAqui.push({ name: r.product_name, fornecedor: r.contract_name, saldo: num(r.saldo_qtd) });
-      continue;
-    }
     const sid = matchSupplier(r.contract_name);
     const key = `${pid}|${sid ?? `+${norm(r.contract_name)}`}`;
     let a = agg.get(key);
@@ -209,13 +248,17 @@ export async function POST() {
       a = {
         productId: pid, supplierId: sid, supplierName: r.contract_name,
         contractNumber: r.contract_number ?? null,
-        rows: 0, contratos: [], saldo: 0, saldoRs: 0, licitado: 0,
+        rows: 0, contratos: [], licitName: r.product_name,
+        saldo: 0, saldoRs: 0, licitado: 0,
         priceEq: null, prices: [],
       };
       agg.set(key, a);
     }
     a.rows++;
     if (r.contract_number && !a.contratos.includes(r.contract_number)) a.contratos.push(r.contract_number);
+    // nome cru determinístico do par (2 produtos do contratos com o mesmo
+    // norm no mesmo par: vale o menor nome, estável entre rodadas)
+    if (r.product_name < a.licitName!) a.licitName = r.product_name;
     a.saldo += num(r.saldo_qtd);
     a.saldoRs += num(r.saldo_rs);
     a.licitado += num(r.quantidade_licitada);
@@ -223,6 +266,24 @@ export async function POST() {
     if (up > 0) {
       a.prices.push(up);
       a.priceEq = a.priceEq === null ? up : a.priceEq === up ? a.priceEq : -1;
+    }
+    if (isPlaceholder(pid)) {
+      const k = pid;
+      let np = newProducts.get(k);
+      if (!np) {
+        np = {
+          key: k, name: r.product_name,
+          unit: String(r.unit ?? "").trim() || "un",
+          saldo: 0, fornecedores: [], origin: "MERCADO", price: 0,
+        };
+        newProducts.set(k, np);
+      }
+      // nome de exibição do produto novo = menor nome cru do grupo (estável)
+      if (r.product_name < np.name) np.name = r.product_name;
+      np.unit = String(r.unit ?? "").trim() || np.unit;
+      // origem: fornecedor local casado que é AF → produto AF (novo
+      // fornecedor nasce MERCADO; o gestor ajusta depois se precisar)
+      if (sid && supplierById.get(sid)?.isAF) np.origin = "AF";
     }
   }
 
@@ -237,6 +298,20 @@ export async function POST() {
 
   const plans = [...agg.values()];
   const productById = new Map(products.map((p) => [p.id, p.name] as const));
+
+  // relatório dos produtos novos: saldo total + fornecedores (nome LOCAL,
+  // que é o que o gestor reconhece) + preço de referência (do par maior)
+  for (const np of newProducts.values()) {
+    const mine = plans
+      .filter((p) => p.productId === np.key)
+      .sort((a, b) => b.saldo - a.saldo || a.supplierName.localeCompare(b.supplierName, "pt-BR"));
+    np.saldo = mine.reduce((s, p) => s + p.saldo, 0);
+    np.fornecedores = [...new Set(mine.map((p) => {
+      const local = p.supplierId ? supplierById.get(p.supplierId)?.name : undefined;
+      return local ?? p.supplierName;
+    }))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    np.price = mine.length ? priceOf(mine[0]) : 0;
+  }
 
   // ── decidir update × create (a unique (productId, supplierId) é GLOBAL —
   // o mapa cobre TODAS as licitações, ativas ou não) ─────────────────────────
@@ -265,8 +340,11 @@ export async function POST() {
       if (same) continue;
       toUpdate.push({ id, saldo: p.saldo, saldoRs: p.saldoRs, licitado: p.licitado, price });
       if (changedRows.length < 200) {
+        const label = isPlaceholder(p.productId)
+          ? (newProducts.get(p.productId)?.name ?? "?")
+          : (productById.get(p.productId) ?? "?");
         changedRows.push({
-          product: productById.get(p.productId) ?? "?", fornecedor: p.supplierName,
+          product: label, fornecedor: p.supplierName,
           de: licit.balance, para: p.saldo,
         });
       }
@@ -282,6 +360,19 @@ export async function POST() {
   ).values()];
 
   const createdSuppliers: string[] = [];
+  const createdProductsReport = [...newProducts.values()]
+    .map((np) => ({ name: np.name, unit: np.unit, fornecedores: np.fornecedores, saldo: np.saldo }))
+    .sort((a, b) => b.saldo - a.saldo || a.name.localeCompare(b.name, "pt-BR"));
+
+  // id real dos produtos novos (preenchido na transação) + nome por id (p/
+  // relatório de mudanças e pares somados — o produto novo não está no
+  // productById original)
+  const realIdByPlaceholder = new Map<string, string>();
+  const nameByRealId = new Map<string, string>();
+  const labelOf = (pid: string) =>
+    (isPlaceholder(pid) ? newProducts.get(pid)?.name : productById.get(pid))
+    ?? nameByRealId.get(pid) ?? "?";
+
   await db.$transaction(async (tx) => {
     // 1) resíduo da v0.20: remove órfãos-duplicata (sem licitação, sem pedido,
     //    duplicando um fornecedor com vínculos)
@@ -297,7 +388,22 @@ export async function POST() {
       newIdByNorm.set(norm(s.supplierName), created.id);
       createdSuppliers.push(s.supplierName);
     }
-    // 3) updates dos pares que já existem
+    // 3) PRODUTOS novos (v0.21): nascem com o nome exato da licitação, a
+    //    unidade e o preço de referência de lá, na categoria de chegada —
+    //    ordem alfabética dentro dela (adminOrder 0), estocável NÃO (vem de
+    //    fornecedor), origem AF quando o fornecedor casado é AF
+    for (const np of [...newProducts.values()].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))) {
+      const created = await tx.product.create({
+        data: {
+          name: np.name, unit: np.unit, category: IMPORT_CATEGORY,
+          origin: np.origin, isStockable: false, adminOrder: 0,
+          price: np.price,
+        },
+      });
+      realIdByPlaceholder.set(np.key, created.id);
+      nameByRealId.set(created.id, np.name);
+    }
+    // 4) updates dos pares que já existem
     await Promise.all(toUpdate.map((u) =>
       tx.licitation.update({
         where: { id: u.id },
@@ -307,13 +413,18 @@ export async function POST() {
         },
       }),
     ));
-    // 4) creates dos pares novos — 1 por par agregado (a soma já foi feita;
-    //    a chave nunca se repete no lote nem colide com as existentes)
+    // 5) creates dos pares novos — 1 por par agregado (a soma já foi feita; a
+    //    chave nunca se repete no lote nem colide com as existentes). O item
+    //    nasce com o nome CRU da licitação no licitName (v0.21): é ele que
+    //    garante que renomear o produto depois não quebra a sincronização
     if (toCreate.length > 0) {
       await tx.licitation.createMany({
         data: toCreate.map((p) => ({
-          productId: p.productId,
+          productId: isPlaceholder(p.productId)
+            ? realIdByPlaceholder.get(p.productId)!
+            : p.productId,
           supplierId: p.supplierId ?? newIdByNorm.get(norm(p.supplierName))!,
+          licitName: p.licitName,
           price: p.price > 0 ? p.price : 0,
           balance: p.saldo, balanceMoney: p.saldoRs, balanceTotal: p.licitado,
           active: true,
@@ -325,7 +436,10 @@ export async function POST() {
   // itens locais com licitação ativa que NÃO vieram do contratos (saldo fica
   // como está — podem ser itens de planilha antiga ou contratos encerrados)
   const planKeys = new Set(
-    plans.map((p) => `${p.productId}|${p.supplierId ?? `+${norm(p.supplierName)}`}`),
+    plans.map((p) => {
+      const pid = isPlaceholder(p.productId) ? realIdByPlaceholder.get(p.productId) : p.productId;
+      return `${pid}|${p.supplierId ?? `+${norm(p.supplierName)}`}`;
+    }),
   );
   const licitFull = await db.licitation.findMany({
     where: { active: true }, include: { product: true, supplier: true },
@@ -339,7 +453,7 @@ export async function POST() {
   const agregados = plans
     .filter((p) => p.rows > 1)
     .map((p) => ({
-      produto: productById.get(p.productId) ?? "?",
+      produto: labelOf(p.productId),
       fornecedor: p.supplierName,
       contratos: p.contratos.sort((a, b) => a.localeCompare(b, "pt-BR")),
       saldo: p.saldo,
@@ -354,8 +468,8 @@ export async function POST() {
     itensCriados: toCreate.length,
     fornecedoresCriados: createdSuppliers,
     fornecedoresRemovidos: orphanDupes.map((s) => s.name),
+    produtosCriados: createdProductsReport,
     agregados,
-    semProdutoAqui,
     semSaldoNoContratos,
     mudancas: changedRows,
   };
@@ -369,8 +483,9 @@ export async function POST() {
     detail: {
       lidos: rows.length, atualizados: summary.atualizados, inalterados: summary.inalterados,
       criados: toCreate.length, fornecedoresCriados: createdSuppliers.length,
+      produtosCriados: createdProductsReport.length,
       fornecedoresRemovidos: orphanDupeIds.length, agregados: agregados.length,
-      semProdutoAqui: semProdutoAqui.length, semSaldoNoContratos: semSaldoNoContratos.length,
+      semSaldoNoContratos: semSaldoNoContratos.length,
     },
   });
 

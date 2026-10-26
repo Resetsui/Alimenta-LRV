@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.20.1
+# LRV Alimenta · v0.21
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,73 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.21 (patch — no Codespace, ~2 min + deploy)
+
+> **O catálogo vem do contratos** — produtos que só existem lá nascem
+> sozinhos aqui com o nome exato da licitação, e o nome bonito fica livre:
+> renomeie uma vez pelo lápis e a sincronização continua casando.
+
+**O que mudou, em resumo:**
+
+- **Produtos novos nascem sozinhos**: até a v0.20.1, item do contratos sem
+  produto equivalente aqui ficava listado como "no contratos, mas sem
+  produto equivalente" e alguém tinha que criar com o nome exato da
+  licitação à mão. Agora a própria sincronização cria o produto (nome
+  exato da licitação, unidade e preço de lá) na categoria de chegada
+  **IMPORTADOS DO CONTRATOS** — que aparece no fim da grade de lançamento.
+  O relatório ganhou o contador **"produtos novos"** e a lista deles.
+  Criar produto à mão ficou para caso estritamente especial.
+- **O nome do produto ficou LIVRE** (o ajuste de estética, uma vez só):
+  todo item que nasce da sincronização guarda o nome cru da licitação no
+  campo **"Nome na licitação"** do item do fornecedor (o DE_PARA que já
+  existia). Por isso dá para **renomear o produto pelo lápis à vontade** —
+  "ACUCAR CRISTAL" vira "Açúcar cristal" — que a sincronização continua
+  encontrando e atualizando o saldo. Renomear NÃO cria cópia.
+- **Nomes casam mesmo com pontuação diferente**: o nome da licitação vem
+  com vírgula, hífen e parêntese onde o catálogo antigo não tinha
+  ("ERVILHA VERDE, CONGELADA" = "Ervilha verde congelada"). O casamento
+  de nomes agora ignora pontuação, maiúsculas e acentos — conferido
+  contra o catálogo inteiro: nenhuma colisão.
+- **Itens antigos sem empenho lá**: o relatório continua listando
+  "Aqui, mas sem empenho ativo no contratos". Se o item de lá for o mesmo
+  produto com outro nome, preencha o campo **"Nome na licitação"** do
+  item antigo (lápis na lista do fornecedor) que a próxima sincronização
+  passa a casar com ele — o saldo vem para o item antigo e nada é criado
+  à toa.
+
+**PASSO A PASSO** (esta versão NÃO muda o banco — sem `db:push`):
+
+1. Faça upload do `lrv-alimenta-patch-v0.21.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.21.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.21: sincronização cria produtos do contratos sozinha (categoria IMPORTADOS DO CONTRATOS) e nome do produto fica livre para renomear" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+3. **Sincronize**: Cadastros › Fornecedores › **Sincronizar saldos** — os
+   produtos que só existiam lá (a lista dos ~80 que estava saindo no
+   relatório) nascem sozinhos, com saldo, preço e fornecedor.
+4. **Organize com calma (uma vez só)**, em Cadastros › Produtos, categoria
+   IMPORTADOS DO CONTRATOS:
+   - **Renomeie** para o nome bonito (livre — o nome da licitação fica
+     gravado no item do fornecedor);
+   - **Ajuste a categoria** de cada um para a certa (eles nascem todos na
+     categoria de chegada);
+   - **Inative** pelo lápis o que não vai usar (item sem saldo ou sem
+     previsão de pedido) — some da grade e pode voltar quando quiser.
+
+> **Dica para os itens repetidos** (ex.: "Manteiga (500g)" antigo ao lado
+> do novo "MANTEIGA - COM SAL" com saldo): o novo já vem com o saldo
+> certo — renomeie-o, ajuste a categoria e **inative ou zere o antigo**.
+> Se preferir manter o item antigo (histórico dele intacto), preencha o
+> campo "Nome na licitação" do item antigo **antes** de sincronizar e o
+> saldo vem para ele, sem criar o novo.
 
 ---
 
