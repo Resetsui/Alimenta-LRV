@@ -696,7 +696,7 @@ function ProdutosTab() {
             <div className="col-span-2 space-y-1.5">
               <Label>Nome</Label>
               <Input value={form.name ?? ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
-              <p className="text-[11px] text-muted-foreground">Pode renomear à vontade: produtos que vieram do contratos guardam o nome da licitação no item do fornecedor ("Nome na licitação") — a sincronização continua casando.</p>
+              <p className="text-[11px] text-muted-foreground">Pode renomear à vontade: produtos que vieram do contratos guardam o nome da licitação no item do fornecedor ("Nome na licitação") — a sincronização continua casando. Nome ocupado por produto INATIVO não bloqueia — desative o outro pela lixeira primeiro e depois renomeie.</p>
             </div>
             <div className="space-y-1.5"><Label>Unidade</Label><Input value={form.unit ?? ""} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} placeholder="kg, pct, un, maço, L…" /></div>
             <div className="space-y-1.5">
@@ -757,6 +757,8 @@ function ProdutosTab() {
                   Este produto tem histórico ({delOf.usage.entries} lançamentos, {delOf.usage.movements} movimentos de estoque,
                   {" "}{delOf.usage.licits} itens licitados) — apagar quebraria relatórios e a memória do sistema. Ele será{" "}
                   <b>desativado</b>: sai da grade de lançamento e das novas guias, e pode ser reativado depois. O histórico fica intacto.
+                  {" "}<b>O nome dele fica LIVRE</b>: outro produto (por ex. o importado do contratos) pode passar a usar este nome —
+                  {" "}e para reativar este no futuro, o nome precisa estar livre de novo (senão o sistema avisa).
                 </>
               ) : (
                 <>
@@ -1091,8 +1093,9 @@ function FornecedoresTab() {
                 </div>
                 <div className="text-muted-foreground">
                   O saldo destes NÃO mudou nesta sincronização — pode ser saldo antigo da planilha, contrato encerrado ou empenho ainda não lançado lá.
-                  Se lá for o mesmo produto com outro nome, preencha o campo "Nome na licitação" do item (lápis na lista do fornecedor) que a
-                  próxima sincronização passa a casar com ele. Zere ou inative pelo lápis se não servir.
+                  Se lá for o mesmo produto com outro nome: preencha o campo "Nome na licitação" do item (lápis na lista do fornecedor) e a próxima sincronização passa a casar.
+                  Se o produto já tiver nascido aqui como importado (categoria IMPORTADOS DO CONTRATOS), o caminho mais simples é desativar o antigo pela lixeira
+                  e renomear o importado com o nome bonito — nome de inativo não bloqueia, e a sincronização segue encontrando o importado. Zere ou inative pelo lápis se não servir.
                 </div>
               </div>
             )}
@@ -1126,7 +1129,8 @@ function FornecedoresTab() {
             <div className="space-y-1.5"><Label>Capacidade semanal</Label><Input type="number" step="any" className="qty-input" value={String(form.capacity ?? "")} onChange={(e) => setForm((f) => ({ ...f, capacity: e.target.value === "" ? null : Number(e.target.value) }))} /></div>
             <div className="space-y-1.5"><Label>Preço 1º sem</Label><Input type="number" step="any" className="qty-input" value={String(form.price ?? 0)} onChange={(e) => setForm((f) => ({ ...f, price: Number(e.target.value) }))} /></div>
             <div className="space-y-1.5"><Label>Preço 2º sem</Label><Input type="number" step="any" className="qty-input" value={String(form.price2 ?? "")} onChange={(e) => setForm((f) => ({ ...f, price2: e.target.value === "" ? null : Number(e.target.value) }))} /></div>
-            <div className="col-span-2 space-y-1.5"><Label>Nome na licitação</Label><Input value={String(form.licitName ?? "")} onChange={(e) => setForm((f) => ({ ...f, licitName: e.target.value }))} /></div>
+            <div className="col-span-2 space-y-1.5"><Label>Nome na licitação</Label><Input value={String(form.licitName ?? "")} onChange={(e) => setForm((f) => ({ ...f, licitName: e.target.value }))} />
+              <p className="text-[11px] text-muted-foreground">É o nome do item LÁ no sistema de contratos — o elo que casa a sincronização. A sincronização preenche sozinha nos itens que vêm de lá; preencha à mão só em item antigo que não está casando (digite o nome exatamente como está lá). Não confunda com o nome do produto, que é livre.</p></div>
             <div className="col-span-2 flex items-center gap-2">
               <Switch id="la" checked={Boolean(form.active)} onCheckedChange={(v) => setForm((f) => ({ ...f, active: v }))} />
               <Label htmlFor="la">Ativo na licitação</Label>

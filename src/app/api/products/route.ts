@@ -60,12 +60,16 @@ export async function POST(req: Request) {
   const category = String(b?.category ?? "").trim();
   if (!name || !unit || !category) return NextResponse.json({ error: "name, unit, category obrigatórios" }, { status: 422 });
   // v0.17 — nome repetido na MESMA categoria não passa (era erro de cadastro
-  // silencioso: 2 linhas iguais na grade de lançamento, uma sem história)
+  // silencioso: 2 linhas iguais na grade de lançamento, uma sem história).
+  // v0.23 — a regra vale só entre ATIVOS: produto inativo está fora da
+  // grade (nunca gera 2 linhas), então o nome dele NÃO bloqueia. É o que
+  // libera o fluxo "desativar o antigo → renomear o importado do contratos
+  // para o nome bonito" (o caso do Iogurte da primeira organização)
   const dup = await db.product.findFirst({
-    where: { name: { equals: name, mode: "insensitive" }, category },
+    where: { name: { equals: name, mode: "insensitive" }, category, active: true },
   });
   if (dup) {
-    return NextResponse.json({ error: `Já existe "${dup.name}" nesta categoria (${category}) — nome repetido geraria 2 linhas na grade` }, { status: 409 });
+    return NextResponse.json({ error: `Já existe "${dup.name}" ativo nesta categoria (${category}) — nome repetido geraria 2 linhas na grade` }, { status: 409 });
   }
   // nasce no FIM da própria categoria (a ordem dentro dela é a que vale)
   const last = await db.product.findFirst({
@@ -187,20 +191,41 @@ export async function PATCH(req: Request) {
   if (clean.name === "") return NextResponse.json({ error: "Nome obrigatório" }, { status: 422 });
   if (clean.category === "") return NextResponse.json({ error: "Categoria obrigatória" }, { status: 422 });
 
-  const current = await db.product.findUnique({ where: { id }, select: { name: true, category: true } });
+  const current = await db.product.findUnique({ where: { id }, select: { name: true, category: true, active: true } });
   if (!current) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
 
   // v0.17 — duplicidade ao EDITAR: mesmo nome na mesma categoria (ignorando o
   // próprio produto) também é recusado — trocar de categoria com nome repetido
-  // caía no mesmo erro silencioso do POST
-  if (clean.name !== undefined || clean.category !== undefined) {
+  // caía no mesmo erro silencioso do POST.
+  // v0.23 — a regra passou a olhar o RESULTADO da edição, e só entre ATIVOS:
+  //   · se o produto vai continuar ATIVO (ou vai ser reativado), nenhum outro
+  //     ATIVO pode ter o mesmo nome na mesma categoria — senão a grade teria
+  //     2 linhas iguais;
+  //   · se o produto vai ficar INATIVO, o nome fica LIVRE: inativo não gera
+  //     linha na grade, e o nome pode ser reaproveitado por outro produto
+  //     (ex.: o importado do contratos renomeado para o nome bonito do antigo
+  //     que a planilha tinha).
+  // Reativar um produto cujo nome já foi ocupido por outro ATIVO devolve 409
+  // com instruções — em vez de duplicar a linha silenciosamente.
+  if (clean.name !== undefined || clean.category !== undefined || clean.active !== undefined) {
     const name = (clean.name as string) || current.name;
     const category = (clean.category as string) || current.category;
-    const dup = await db.product.findFirst({
-      where: { id: { not: id }, name: { equals: name, mode: "insensitive" }, category },
-    });
-    if (dup) {
-      return NextResponse.json({ error: `Já existe "${dup.name}" nesta categoria (${category}) — nome repetido geraria 2 linhas na grade` }, { status: 409 });
+    const active = clean.active === undefined ? current.active : Boolean(clean.active);
+    if (active) {
+      const dup = await db.product.findFirst({
+        where: { id: { not: id }, name: { equals: name, mode: "insensitive" }, category, active: true },
+      });
+      if (dup) {
+        const reativando = clean.active === true && !current.active;
+        return NextResponse.json(
+          {
+            error: reativando
+              ? `Não dá para reativar: já existe "${dup.name}" ativo nesta categoria (${category}). Dois ativos com o mesmo nome gerariam 2 linhas na grade — desative um dos dois antes.`
+              : `Já existe "${dup.name}" ativo nesta categoria (${category}) — nome repetido geraria 2 linhas na grade. (Nome de produto INATIVO não bloqueia — desative o outro se quiser usar este nome.)`,
+          },
+          { status: 409 },
+        );
+      }
     }
   }
 

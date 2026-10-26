@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.22
+# LRV Alimenta · v0.23
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,75 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.23 (patch — no Codespace, ~2 min + deploy)
+
+> **O fluxo do "Iogurte"** — organizar os produtos que ficaram DOIS (o antigo
+> da planilha e o importado do contratos) sem perder a sincronização, e sem o
+> bloqueio de nome que a lixeira causava.
+
+**O caso:** no seu banco, "Iogurte Natural (850g)" (o antigo, da planilha) e
+"IOGURTE NATURAL INTEGRAL" (o importado que nasceu da sincronização) são dois
+produtos — eles não casaram porque são nomes diferentes, e está tudo certo.
+Para ficar UM só, com o nome bonito e puxando saldo do contratos:
+
+**O caminho recomendado (agora liberado):**
+
+1. **Lixeira no antigo** ("Iogurte Natural (850g)"): ele tem história (itens
+   licitados), então a lixeira DESATIVA em vez de apagar — de propósito (o
+   histórico é a memória do sistema; apagar quebraria relatórios). Desativar
+   tira ele da grade de lançamento e **deixa o NOME dele LIVRE**.
+2. **Lápis no importado** ("IOGURTE NATURAL INTEGRAL"): renomeie para
+   "Iogurte Natural (850g)", ajuste a categoria (ex.: Leite e Derivados) e a
+   unidade, e salve. **Continua puxando saldo normalmente** — o elo com o
+   contratos é o "Nome na licitação" gravado no ITEM do fornecedor
+   ("IOGURTE NATURAL INTEGRAL"), que o renome não toca. Nem precisa
+   sincronizar de novo para conferir: na próxima sincronização o item dele é
+   atualizado normalmente (provado em teste: saldo 500 → 350 no mesmo item).
+3. Se um dia quiser o antigo de volta: reative pelo lápis — se o nome já
+   estiver ocupado por outro produto ativo, o sistema avisa e orienta
+   (desativar um dos dois) em vez de criar linha duplicada na grade.
+
+**O que mudou por baixo (para sustentar isso):**
+
+- **Nome de produto INATIVO não bloqueia mais** (era a reclamação "a lixeira
+  só desativa e isso impede de trocar o nome do outro"): criar ou renomear
+  produto agora só conflita com OUTRO PRODUTO ATIVO na mesma categoria —
+  inativo está fora da grade, não gera linha duplicada. Reativar um produto
+  cujo nome já foi ocupado devolve aviso claro com instrução.
+- **A sincronização só casa com produtos ATIVOS**: item do contratos que
+  casaria com produto inativo nasce como produto NOVO ativo (visível e
+  pedível) — o saldo nunca vai para um produto fora da grade. Se você
+  desativar um produto que ainda tem empenho ativo lá, ele renasce na
+  categoria IMPORTADOS DO CONTRATOS.
+- **A lista "Aqui, mas sem empenho ativo" só lista itens de produto ATIVO**:
+  item de produto desativado é página virada (o saldo dele congela), não é
+  alerta. No seu banco, os 8 da lista caem conforme você for organizando.
+- **Textos orientativos novos**: o diálogo da lixeira explica que desativa e
+  que o nome fica livre; o campo "Nome na licitação" (lápis no item do
+  fornecedor) ganhou descrição do que é e quando preencher — é o nome do item
+  LÁ no contratos (a sync preenche sozinha; à mão só para item antigo que
+  não está casando).
+
+**PASSO A PASSO** (esta versão NÃO muda o banco — sem `db:push`):
+
+1. Faça upload do `lrv-alimenta-patch-v0.23.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.23.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.23: fluxo do 'Iogurte' — lixeira libera o nome do produto antigo, importado renomeável sem perder a sync, e sincronização só casa com produtos ativos" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+3. Siga o caminho recomendado acima para cada caso de "antigo × importado"
+   (Iogurte e os outros 7 da lista "sem empenho" que tiverem gêmeo importado
+   — Brócolis, Carne de Ovino, Carne Suína, Linguiça, Nata, Ovos, Salsicha).
+   Sincronize quando quiser para conferir: nada duplica, o importado
+   renomeado continua atualizando.
 
 ---
 

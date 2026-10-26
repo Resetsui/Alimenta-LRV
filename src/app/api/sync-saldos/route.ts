@@ -65,6 +65,21 @@ import { sign } from "@/lib/audit";
 //      seguinte. Agora o casamento por nome também GRAVA o nome cru quando
 //      o campo do item está vazio (nunca sobrescreve preenchimento manual).
 //
+// v0.23 — O FLUXO DO "IOGURTE" (dúvida do gestor na organização pós-sync:
+// produto antigo da planilha e importado do contratos são DOIS produtos,
+// ex. "Iogurte Natural (850g)" × "IOGURTE NATURAL INTEGRAL"). O caminho
+// recomendado é: lixeira no antigo (desativa — o nome dele fica LIVRE,
+// /api/products v0.23) e renomear o importado com o nome bonito. Para
+// sustentar isso com o espelho íntegro:
+//   1. CASAMENTO SÓ COM PRODUTOS ATIVOS: produto inativo saiu da grade —
+//      nem o nome dele nem o licitName dos itens dele casam com o contratos
+//      (o saldo atualizado nele seria invisível). Item do contratos que só
+//      bateria em produto inativo NASCE como produto novo ativo (visível e
+//      pedível) — mesma filosofia da v0.21, nada de atualização invisível.
+//   2. "AQUI, MAS SEM EMPENHO ATIVO" só lista itens de produto ATIVO —
+//      item de produto desativado é página virada, não é alerta (o saldo
+//      dele congela como está).
+//
 // v0.20.1 — AGREGAÇÃO POR PAR (a correção do P2002):
 //   O contratos pode ter o MESMO produto × MESMO fornecedor em 2+ contratos
 //   (ex.: fornecedor com contratos 105 e 161). A v0.20 criava 1 registro por
@@ -149,7 +164,10 @@ export async function POST() {
   }
 
   const [products, suppliers, licits, orderSuppliers] = await Promise.all([
-    db.product.findMany({ select: { id: true, name: true } }),
+    // v0.23 — só ATIVOS: produto inativo saiu da grade, não casa com o
+    // contratos (o saldo nele seria invisível; o item de lá que só bateria
+    // nele nasce como produto novo, visível e pedível)
+    db.product.findMany({ where: { active: true }, select: { id: true, name: true } }),
     db.supplier.findMany({ select: { id: true, name: true, isAF: true } }),
     db.licitation.findMany({ select: { id: true, productId: true, supplierId: true, licitName: true } }),
     db.supplierOrder.findMany({ select: { supplierId: true }, distinct: ["supplierId"] }),
@@ -187,8 +205,13 @@ export async function POST() {
   // ── dicionários de matching ────────────────────────────────────────────────
   // DE_PARA: nome de licitação normalizado → produto local
   // (determinístico: em empate, ordem alfabética do id do produto)
+  // v0.23 — só itens de produto ATIVO entram no DE_PARA: item de produto
+  // inativo não casa (o saldo atualizado seria invisível — deixa nascer o
+  // produto novo, que é visível e pedível)
+  const activeProductIds = new Set(products.map((p) => p.id));
   const byLicitName = new Map<string, string>();
   for (const l of [...licits].sort((a, b) => a.productId.localeCompare(b.productId))) {
+    if (!activeProductIds.has(l.productId)) continue;
     if (l.licitName) {
       const k = norm(l.licitName);
       if (k && !byLicitName.has(k)) byLicitName.set(k, l.productId);
@@ -478,7 +501,9 @@ export async function POST() {
   }, { timeout: 30000, maxWait: 15000 });
 
   // itens locais com licitação ativa que NÃO vieram do contratos (saldo fica
-  // como está — podem ser itens de planilha antiga ou contratos encerrados)
+  // como está — podem ser itens de planilha antiga ou contratos encerrados).
+  // v0.23 — só itens de produto ATIVO: item de produto desativado é página
+  // virada (o gestor já decidiu que aquela linha não presta), não é alerta
   const planKeys = new Set(
     plans.map((p) => {
       const pid = isPlaceholder(p.productId) ? realIdByPlaceholder.get(p.productId) : p.productId;
@@ -492,7 +517,7 @@ export async function POST() {
     }),
   );
   const licitFull = await db.licitation.findMany({
-    where: { active: true }, include: { product: true, supplier: true },
+    where: { active: true, product: { active: true } }, include: { product: true, supplier: true },
   });
   const semSaldoNoContratos = licitFull
     .filter((l) => !planKeys.has(`${l.productId}|${l.supplierId}`))
