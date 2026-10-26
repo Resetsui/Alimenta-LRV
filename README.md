@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.20
+# LRV Alimenta · v0.20.1
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,57 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.20.1 (patch — no Codespace, ~2 min + deploy)
+
+> **Correção da sincronização** — resolve o erro `P2002` (constraint
+> `productId+supplierId`) que apareceu ao clicar em "Sincronizar saldos" na
+> v0.20, e aproveita para deixar o espelho mais limpo.
+
+**O que mudou, em resumo:**
+
+- **A causa do erro**: o sistema de contratos pode ter o **mesmo produto com o
+  mesmo fornecedor em 2 contratos** (ex.: fornecedor com contratos 105 e
+  161). A v0.20 criava um registro por linha e o banco recusava a duplicidade.
+  Agora essas linhas **somam** — é o saldo total daquele fornecedor para
+  aquele produto, igual ao que o lançamento já usava. O relatório passa a
+  mostrar a seção "Somados de 2+ contratos do mesmo fornecedor", com os
+  números dos contratos.
+- **Preço do item somado**: quando os 2 contratos têm preços licitados
+  diferentes, o preço do item passa a ser o **efetivo** (saldo em R$ ÷ saldo
+  em unidades — o mesmo `preco_efetivo_rs_un` do SQL de conferência).
+- **Fornecedores não duplicam mais**: o nome do contrato lá é razão social
+  ("FRUTAS TAKAHASHI LTDA") e aqui era nome curto ("Frutas Takahashi") — a
+  v0.20 criaria um segundo fornecedor. Agora a razão social **casa** com o
+  fornecedor já cadastrado (o nome mais específico ganha).
+- **Limpeza automática do resíduo**: a tentativa que falhou deixou
+  fornecedores órfãos (sem pedido e sem item licitado) no banco — alguns
+  duplicando fornecedores legítimos. A próxima sincronização remove essas
+  cópias sozinha e o relatório lista o que removeu ("Fornecedores duplicados
+  removidos"). Fornecedores órfãos sem duplicata (ex.: "NABELLA ... LTDA")
+  são **aproveitados**, não recriados.
+- Confirmação do saldo (conferido com o SQL lá): **saldo em unidades =
+  `saldo_quantidade`** e **saldo em R$ = `saldo_disponivel`** — já era assim;
+  segue igual.
+
+**PASSO A PASSO** (esta versão NÃO muda o banco — o `db:push` da v0.20 já
+resolveu tudo):
+
+1. Faça upload do `lrv-alimenta-patch-v0.20.1.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.20.1.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
+   ```bash
+   git add . && git commit -m "v0.20.1: corrige P2002 da sincronização (soma por fornecedor), casa razões sociais e limpa fornecedores duplicados" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+3. **Sincronize de novo**: Cadastros › Fornecedores › **Sincronizar saldos** —
+   agora completa e mostra o relatório inteiro (inclusive os itens somados de
+   2+ contratos e os fornecedores duplicados removidos, se houver).
 
 ---
 

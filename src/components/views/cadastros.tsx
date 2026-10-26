@@ -39,6 +39,9 @@ interface SyncReport {
   at: string | null;
   lidosContratos: number; atualizados: number; inalterados: number; itensCriados: number;
   fornecedoresCriados: string[];
+  // v0.20.1 — limpeza do resíduo de sincronização que falhou no meio + pares somados
+  fornecedoresRemovidos?: string[];
+  agregados?: { produto: string; fornecedor: string; contratos: string[]; saldo: number }[];
   semProdutoAqui: { name: string; fornecedor: string; saldo: number }[];
   semSaldoNoContratos: string[];
   mudancas: { product: string; fornecedor: string; de: number; para: number }[];
@@ -962,11 +965,11 @@ function FornecedoresTab() {
                         licitado DESTE fornecedor (2 fornecedores = 2 valores) */}
                     <span
                       className="text-xs text-muted-foreground tabular-nums shrink-0"
-                      title={`saldo ${l.balance.toLocaleString("pt-BR")}${l.balanceMoney != null ? ` · R$ ${l.balanceMoney.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}` : " (sem sincronização)"}${l.price > 0 ? ` · preço R$ ${l.price.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}` : ""}`}
+                      title={`saldo ${l.balance.toLocaleString("pt-BR")}${l.balanceMoney != null ? ` · R$ ${l.balanceMoney.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}` : " (sem sincronização)"}${l.price > 0 ? ` · preço R$ ${l.price.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ""}`}
                     >
                       saldo {l.balance.toLocaleString("pt-BR")}
                       {l.balanceMoney != null && ` (R$ ${l.balanceMoney.toLocaleString("pt-BR", { maximumFractionDigits: 0 })})`}
-                      {l.price > 0 && ` · R$ ${l.price.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
+                      {l.price > 0 && ` · R$ ${l.price.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                       {` · cap ${l.capacity?.toLocaleString("pt-BR") ?? "∞"}`}
                     </span>
                   </button>
@@ -1011,6 +1014,30 @@ function FornecedoresTab() {
               <div className="text-xs space-y-1">
                 <div className="font-semibold">Fornecedores criados ({syncReport!.fornecedoresCriados.length})</div>
                 <div className="text-muted-foreground">{syncReport!.fornecedoresCriados.join(" · ")}</div>
+              </div>
+            )}
+            {/* v0.20.1 — resíduo de sincronização que falhou no meio (v0.20 criava
+                fornecedores fora da transação); a limpeza acontece sozinha */}
+            {(syncReport?.fornecedoresRemovidos?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Fornecedores duplicados removidos ({syncReport!.fornecedoresRemovidos!.length})</div>
+                <div className="text-muted-foreground leading-relaxed">{syncReport!.fornecedoresRemovidos!.join(" · ")}</div>
+                <div className="text-muted-foreground">
+                  Eram cópias sem pedido e sem item licitado, criadas pela tentativa de sincronizar que falhou — o fornecedor original foi usado no lugar.
+                </div>
+              </div>
+            )}
+            {/* v0.20.1 — mesmo produto × mesmo fornecedor em 2+ contratos: SOMA */}
+            {(syncReport?.agregados?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Somados de 2+ contratos do mesmo fornecedor ({syncReport!.agregados!.length})</div>
+                <div className="text-muted-foreground leading-relaxed">
+                  {syncReport!.agregados!.slice(0, 40).map((x) => `${x.produto} — ${x.fornecedor} (contratos ${x.contratos.join(", ")}: saldo ${x.saldo.toLocaleString("pt-BR")})`).join(" · ")}
+                  {syncReport!.agregados!.length > 40 && " …"}
+                </div>
+                <div className="text-muted-foreground">
+                  O saldo em unidade e em R$ destes itens é a SOMA dos contratos do fornecedor — igual ao que o lançamento usa.
+                </div>
               </div>
             )}
             {(syncReport?.semProdutoAqui?.length ?? 0) > 0 && (
