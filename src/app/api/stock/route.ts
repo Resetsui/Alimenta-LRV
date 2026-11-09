@@ -11,6 +11,13 @@ import { resolveUserNames } from "@/lib/usernames";
 // (físico ou comprometido): o gestor desativa produtos entre licitações para
 // limpar a grade de lançamento, mas o CD não pode perder de vista o que ainda
 // está na prateleira. Sem saldo nenhum → some da lista (é só ruído).
+// v0.24 — mais duas seções, a ponte do contratos (a sincronização puxa):
+//   · recebimentos: itens conferidos LÁ (order_items.quantidade_recebida) —
+//     de produto estocável viram ENTRADA sozinhos; perecível é "entrega
+//     direta" às escolas (sem movimento). Lê do espelho local (Recebimento).
+//   · emTransito: pedidos PENDENTE/ENTREGUE com item ainda por receber —
+//     "o que o CD espera chegar" (do relatório da última sincronização).
+//   · syncAt: quando o espelho foi atualizado pela última vez (selo da tela).
 export async function GET() {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
@@ -36,7 +43,9 @@ export async function GET() {
     if (!p) continue;
     movs.push({
       id: m.id, type: m.type, quantity: m.quantity, note: m.note, nf: m.nf,
-      createdAt: m.createdAt.toISOString(), product: p.name, unit: p.unit, by: who.get(m.createdBy) ?? m.createdBy,
+      createdAt: m.createdAt.toISOString(), product: p.name, unit: p.unit,
+      // v0.24 — movimentos automáticos (createdBy "sync") exibem a origem
+      by: m.createdBy === "sync" ? "Contratos (auto)" : who.get(m.createdBy) ?? m.createdBy,
     });
   }
 
@@ -53,7 +62,45 @@ export async function GET() {
         toDispatch: l.committed, // a despachar = comprometido
       };
     });
-  return NextResponse.json({ products: rows, movements: movs });
+
+  // ── v0.24 — recebimentos espelhados (o que foi conferido LÁ) ──────────────
+  const [recs, allProducts, syncRow] = await Promise.all([
+    db.recebimento.findMany({ orderBy: { updatedAt: "desc" }, take: 120 }),
+    db.product.findMany({ select: { id: true, name: true, isStockable: true, active: true } }),
+    db.setting.findUnique({ where: { key: "saldoSync" } }),
+  ]);
+  const prodAllById = new Map(allProducts.map((p) => [p.id, p]));
+  const recebimentos = recs.map((r) => {
+    const prod = r.productId ? prodAllById.get(r.productId) : undefined;
+    return {
+      id: r.id,
+      produto: prod?.name ?? r.productName, // nome local quando casou, senão o cru
+      casado: !!prod,
+      stockable: prod?.isStockable ?? false,
+      ativo: prod?.active ?? false,
+      fornecedor: r.supplierName,
+      quantity: r.quantity,
+      enteredQty: r.enteredQty,
+      nf: r.nf,
+      semana: r.semanaRef,
+      entrega: r.deliveryDate ? r.deliveryDate.toISOString() : null,
+      status: r.orderStatus,
+      at: r.updatedAt.toISOString(),
+    };
+  });
+
+  // ── v0.24 — em trânsito (do relatório da última sincronização) ────────────
+  let emTransito: unknown[] = [];
+  let syncAt: string | null = null;
+  if (syncRow) {
+    try {
+      const parsed = JSON.parse(syncRow.value) as { at?: string; emTransito?: unknown[] };
+      syncAt = parsed.at ?? null;
+      emTransito = Array.isArray(parsed.emTransito) ? parsed.emTransito : [];
+    } catch { /* selo antigo/inválido — segue sem as listas */ }
+  }
+
+  return NextResponse.json({ products: rows, movements: movs, recebimentos, emTransito, syncAt });
 }
 
 // POST — novo movimento (inventário, entrada, perda, baixa, devolução)

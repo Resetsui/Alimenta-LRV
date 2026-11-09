@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
+import { fmtBR } from "@/lib/calendar";
 
 // /api/sync-saldos — sincroniza o espelho local (Licitation) com os saldos
 // REAIS do sistema de contratos (mesmo Supabase, schemas separados — o papel
@@ -66,11 +67,11 @@ import { sign } from "@/lib/audit";
 //      o campo do item está vazio (nunca sobrescreve preenchimento manual).
 //
 // v0.23 — O FLUXO DO "IOGURTE" (dúvida do gestor na organização pós-sync:
-// produto antigo da planilha e importado do contratos são DOIS produtos,
-// ex. "Iogurte Natural (850g)" × "IOGURTE NATURAL INTEGRAL"). O caminho
-// recomendado é: lixeira no antigo (desativa — o nome dele fica LIVRE,
-// /api/products v0.23) e renomear o importado com o nome bonito. Para
-// sustentar isso com o espelho íntegro:
+//   produto antigo da planilha e importado do contratos são DOIS produtos,
+//   ex. "Iogurte Natural (850g)" × "IOGURTE NATURAL INTEGRAL"). O caminho
+//   recomendado é: lixeira no antigo (desativa — o nome dele fica LIVRE,
+//   /api/products v0.23) e renomear o importado com o nome bonito. Para
+//   sustentar isso com o espelho íntegro:
 //   1. CASAMENTO SÓ COM PRODUTOS ATIVOS: produto inativo saiu da grade —
 //      nem o nome dele nem o licitName dos itens dele casam com o contratos
 //      (o saldo atualizado nele seria invisível). Item do contratos que só
@@ -79,6 +80,31 @@ import { sign } from "@/lib/audit";
 //   2. "AQUI, MAS SEM EMPENHO ATIVO" só lista itens de produto ATIVO —
 //      item de produto desativado é página virada, não é alerta (o saldo
 //      dele congela como está).
+//
+// v0.24 — A PONTE DO RECEBIMENTO + A SINCRONIZAÇÃO AUTOMÁTICA (pedido do
+//   gestor 2026-10-26: "o estoque tem que receber entrada sinalizada no
+//   pedido do contratos… assim que baixasse o saldo lá, o controle também
+//   receberia"). A conferência da entrega acontece UMA vez LÁ (princípio
+//   "uma digitação só"): order_items.itemStatus RECEBIDO/PARCIAL com
+//   quantidade_recebida + NF. Aqui, três coisas novas:
+//   1. RECEBIMENTO → ENTRADA: item conferido LÁ de produto ESTOCÁVEL ganha
+//      a ENTRADA no estoque CD SOZINHA (tabela Recebimento espelha; delta
+//      quantity − enteredQty: >0 ENTRADA da diferença, <0 BAIXA da
+//      diferença — conferência corrigida para menos ou desfeita; pedido
+//      cancelado lá depois de recebido = baixa do que entrou). Item de
+//      perecível = "entrega direta" às escolas, sem movimento (o consumo é
+//      digitado no lançamento delas). Idempotente: rodar 2× não duplica.
+//   2. EM TRÂNSITO: pedidos PENDENTE/ENTREGUE com item ainda por receber
+//      (entrega prevista a partir de 14 dias atrás) aparecem no Estoque CD
+//      para o estoquista se programar — o "sinalizado no pedido do
+//      contratos" que o gestor pediu.
+//   3. AUTOMÁTICA: cron da Vercel (vercel.json, todo dia de madrugada) +
+//      auto-sync na ABERTURA do sistema (admin, se a última passou de 2h —
+//      GET ?auto=1 chamado pelo main-app). O botão manual continua. LOCK
+//      de 5 min (Setting saldoSyncLock): duas chamadas simultâneas (admin +
+//      cron) não duplicam nada — a segunda sai com 409 "em andamento".
+//      O saldo cair LÁ continua sendo o gatilho de tudo: o que muda é que
+//      não depende mais de NINGUÉM clicar.
 //
 // v0.20.1 — AGREGAÇÃO POR PAR (a correção do P2002):
 //   O contratos pode ter o MESMO produto × MESMO fornecedor em 2+ contratos
@@ -98,8 +124,14 @@ import { sign } from "@/lib/audit";
 //   DENTRO da transação (ou tudo acontece, ou nada), e a limpeza remove os
 //   órfãos-duplicata do estado sujo antigo na primeira sincronização.
 //
-// POST (admin) — roda a sincronização e devolve o relatório completo.
-// GET — última sincronização (Setting saldoSync), para o selo da tela.
+// ROTAS:
+//   GET            — última sincronização (Setting saldoSync), p/ o selo da tela
+//   GET ?auto=1    — admin: se a última passou de 2h, sincroniza AGORA e
+//                    devolve {ran:true} + relatório (o main-app chama 1× por
+//                    sessão ao logar — a "abertura atualizada")
+//   GET + Bearer CRON_SECRET — o cron da Vercel (vercel.json) dispara a
+//                    sincronização diária de madrugada (sem sessão)
+//   POST (admin)   — o botão "Sincronizar saldos" (relatório completo)
 const NO_STORE = { "Cache-Control": "no-store" };
 
 // normalização p/ comparação: minúsculas, sem acento, sem pontuação
@@ -115,27 +147,126 @@ const norm = (s: string) =>
 // nada de catOrder para configurar; o gestor reorganiza pelo lápis
 const IMPORT_CATEGORY = "IMPORTADOS DO CONTRATOS";
 
+// v0.24 — janelas da sincronização automática
+const AUTO_STALE_MS = 2 * 60 * 60 * 1000; // auto on-open: última sync > 2h → roda
+const LOCK_MS = 5 * 60 * 1000; // lock anti-concorrência (admin + cron juntos)
+const LOCK_KEY = "saldoSyncLock";
+const TRANSITO_JANELA_MS = 14 * 24 * 60 * 60 * 1000; // em trânsito: entrega prevista ≥ hoje−14d
+const SYNC_USER = "sync"; // createdBy dos movimentos automáticos (exibe "Contratos (auto)")
+
 const num = (v: unknown): number => {
   const n = typeof v === "number" ? v : Number(v);
   return Number.isFinite(n) ? n : 0;
 };
 
-export async function GET() {
+// ── lock anti-concorrência (v0.24) ───────────────────────────────────────────
+// Setting "saldoSyncLock" com {at: epoch_ms}. CAS no value: só toma o lock
+// quem gravar o mesmo value que leu (duas corridas simultâneas → 1 vence).
+// Expira sozinho em 5 min (processo morreu no meio nunca trava o próximo).
+// Valor {at:0} = liberado.
+async function tryLock(): Promise<number | null> {
+  const now = Date.now();
+  const stamp = JSON.stringify({ at: now });
+  const cur = await db.setting.findUnique({ where: { key: LOCK_KEY } });
+  if (cur) {
+    let at = 0;
+    try { at = num(JSON.parse(cur.value)?.at); } catch { /* valor velho/inválido */ }
+    if (now - at < LOCK_MS) return null; // alguém está sincronizando
+    const r = await db.setting.updateMany({
+      where: { key: LOCK_KEY, value: cur.value }, // CAS: só se NINGUÉM tomou
+      data: { value: stamp },
+    });
+    return r.count === 1 ? now : null;
+  }
+  try {
+    await db.setting.create({ data: { key: LOCK_KEY, value: stamp } });
+    return now;
+  } catch {
+    return null; // criou junto com outro → ele pegou
+  }
+}
+
+async function unlock(stamp: number) {
+  await db.setting.updateMany({
+    where: { key: LOCK_KEY, value: JSON.stringify({ at: stamp }) },
+    data: { value: JSON.stringify({ at: 0 }) },
+  });
+}
+
+export async function GET(req: Request) {
+  // ── cron da Vercel (v0.24): vercel.json chama todo dia de madrugada com
+  // Authorization: Bearer $CRON_SECRET (a Vercel envia sozinha quando a env
+  // existe no projeto). Sem CRON_SECRET configurado, nunca roda por aqui —
+  // seguro por padrão (ninguém de fora consegue disparar sem o segredo).
+  const secret = process.env.CRON_SECRET;
+  if (secret && req.headers.get("authorization") === `Bearer ${secret}`) {
+    const r = await runSync(null, "cron");
+    if ("busy" in r) return NextResponse.json({ ok: true, busy: true }, { headers: NO_STORE });
+    if (r.ok === false) return NextResponse.json({ ok: false, error: r.error }, { status: 422, headers: NO_STORE });
+    return NextResponse.json({ ok: true, ...r.summary }, { headers: NO_STORE });
+  }
+
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   const row = await db.setting.findUnique({ where: { key: "saldoSync" } });
-  if (!row) return NextResponse.json({ at: null }, { headers: NO_STORE });
-  try {
-    return NextResponse.json(JSON.parse(row.value), { headers: NO_STORE });
-  } catch {
-    return NextResponse.json({ at: null }, { headers: NO_STORE });
+  let last: Record<string, unknown> = { at: null };
+  if (row) {
+    try { last = JSON.parse(row.value); } catch { last = { at: null }; }
   }
+
+  // ── auto-sync na abertura (v0.24): admin + última sync > 2h → roda AGORA.
+  // Devolve {ran:true} quando sincronizou (o main-app avisa com 1 toast) ou
+  // {ran:false} com o selo atual (nada a fazer — silencioso).
+  if (new URL(req.url).searchParams.get("auto") === "1") {
+    if (!isAdmin(me)) return NextResponse.json({ ...last, ran: false }, { headers: NO_STORE });
+    const lastAt = typeof last.at === "string" ? Date.parse(last.at) : NaN;
+    const stale = !Number.isFinite(lastAt) || Date.now() - lastAt > AUTO_STALE_MS;
+    if (!stale) return NextResponse.json({ ...last, ran: false }, { headers: NO_STORE });
+    const r = await runSync(me, "auto");
+    if ("busy" in r) return NextResponse.json({ ...last, ran: false }, { headers: NO_STORE });
+    if (r.ok === false) return NextResponse.json({ ...last, ran: false }, { headers: NO_STORE });
+    return NextResponse.json({ ...r.summary, ran: true }, { headers: NO_STORE });
+  }
+
+  return NextResponse.json(last, { headers: NO_STORE });
 }
 
 export async function POST() {
   const me = await requireSession();
   if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  const r = await runSync(me, "manual");
+  if ("busy" in r) {
+    return NextResponse.json(
+      { error: "Uma sincronização já está em andamento (cron ou outra tela) — aguarde alguns segundos e tente de novo." },
+      { status: 409 },
+    );
+  }
+  if (r.ok === false) {
+    return NextResponse.json({ error: r.error }, { status: 422 });
+  }
+  return NextResponse.json({ ok: true, ...r.summary }, { headers: NO_STORE });
+}
 
+// ── runSync (v0.24): o corpo inteiro da sincronização, compartilhado pelo
+// botão manual (me = admin), pela abertura automática (me = admin) e pelo
+// cron (me = null → movimentos e auditoria em nome do "contratos")
+type SyncActor = { id: string; name: string } | null;
+type SyncResult =
+  | { ok: true; summary: Record<string, unknown> & { at: string } }
+  | { ok: false; error: string }
+  | { busy: true };
+async function runSync(me: SyncActor, via: "manual" | "auto" | "cron"): Promise<SyncResult> {
+  const lock = await tryLock();
+  if (lock === null) return { busy: true };
+  try {
+    return await syncBody(me, via);
+  } finally {
+    await unlock(lock);
+  }
+}
+
+// o corpo que era o POST inteiro até a v0.23 (+ as fases novas da v0.24)
+async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise<Extract<SyncResult, { ok: true } | { ok: false }>> {
   // 1 consulta agregada só — empenhos ativos agrupados por (produto, contrato),
   // mesmas regras do /api/saldos do contratos (deleted_at nulo nos dois lados)
   interface ContratoRow {
@@ -157,10 +288,10 @@ export async function POST() {
       GROUP BY p.id, p.name, p.unit, p.unit_price, p.quantidade_licitada, c.id, c.name, c.contract_number
     `;
   } catch {
-    return NextResponse.json(
-      { error: "Tabelas do contratos não encontradas neste banco — verifique o passo 1 do Supabase (mesmo banco do contratos, GRANT SELECT no schema public)." },
-      { status: 422 },
-    );
+    return {
+      ok: false,
+      error: "Tabelas do contratos não encontradas neste banco — verifique o passo 1 do Supabase (mesmo banco do contratos, GRANT SELECT no schema public).",
+    };
   }
 
   const [products, suppliers, licits, orderSuppliers] = await Promise.all([
@@ -535,8 +666,247 @@ export async function POST() {
     }))
     .sort((a, b) => a.produto.localeCompare(b.produto, "pt-BR"));
 
+  // ═════════════════════════════════════════════════════════════════════════
+  // v0.24 — FASE 2: A PONTE DO RECEBIMENTO (order_items.quantidade_recebida)
+  //
+  // A conferência da entrega acontece LÁ (uma digitação só): cada item do
+  // pedido ganha itemStatus RECEBIDO/PARCIAL + quantidade_recebida + NF.
+  // Aqui o espelho (Recebimento) guarda o que foi visto e o que JÁ virou
+  // movimento; o delta vira ENTRADA (estocável) ou nada (perecível — entrega
+  // direta às escolas, o consumo é digitado no lançamento delas).
+  // Se a tabela de pedidos não existir no banco (banco legado), a fase é
+  // desativada em silêncio — a sincronização de SALDOS segue funcionando.
+  // ═════════════════════════════════════════════════════════════════════════
+  interface PedidoRow {
+    order_item_id: string; order_id: string; order_status: string;
+    semana: string | null; delivery: Date | string | null;
+    order_nf: string | null; item_nf: string | null;
+    quantity: unknown; recebida: unknown;
+    product_name: string; contract_name: string;
+  }
+  let pedidos: PedidoRow[] = [];
+  let pedidosOk = true;
+  try {
+    pedidos = await db.$queryRaw<PedidoRow[]>`
+      SELECT oi.id AS order_item_id, o.id AS order_id, o.status AS order_status,
+             o.semana_referencia AS semana, o.delivery_date AS delivery,
+             o.nota_fiscal AS order_nf, oi.nota_fiscal AS item_nf,
+             oi.quantity, oi.quantidade_recebida AS recebida,
+             p.name AS product_name, c.name AS contract_name
+      FROM public.order_items oi
+      JOIN public.orders o ON o.id = oi.order_id
+      JOIN public.products p ON p.id = oi.product_id
+      JOIN public.contracts c ON c.id = o.contract_id
+      WHERE o.status <> 'CANCELADO'
+    `;
+  } catch {
+    pedidosOk = false; // sem orders/order_items neste banco — ponte desligada
+  }
+
+  // matching PÓS-fase-1: produtos/fornecedores que acabaram de nascer na
+  // transação acima agora estão no banco — o recebimento deles tem que casar
+  const [products2, suppliers2, licits2] = pedidosOk ? await Promise.all([
+    db.product.findMany({ where: { active: true }, select: { id: true, name: true, isStockable: true } }),
+    db.supplier.findMany({ select: { id: true, name: true } }),
+    db.licitation.findMany({ select: { productId: true, licitName: true } }),
+  ]) : [[], [], []];
+  const stockableIds = new Set(products2.filter((p) => p.isStockable).map((p) => p.id));
+  const productByName2 = new Map<string, string>();
+  for (const p of [...products2].sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id))) {
+    const k = norm(p.name);
+    if (k && !productByName2.has(k)) productByName2.set(k, p.id);
+  }
+  const byLicitName2 = new Map<string, string>();
+  for (const l of [...licits2].sort((a, b) => a.productId.localeCompare(b.productId))) {
+    if (l.licitName) {
+      const k = norm(l.licitName);
+      if (k && !byLicitName2.has(k)) byLicitName2.set(k, l.productId);
+    }
+  }
+  const supplierByName2 = new Map(suppliers2.map((s) => [norm(s.name), s.id]));
+  const supplierByContains2 = [...suppliers2]
+    .map((s) => ({ id: s.id, n: norm(s.name) }))
+    .sort((a, b) => b.n.length - a.n.length || a.n.localeCompare(b.n));
+  const matchProduct2 = (name: string): string | null =>
+    productByName2.get(norm(name)) ?? byLicitName2.get(norm(name)) ?? null;
+  const matchSupplier2 = (name: string): string | null => {
+    const k = norm(name);
+    const exact = supplierByName2.get(k);
+    if (exact) return exact;
+    for (const s of supplierByContains2) {
+      if (s.n.length >= 5 && k.includes(s.n)) return s.id;
+    }
+    return null;
+  };
+  const localProductName2 = new Map(products2.map((p) => [p.id, p.name]));
+  const localSupplierName2 = new Map(suppliers2.map((s) => [s.id, s.name]));
+
+  const recebStats = { itens: 0, entradas: 0, ajustes: 0, entregaDireta: 0, semCasamento: 0, desfeitos: 0 };
+  const movsToCreate: { productId: string; type: "ENTRADA" | "BAIXA"; quantity: number; nf: string | null; note: string }[] = [];
+  const recsToCreate: {
+    orderItemId: string; orderId: string; productId: string | null; supplierId: string | null;
+    productName: string; supplierName: string; quantity: number; enteredQty: number;
+    nf: string | null; semanaRef: string | null; deliveryDate: Date | null; orderStatus: string;
+  }[] = [];
+  const recsToUpdate: {
+    id: string; productId: string | null; supplierId: string | null;
+    quantity: number; enteredQty: number;
+    nf: string | null; semanaRef: string | null; deliveryDate: Date | null; orderStatus: string;
+  }[] = [];
+
+  if (pedidosOk) {
+    const existingRec = await db.recebimento.findMany();
+    const recByItem = new Map(existingRec.map((r) => [r.orderItemId, r]));
+    const asDate = (d: Date | string | null): Date | null =>
+      d ? (d instanceof Date ? d : new Date(d)) : null;
+    const nfOf = (r: PedidoRow) => {
+      const inf = String(r.item_nf ?? "").trim();
+      if (inf) return inf;
+      return String(r.order_nf ?? "").trim() || null;
+    };
+    const noteOf = (r: PedidoRow) =>
+      `Contratos · ${String(r.semana ?? "").trim() || (asDate(r.delivery) ? fmtBR(asDate(r.delivery)!) : "pedido " + r.order_id.slice(0, 8))}`;
+
+    for (const r of pedidos) {
+      const qty = num(r.recebida);
+      const prev = recByItem.get(r.order_item_id);
+      if (qty <= 0 && !prev) continue; // ainda nem chegou/foi conferido — "em trânsito" lá embaixo
+
+      const productId = matchProduct2(r.product_name);
+      const supplierId = matchSupplier2(r.contract_name);
+      const stockable = productId !== null && stockableIds.has(productId);
+      const delivery = asDate(r.delivery);
+      const nf = nfOf(r);
+
+      if (!prev) {
+        // primeira vez que este recebimento aparece → espelha + ENTRADA cheia
+        recsToCreate.push({
+          orderItemId: r.order_item_id, orderId: r.order_id, productId, supplierId,
+          productName: r.product_name, supplierName: r.contract_name,
+          quantity: qty, enteredQty: qty,
+          nf, semanaRef: String(r.semana ?? "").trim() || null, deliveryDate: delivery, orderStatus: r.order_status,
+        });
+        recebStats.itens++;
+        if (stockable) {
+          movsToCreate.push({ productId: productId!, type: "ENTRADA", quantity: qty, nf, note: noteOf(r) });
+          recebStats.entradas++;
+        } else if (productId) recebStats.entregaDireta++;
+        else recebStats.semCasamento++;
+        continue;
+      }
+
+      // já espelhado: acompanha a conferência LÁ (delta = o que mudou desde a
+      // última passada — complemento entra, correção para menos dá baixa)
+      const delta = qty - prev.enteredQty;
+      const moved = Math.abs(delta) > 0.001;
+      if (moved || prev.quantity !== qty || prev.orderStatus !== r.order_status || prev.nf !== nf) {
+        recsToUpdate.push({
+          id: prev.id, productId, supplierId,
+          quantity: qty, enteredQty: qty,
+          nf, semanaRef: String(r.semana ?? "").trim() || null, deliveryDate: delivery, orderStatus: r.order_status,
+        });
+      }
+      if (prev.quantity > 0 && qty <= 0) recebStats.desfeitos++;
+      if (moved) {
+        if (stockable) {
+          if (delta > 0) {
+            movsToCreate.push({ productId: productId!, type: "ENTRADA", quantity: delta, nf, note: `${noteOf(r)} · complemento` });
+            recebStats.entradas++;
+          } else {
+            movsToCreate.push({ productId: productId!, type: "BAIXA", quantity: -delta, nf, note: `${noteOf(r)} · ajuste (conferência corrigida no contratos)` });
+            recebStats.ajustes++;
+          }
+        } else if (delta > 0 && prev.quantity <= 0 && productId) {
+          // virou recebido e o produto não é estocável — entrega direta
+          recebStats.entregaDireta++;
+        }
+      }
+    }
+
+    // itens espelhados cujo pedido foi CANCELADO (ou apagado) LÁ depois de
+    // recebido: a fonte da verdade desfez o recebimento → baixa do que tinha
+    // entrado (a mercadoria física é problema do gestor; o espelho segue a
+    // fonte — se foi engano, descancelam lá e a próxima passada repõe).
+    const seenItems = new Set(pedidos.map((p) => p.order_item_id));
+    for (const prev of existingRec) {
+      if (seenItems.has(prev.orderItemId) || prev.quantity <= 0) continue;
+      const wasStockable = prev.productId !== null && stockableIds.has(prev.productId);
+      recsToUpdate.push({
+        id: prev.id, productId: prev.productId, supplierId: prev.supplierId,
+        quantity: 0, enteredQty: 0,
+        nf: prev.nf, semanaRef: prev.semanaRef, deliveryDate: prev.deliveryDate, orderStatus: "CANCELADO",
+      });
+      recebStats.desfeitos++;
+      if (wasStockable && prev.enteredQty > 0) {
+        movsToCreate.push({
+          productId: prev.productId!, type: "BAIXA", quantity: prev.enteredQty, nf: prev.nf,
+          note: `Contratos · pedido cancelado lá — recebimento desfeito${prev.semanaRef ? ` (${prev.semanaRef})` : ""}`,
+        });
+        recebStats.ajustes++;
+      }
+    }
+  }
+
+  // tudo de uma vez (ou nada): espelho + movimentos nascem JUNTOS — uma queda
+  // no meio nunca deixa entrada sem espelho (que duplicaria na próxima)
+  if (recsToCreate.length > 0 || recsToUpdate.length > 0 || movsToCreate.length > 0) {
+    await db.$transaction(async (tx) => {
+      if (recsToCreate.length > 0) await tx.recebimento.createMany({ data: recsToCreate });
+      await Promise.all(recsToUpdate.map((u) =>
+        tx.recebimento.update({
+          where: { id: u.id },
+          data: {
+            productId: u.productId, supplierId: u.supplierId,
+            quantity: u.quantity, enteredQty: u.enteredQty,
+            nf: u.nf, semanaRef: u.semanaRef, deliveryDate: u.deliveryDate, orderStatus: u.orderStatus,
+          },
+        }),
+      ));
+      if (movsToCreate.length > 0) {
+        await tx.stockMovement.createMany({
+          data: movsToCreate.map((m) => ({
+            productId: m.productId, type: m.type, quantity: m.quantity,
+            nf: m.nf, note: m.note, createdBy: me?.id ?? SYNC_USER,
+          })),
+        });
+      }
+    }, { timeout: 30000, maxWait: 15000 });
+  }
+
+  // ── EM TRÂNSITO (v0.24): itens de pedidos PENDENTE/ENTREGUE ainda não
+  // recebidos por inteiro, com entrega prevista ≥ hoje−14d — o que o CD
+  // espera chegar (para se programar). Só leitura, sai no relatório e no
+  // Estoque CD (Setting saldoSync).
+  const emTransito = pedidosOk
+    ? pedidos
+        .filter((p) => {
+          if (p.order_status !== "PENDENTE" && p.order_status !== "ENTREGUE") return false;
+          const pend = num(p.quantity) - num(p.recebida);
+          if (pend <= 0.001) return false;
+          const d = p.delivery ? new Date(p.delivery) : null;
+          return !d || d.getTime() >= Date.now() - TRANSITO_JANELA_MS;
+        })
+        .map((p) => {
+          const pid = matchProduct2(p.product_name);
+          const sid = matchSupplier2(p.contract_name);
+          return {
+            produto: (pid ? localProductName2.get(pid) : null) ?? p.product_name,
+            local: pid !== null,
+            fornecedor: (sid ? localSupplierName2.get(sid) : null) ?? p.contract_name,
+            pendente: num(p.quantity) - num(p.recebida),
+            recebida: num(p.recebida),
+            entrega: p.delivery ? fmtBR(new Date(p.delivery)) : "—",
+            semana: String(p.semana ?? "").trim() || null,
+            status: p.order_status,
+          };
+        })
+        .sort((a, b) => a.entrega.localeCompare(b.entrega) || a.produto.localeCompare(b.produto, "pt-BR"))
+        .slice(0, 100)
+    : [];
+
   const summary = {
     at: new Date().toISOString(),
+    via, // manual | auto | cron (v0.24 — de onde veio esta corrida)
     lidosContratos: rows.length,
     atualizados: toUpdate.length,
     inalterados: plans.length - toUpdate.length - toCreate.length,
@@ -548,6 +918,10 @@ export async function POST() {
     licitPreenchidos: toUpdate.filter((u) => u.licitName).length + toLicitName.length,
     semSaldoNoContratos,
     mudancas: changedRows,
+    // v0.24 — a ponte do recebimento (null = banco sem as tabelas de pedido
+    // do contratos — ponte desligada, saldos seguem normais)
+    recebimentos: pedidosOk ? recebStats : null,
+    emTransito,
   };
   await db.setting.upsert({
     where: { key: "saldoSync" },
@@ -555,16 +929,20 @@ export async function POST() {
     create: { key: "saldoSync", value: JSON.stringify(summary) },
   });
   await sign({
-    userId: me.id, userName: me.name, action: "SYNC_SALDOS", entity: "saldos",
+    userId: me?.id, userName: me?.name ?? "Sincronização automática", action: "SYNC_SALDOS", entity: "saldos",
     detail: {
+      via,
       lidos: rows.length, atualizados: summary.atualizados, inalterados: summary.inalterados,
       criados: toCreate.length, fornecedoresCriados: createdSuppliers.length,
       produtosCriados: createdProductsReport.length,
       licitPreenchidos: summary.licitPreenchidos,
       fornecedoresRemovidos: orphanDupeIds.length, agregados: agregados.length,
       semSaldoNoContratos: semSaldoNoContratos.length,
+      recebimentos: pedidosOk
+        ? { ...recebStats, emTransito: emTransito.length }
+        : "ponte indisponível",
     },
   });
 
-  return NextResponse.json({ ok: true, ...summary }, { headers: NO_STORE });
+  return { ok: true as const, summary };
 }

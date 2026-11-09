@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.23
+# LRV Alimenta · v0.25
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,148 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.25 (patch — no Codespace, ~3 min + deploy)
+
+> **Pedido impresso sem valores em R$ + pedido extra por unidade.** O pedido de
+> 09/11: "retirar de tudo essa parte, não importa valores — vamos retirar toda
+> essa parte para caber a parte da assinatura. Quando não couber a assinatura na
+> página 1 devido à quantidade de item, vamos mandar ela para a página 2". E os
+> ajustes da prévia: "o pedido extra impresso deve seguir o formato exato do
+> pedido do fornecedor; tem que poder mandar quantidade diferente para cada
+> unidade selecionada; 2 produtos foram empurrados para baixo sem precisar;
+> melhor um zebra cinza claro e branco no fundo das linhas".
+
+**O que mudou, em resumo:**
+
+- **Saiu do pedido SEMANAL impresso** a caixa "VALORES — conforme contrato
+  nº ___" (produto × qtd × vl. unit. × valor) e o "VALOR TOTAL ESTIMADO"
+  com a nota do espelho do contratos — o espaço volta para o que interessa
+  na entrega: as assinaturas de recebimento das escolas.
+- **Paginação por orçamento (mm calibrados na prévia impressa)**: a folha
+  recebe **todos os itens que couberem** — acabou o limite fixo que
+  empurrava produto para a folha 2 com espaço sobrando na folha 1 (o caso
+  dos 2 produtos da prévia). Quando a matriz fica grande demais para a
+  assinatura embaixo, a grade sai numa **folha própria** — com o mesmo
+  cabeçalho, fornecedor e contrato, marcada "folha 2 de 2 — assinaturas".
+  Nada de assinatura cortada ou espremida no rodapé.
+- **Pedido EXTRA com quantidade POR UNIDADE**: no diálogo, cada destino
+  marcado (CD e/ou escolas) vira uma **coluna da matriz de digitação** —
+  cada unidade recebe a sua própria quantidade de cada produto (com a
+  coluna TOTAL somando ao vivo). Acabou o "mesma quantidade para todos".
+- **Pedido EXTRA impresso no FORMATO EXATO do pedido do fornecedor**: A4
+  paisagem, mesmo cabeçalho e linha de fornecedor + contrato, MOTIVO e
+  DESTINO em destaque, e a mesma **matriz produtos × destinos** (nomes
+  verticais, coluna CD quando o estoque entra na conta, coluna TOTAL) com
+  a mesma grade de assinatura — as unidades de destino assinam no
+  recebimento e o CD tem a sua linha quando também recebe. Extras criados
+  ANTES desta versão continuam imprimindo no formato antigo (são
+  documentos históricos, com a quantidade única de sempre).
+- **Zebra nas tabelas dos pedidos**: linhas alternadas em cinza claro e
+  branco — em pedido com muitos itens, cada linha se lê de longo da folha
+  sem se perder entre as vizinhas (a guia de despacho já tinha; agora o
+  pedido do fornecedor também).
+- **Na tela, nada mudou**: preços, valores e estimativas continuam no
+  lançamento, na distribuição e nos relatórios (é onde o gestor decide).
+
+**PASSO A PASSO** (esta versão **MUDA O BANCO** — 5 arquivos + 1 coluna):
+
+1. Faça upload do `lrv-alimenta-patch-v0.25.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.25.zip
+   ```
+2. Rode UMA VEZ o passo de banco (cria a coluna `perSchool` que marca os
+   extras com quantidade por destino — nada é apagado):
+   ```bash
+   bun run db:push
+   ```
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.25: pedido impresso sem valores — extra com quantidade por destino no formato do fornecedor, paginação por orçamento e zebra" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+4. Conferência rápida:
+   - **Impressos › Pedido do fornecedor** — a folha sai com a matriz de
+     quantidades (zebra) e as assinaturas embaixo (sem caixa de valores);
+     um pedido cheio (20+ itens) mantém TODOS os itens na folha 1 e a
+     folha 2 sai só com as assinaturas ("folha 2 de 2").
+   - **Impressos › Pedido Extra Fornecedor** — marque o CD e/ou as
+     unidades: a matriz de digitação aparece com uma coluna por destino;
+     digite quantidades diferentes para cada uma e gere. O documento sai
+     com a matriz por destino no mesmo formato do pedido semanal.
+
+---
+
+## Atualizando para a v0.24 (patch — no Codespace, ~4 min + 2 passos no Vercel)
+
+> **A ponte do recebimento + a sincronização automática.** O pedido de
+> 26/10: "o estoque tem que receber entrada sinalizada no pedido do contratos;
+> quando o recebimento for dado lá, o controle adiciona como entrada do item; e
+> o saldo cair lá tem que refletir aqui sem ninguém clicar".
+
+**Como fica o fluxo (uma digitação só — a conferência continua sendo LÁ):**
+
+1. **Vocês registram o pedido no contratos** → o empenho de lá cai na hora
+   (como sempre foi).
+2. **A entrega é conferida lá** (item a item: RECEBIDO/PARCIAL, quantidade e
+   NF — como vocês já fazem).
+3. **A partir desta versão, o LRV Alimenta enxerga isso sozinho**:
+   - Item de produto **estocável** (Arroz, Feijão, Óleo…) → **ENTRADA no
+     estoque CD automática**, com a NF e a semana do pedido — o estoquista
+     para de digitar entrada para tudo que vem do contratos;
+   - Item **perecível** (Banana, Melão…) → registrado como **entrega direta**
+     às escolas, sem mexer no estoque (o consumo delas continua sendo
+     digitado no Lançamento, como sempre);
+   - Conferência **corrigida lá** (para mais ou para menos) → a diferença
+     entra/da baixa aqui na próxima sincronização;
+   - Pedido **cancelado lá** depois de recebido → a baixa aqui é desfeita
+     (o contratos continua sendo a fonte da verdade).
+4. **Quando sincroniza:** sozinha **todo dia de madrugada** (cron da Vercel),
+   **ao abrir o sistema** (se a última passou de 2h — admin logado, com um
+   aviso discreto), e **no botão "Sincronizar saldos"** (que continua lá,
+   com o relatório completo e a nova seção de recebimentos).
+
+**Telas novas:** o Estoque CD ganhou **"A caminho — pedidos no contratos"**
+(o que está por chegar: produto, fornecedor, quanto falta, entrega prevista)
+e **"Recebimentos do contratos"** (o que foi conferido lá: entrada criada /
+entrega direta / fora do catálogo, com NF e semana). O histórico de
+movimentos mostra a origem "Contratos (auto)" nas entradas automáticas.
+
+**Aviso importante para o estoquista:** a entrada MANUAL continua existindo,
+mas agora serve só para o que está FORA do contratos (doação, ajuste) —
+digitar entrada de item que já veio pela ponte dobra o estoque. Se acontecer,
+uma Perda/baixa corrige na hora.
+
+**PASSO A PASSO** (esta versão **MUDA o banco** — cria a tabela `recebimentos`):
+
+1. Faça upload do `lrv-alimenta-patch-v0.24.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.24.zip
+   ```
+2. **Aplique o schema** (cria a tabela `recebimentos` — só isso, nada é
+   alterado nem apagado):
+   ```bash
+   bun run db:push
+   ```
+3. **Configure o cron no Vercel** (1× só): projeto → **Settings →
+   Environment Variables** → crie `CRON_SECRET` com qualquer segredo forte
+   (ex.: 32 letras/números) → **Redeploy**. O `vercel.json` (que veio no
+   patch) agenda a sincronização diária às 04h (horário de Cuiabá); sem o
+   `CRON_SECRET` o agendamento NÃO roda (a sincronização na abertura e o
+   botão continuam funcionando de qualquer forma).
+4. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.24: ponte do recebimento — conferência do contratos vira entrada no estoque CD sozinha; sync automática (cron diário + abertura) e seção A caminho" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+5. Conferência rápida: abra o **Estoque CD** — as seções "A caminho" e
+   "Recebimentos do contratos" aparecem (vazias até a primeira entrega ser
+   conferida lá). Em **Cadastros › Fornecedores › Sincronizar saldos**, o
+   relatório ganhou a seção "Recebimentos do contratos → estoque CD".
 
 ---
 
@@ -380,9 +522,12 @@ resolveu tudo):
 - **2 fornecedores, 2 valores**: o R$ estimado do lançamento usa a **média**
   dos preços licitados e a linha mostra a **faixa** ("ref. R$ 8,75–9,10")
   quando os preços divergem; a distribuição mostra o preço de cada fornecedor
-  no chip (para privilegiar o mais barato no corte); o **pedido impresso de
-  cada fornecedor sai com o preço DELE por item + VALOR TOTAL ESTIMADO** (e o
-  pedido extra também).
+  no chip (para privilegiar o mais barato no corte). Valores em R$ ficam na
+  TELA (lançamento, distribuição, relatórios) — desde a v0.25 os pedidos
+  IMPRESSOS (semanal e extra) saem SEM valores: é documento de conferência
+  de quantidade; o espaço foi devolvido às assinaturas — quando a matriz é
+  grande demais para a grade de assinatura, ela sai numa folha própria
+  ("folha 2 de 2", com o mesmo cabeçalho).
 - Itens que existem aqui mas NÃO têm empenho ativo no contratos aparecem no
   relatório da sincronização ("Aqui, mas sem empenho ativo") — o saldo deles
   não muda sozinho: zere ou inative pelo lápis se for resquício da planilha.

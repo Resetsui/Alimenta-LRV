@@ -16,13 +16,23 @@ import {
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { AlertTriangle, Boxes, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search } from "lucide-react";
+import { AlertTriangle, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search, Truck, PackageCheck } from "lucide-react";
 
 interface StockRow {
   id: string; name: string; unit: string; category: string; licitCode: string | null; active: boolean;
   physical: number; committed: number; available: number; toDispatch: number;
 }
 interface Movement { id: string; type: string; quantity: number; note: string | null; nf: string | null; createdAt: string; product: string; unit: string; by: string }
+// v0.24 — a ponte do contratos (o que foi conferido LÁ e o que está a caminho)
+interface RecebimentoRow {
+  id: string; produto: string; casado: boolean; stockable: boolean; ativo: boolean;
+  fornecedor: string; quantity: number; enteredQty: number; nf: string | null;
+  semana: string | null; entrega: string | null; status: string; at: string;
+}
+interface TransitoRow {
+  produto: string; local: boolean; fornecedor: string; pendente: number; recebida: number;
+  entrega: string; semana: string | null; status: string;
+}
 
 const TYPE_LABEL: Record<string, string> = {
   INVENTARIO: "inventário", ENTRADA: "entrada", PERDA: "perda", BAIXA: "baixa",
@@ -36,7 +46,7 @@ const TYPE_CLS: Record<string, string> = {
 };
 
 export function EstoqueView() {
-  const [data, setData] = useState<{ products: StockRow[]; movements: Movement[] } | null>(null);
+  const [data, setData] = useState<{ products: StockRow[]; movements: Movement[]; recebimentos: RecebimentoRow[]; emTransito: TransitoRow[]; syncAt: string | null } | null>(null);
   const [dlg, setDlg] = useState<null | "ENTRADA" | "INVENTARIO" | "PERDA" | "BAIXA" | "DEVOLUCAO">(null);
   const [form, setForm] = useState({ productId: "", quantity: "", nf: "", note: "" });
   const [busy, setBusy] = useState(false);
@@ -121,6 +131,10 @@ export function EstoqueView() {
       || p.category.toLowerCase().includes(term);
     return hit && (!soPendentes || p.available <= 0);
   });
+
+  // v0.24 — resumo da ponte: entradas que nasceram do contratos e o que vem
+  const entradasAuto = data.recebimentos.filter((r) => r.enteredQty > 0).length;
+  const transito = data.emTransito;
 
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
@@ -227,6 +241,98 @@ export function EstoqueView() {
         </CardContent>
       </Card>
 
+      {transito.length > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Truck className="w-4 h-4 text-primary" /> A caminho — pedidos no contratos
+              <Badge variant="secondary" className="bg-primary/15 text-primary">{transito.length}</Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            <div className="px-4 pt-1 pb-2 text-xs text-muted-foreground">
+              Itens ainda não conferidos lá, com entrega prevista — o que o CD espera chegar. Atualizado pela sincronização
+              {data.syncAt && <> · última às {new Date(data.syncAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</>}.
+            </div>
+            <div className="max-h-56 overflow-y-auto thin-scroll">
+              <table className="text-sm tabular-nums w-full" style={{ minWidth: 640 }}>
+                <thead className="sticky top-0 bg-muted">
+                  <tr className="text-xs uppercase tracking-wide text-muted-foreground">
+                    <th className="text-left px-4 py-1.5">Produto</th>
+                    <th className="text-left px-2 py-1.5">Fornecedor</th>
+                    <th className="text-right px-2 py-1.5">Por receber</th>
+                    <th className="text-right px-2 py-1.5">Já recebido</th>
+                    <th className="text-right px-2 py-1.5">Entrega</th>
+                    <th className="text-right px-4 py-1.5">Semana</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transito.map((t, i) => (
+                    <tr key={i} className="border-b">
+                      <td className="px-4 py-1.5 font-medium">
+                        {t.produto}{!t.local && <span className="block text-[10px] text-muted-foreground font-normal">item do contratos fora do catálogo local</span>}
+                      </td>
+                      <td className="px-2 py-1.5 text-xs">{t.fornecedor}</td>
+                      <td className="px-2 py-1.5 text-right font-semibold text-primary">{fmtQty(t.pendente)}</td>
+                      <td className="px-2 py-1.5 text-right text-muted-foreground">{fmtQty(t.recebida)}</td>
+                      <td className="px-2 py-1.5 text-right">{t.entrega}</td>
+                      <td className="px-4 py-1.5 text-right text-xs text-muted-foreground">{t.semana ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base flex items-center gap-2">
+            <PackageCheck className="w-4 h-4 text-emerald-600" /> Recebimentos do contratos
+            {entradasAuto > 0 && <Badge variant="secondary" className="bg-emerald-600/15 text-emerald-700 dark:text-emerald-400">{entradasAuto} com entrada</Badge>}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="px-4 pt-1 pb-2 text-xs text-muted-foreground">
+            A conferência da entrega acontece no sistema de contratos — item de produto estocável vira entrada aqui sozinho; perecível é entrega direta às escolas.
+          </div>
+          <div className="max-h-72 overflow-y-auto thin-scroll divide-y text-sm">
+            {data.recebimentos.map((r) => {
+              const kind = !r.casado
+                ? { label: "fora do catálogo", cls: "bg-muted text-muted-foreground" }
+                : r.quantity <= 0
+                  ? { label: "desfeito lá", cls: "bg-red-500/15 text-red-700 dark:text-red-400" }
+                  : r.stockable
+                    ? { label: r.enteredQty > 0 ? "entrada criada" : "ajuste pendente", cls: "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400" }
+                    : { label: "entrega direta", cls: "bg-sky-500/15 text-sky-700 dark:text-sky-400" };
+              return (
+                <div key={r.id} className="flex items-center gap-3 px-4 py-2">
+                  <Badge variant="secondary" className={cn("shrink-0 text-[10px]", kind.cls)}>{kind.label}</Badge>
+                  <span className="font-medium truncate w-44">
+                    {r.produto}
+                    {!r.casado && <span className="block text-[10px] text-muted-foreground font-normal">sem casamento no catálogo</span>}
+                  </span>
+                  <span className="text-xs text-muted-foreground truncate w-36">{r.fornecedor}</span>
+                  <span className={cn("tabular-nums font-semibold", r.quantity <= 0 && "line-through text-muted-foreground")}>
+                    {fmtQty(r.quantity)}
+                  </span>
+                  <span className="text-xs text-muted-foreground truncate flex-1">
+                    {[r.nf, r.semana].filter(Boolean).join(" · ")}
+                  </span>
+                  <span className="text-xs text-muted-foreground shrink-0">{new Date(r.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+                </div>
+              );
+            })}
+            {data.recebimentos.length === 0 && (
+              <div className="p-6 text-center text-sm text-muted-foreground">
+                Nenhum recebimento sinalizado no contratos ainda — quando a conferência da entrega for registrada lá, a entrada aparece aqui sozinha.
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-base">Movimentos (histórico)</CardTitle>
@@ -259,7 +365,7 @@ export function EstoqueView() {
               {dlg === "INVENTARIO"
                 ? "Contagem física — SOMA ao estoque (se já contou este produto nas últimas 24h, o sistema pede confirmação antes)."
                 : dlg === "ENTRADA"
-                ? "Sobe o físico. Sinalize o recebimento no sistema de contratos — aqui é o espelho."
+                ? "Sobe o físico. Recebimentos do contratos entram sozinhos na sincronização — use esta entrada manual só para o que está FORA do contratos (doação, ajuste)."
                 : "Baixa/devolve o físico do CD."}
             </DialogDescription>
           </DialogHeader>

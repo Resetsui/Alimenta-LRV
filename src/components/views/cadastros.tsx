@@ -49,6 +49,14 @@ interface SyncReport {
   licitPreenchidos?: number;
   semSaldoNoContratos: string[];
   mudancas: { product: string; fornecedor: string; de: number; para: number }[];
+  // v0.24 — a ponte do recebimento: entradas criadas no estoque a partir da
+  // conferência da entrega LÁ (null = banco sem as tabelas de pedido lá)
+  recebimentos?: {
+    itens: number; entradas: number; ajustes: number;
+    entregaDireta: number; semCasamento: number; desfeitos: number;
+  } | null;
+  emTransito?: { produto: string; local: boolean; fornecedor: string; pendente: number; recebida: number; entrega: string; semana: string | null; status: string }[];
+  via?: string; // manual | auto | cron (v0.24)
 }
 interface Product {
   id: string; name: string; unit: string; category: string; origin: string; isStockable: boolean;
@@ -845,7 +853,12 @@ function FornecedoresTab() {
       setSyncReport(r);
       setLastSync(r);
       const novos = r.produtosCriados?.length ?? 0;
-      toast.success(`Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados${novos > 0 ? `, ${novos} produtos novos do contratos` : ""}`);
+      const entradas = r.recebimentos?.entradas ?? 0;
+      toast.success(
+        `Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados`
+        + (novos > 0 ? `, ${novos} produtos novos do contratos` : "")
+        + (entradas > 0 ? `, ${entradas} entrada${entradas > 1 ? "s" : ""} no estoque` : ""),
+      );
       load();
     } catch (e) { toast.error((e as Error).message); }
     finally { setSyncing(false); }
@@ -1000,6 +1013,7 @@ function FornecedoresTab() {
             <DialogDescription>
               Espelho atualizado com os empenhos ativos do contratos: saldo por fornecedor (unidade e R$), teto licitado e preço.
               Produtos que só existem lá nascem sozinhos aqui com o nome da licitação; itens que NÃO vieram do contratos mantêm o saldo atual.
+              Recebimentos conferidos lá viram entrada no estoque CD sozinhos (v0.24).
             </DialogDescription>
           </DialogHeader>
           <div className="text-sm space-y-3 max-h-[60vh] overflow-y-auto thin-scroll pr-1">
@@ -1025,6 +1039,44 @@ function FornecedoresTab() {
                 <div className="text-lg font-bold tabular-nums">{syncReport?.produtosCriados?.length ?? 0}</div>
               </div>
             </div>
+            {/* v0.24 — a ponte do recebimento: entradas que nasceram da
+                conferência da entrega LÁ + o que está a caminho do CD */}
+            {syncReport?.recebimentos && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Recebimentos do contratos → estoque CD</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border p-2">
+                    <div className="text-muted-foreground">entradas criadas</div>
+                    <div className="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-400">{syncReport.recebimentos.entradas}</div>
+                  </div>
+                  <div className="rounded-lg border p-2">
+                    <div className="text-muted-foreground">entrega direta às escolas</div>
+                    <div className="text-lg font-bold tabular-nums">{syncReport.recebimentos.entregaDireta}</div>
+                  </div>
+                  <div className="rounded-lg border p-2">
+                    <div className="text-muted-foreground">ajustes / desfeitos</div>
+                    <div className="text-lg font-bold tabular-nums">{syncReport.recebimentos.ajustes + syncReport.recebimentos.desfeitos}</div>
+                  </div>
+                </div>
+                <div className="text-muted-foreground">
+                  A conferência da entrega acontece lá (item a item, com NF) — item de produto estocável entrou no estoque CD sozinho;
+                  perecível é entrega direta às escolas (o consumo é digitado no lançamento delas)
+                  {syncReport.recebimentos.semCasamento > 0 && <> · {syncReport.recebimentos.semCasamento} {syncReport.recebimentos.semCasamento === 1 ? "item fora do catálogo local (sem entrada — aparece no Estoque CD)" : "itens fora do catálogo local (sem entrada — aparecem no Estoque CD)"}</>}.
+                </div>
+              </div>
+            )}
+            {(syncReport?.emTransito?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">A caminho — {syncReport!.emTransito!.length} {syncReport!.emTransito!.length === 1 ? "item" : "itens"} ainda não recebidos</div>
+                <div className="text-muted-foreground leading-relaxed max-h-24 overflow-y-auto thin-scroll">
+                  {syncReport!.emTransito!.slice(0, 30).map((t) =>
+                    `${t.produto} — ${t.fornecedor} (faltam ${t.pendente.toLocaleString("pt-BR")}, entrega ${t.entrega}${t.semana ? `, ${t.semana}` : ""})`,
+                  ).join(" · ")}
+                  {syncReport!.emTransito!.length > 30 && " …"}
+                </div>
+                <div className="text-muted-foreground">Pedidos ainda pendentes no contratos — a lista completa fica na tela Estoque CD.</div>
+              </div>
+            )}
             {(syncReport?.fornecedoresCriados?.length ?? 0) > 0 && (
               <div className="text-xs space-y-1">
                 <div className="font-semibold">Fornecedores criados ({syncReport!.fornecedoresCriados.length})</div>

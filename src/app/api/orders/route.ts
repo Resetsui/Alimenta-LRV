@@ -5,11 +5,14 @@ import { sign } from "@/lib/audit";
 import { fmtBR } from "@/lib/calendar";
 
 // /api/orders — pedidos por fornecedor (A4) com versões REV + pedidos EXTRA
-// GET: pedidos semanais (matriz escolas) e extras (lista de itens) separados;
-//      escolas vêm com a fase para a impressão ordenar Creche→Infantil→Regular
-//      →Integral→Interior→Produção (a ordem que a rede usa nos documentos).
+// GET: pedidos semanais (matriz escolas) e extras (itens agrupados por produto
+//      com a matriz por destino — CD e/ou unidades); escolas vêm com a fase
+//      para a impressão ordenar Creche→Infantil→Regular→Integral→Interior
+//      →Produção (a ordem que a rede usa nos documentos).
 // POST: action "extra" — pedido extra de fornecedor fora do ciclo semanal,
-//      com destino obrigatório (CD e/ou escola/unidade que vai receber).
+//      com destino obrigatório (CD e/ou escola/unidade que vai receber) e
+//      QUANTIDADE POR DESTINO (v0.25: cada unidade selecionada pode receber
+//      uma quantidade diferente de cada produto).
 
 // ordem das fases nos documentos da rede (igual ao PHASE_ORDER do lib/phases)
 const PHASE_SEQ: Record<string, number> = { CRECHE: 0, INFANTIL: 1, REGULAR: 2, INTEGRAL: 3, INTERIOR: 4, PRODUCAO: 5 };
@@ -117,31 +120,52 @@ export async function GET(req: Request) {
     }
   }
 
-  // pedidos EXTRA (fora do ciclo) — lista de itens sem matriz por escola
-  // v0.20 — price/value por item + totalValue (mesma regra do pedido semanal)
+  // pedidos EXTRA (fora do ciclo) — v0.25: itens AGRUPADOS por produto com a
+  // matriz por destino (perSchool=true) ou lista simples (legado, tudo null).
+  // O impresso segue o FORMATO DO PEDIDO SEMANAL: matriz produto × destino.
   const extras: {
     id: string; reason: string | null; destination: string | null; generatedAt: string;
+    perSchool: boolean; hasCd: boolean;
     supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
-    items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number; price: number; value: number }[];
+    items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number; price: number; value: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[] }[];
     totalValue: number;
   }[] = [];
   for (const o of extraOrders) {
     const myItems = itemsByOrder.get(o.id) ?? [];
-    const items = myItems
-      .map((i) => {
-        const price = priceOf(o.supplierId, i.productId);
+    // agrupa por produto: extras v0.25 têm 1 linha por produto × destino
+    const byProduct = new Map<string, { schoolId: string | null; quantity: number }[]>();
+    for (const i of myItems) {
+      const arr = byProduct.get(i.productId) ?? [];
+      arr.push({ schoolId: i.schoolId, quantity: i.quantity });
+      byProduct.set(i.productId, arr);
+    }
+    const items = [...byProduct.entries()]
+      .map(([pid, list]) => {
+        const price = priceOf(o.supplierId, pid);
+        const total = list.reduce((s, x) => s + x.quantity, 0);
+        const perSchool = list
+          .filter((x) => x.schoolId !== null)
+          .map((x) => ({
+            schoolId: x.schoolId!,
+            school: schoolById.get(x.schoolId!)?.name ?? "?",
+            phase: schoolById.get(x.schoolId!)?.phase ?? null,
+            quantity: x.quantity,
+          }))
+          .sort((a, b) => phaseRank(a.phase) - phaseRank(b.phase) || a.school.localeCompare(b.school));
         return {
-          productId: i.productId,
-          product: prodById.get(i.productId)?.name ?? "?",
-          licitName: licitNameOf(o.supplierId, i.productId),
-          licitCode: prodById.get(i.productId)?.licitCode ?? null,
-          unit: i.unit, quantity: i.quantity,
-          price, value: price > 0 ? price * i.quantity : 0,
+          productId: pid,
+          product: prodById.get(pid)?.name ?? "?",
+          licitName: licitNameOf(o.supplierId, pid),
+          licitCode: prodById.get(pid)?.licitCode ?? null,
+          unit: myItems.find((i) => i.productId === pid)?.unit ?? "un",
+          quantity: total, perSchool, price,
+          value: price > 0 ? price * total : 0,
         };
       })
       .sort((a, b) => (a.licitName ?? a.product).localeCompare(b.licitName ?? b.product));
     extras.push({
       id: o.id, reason: o.reason, destination: o.destination, generatedAt: o.generatedAt.toISOString(),
+      perSchool: o.perSchool, hasCd: o.perSchool && myItems.some((i) => i.schoolId === null),
       supplier: { id: o.supplier.id, name: o.supplier.name, isAF: o.supplier.isAF, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
       items,
       totalValue: items.reduce((s, i) => s + i.value, 0),
@@ -168,7 +192,7 @@ export async function POST(req: Request) {
 
   const b = await req.json() as {
     action?: string; weekId?: string; supplierId?: string;
-    items?: { productId: string; quantity: number }[]; reason?: string;
+    items?: { productId: string; schoolId?: string | null; quantity: number }[]; reason?: string;
     cd?: boolean; schoolIds?: string[];
   };
   if (b?.action !== "extra" || !b.weekId || !b.supplierId || !Array.isArray(b.items)) {
@@ -204,10 +228,25 @@ export async function POST(req: Request) {
     ...destSchools.map((s) => s.name),
   ].join(" · ");
 
+  // v0.25 — itens POR DESTINO: cada linha é produto × destino (schoolId null =
+  // CD, que exige cd=true; id de escola exige estar em schoolIds). A validação
+  // é defensiva: a UI já só envia células preenchidas com destino marcado.
   const wanted = b.items
-    .map((i) => ({ productId: String(i.productId), quantity: Number(i.quantity) }))
+    .map((i) => ({ productId: String(i.productId), schoolId: i.schoolId ? String(i.schoolId) : null, quantity: Number(i.quantity) }))
     .filter((i) => i.quantity > 0);
   if (wanted.length === 0) return NextResponse.json({ error: "Acrescente pelo menos 1 item" }, { status: 422 });
+  for (const i of wanted) {
+    if (i.schoolId === null && !cd) {
+      return NextResponse.json({ error: "Item sem destino — marque o CD ou a escola/unidade que vai receber" }, { status: 422 });
+    }
+    if (i.schoolId !== null && !schoolIds.includes(i.schoolId)) {
+      return NextResponse.json({ error: "Destino do item fora da lista de unidades marcadas" }, { status: 422 });
+    }
+  }
+  const dupKey = wanted.filter((i, k) => wanted.some((j, k2) => k2 > k && j.productId === i.productId && j.schoolId === i.schoolId));
+  if (dupKey.length > 0) {
+    return NextResponse.json({ error: "Produto repetido para o mesmo destino" }, { status: 422 });
+  }
   const prods = await db.product.findMany({ where: { id: { in: wanted.map((i) => i.productId) }, active: true } });
   if (prods.length !== new Set(wanted.map((i) => i.productId)).size) {
     return NextResponse.json({ error: "Produto inexistente ou inativo" }, { status: 422 });
@@ -225,11 +264,11 @@ export async function POST(req: Request) {
   const supId = b.supplierId; // o callback da transação
   const order = await db.$transaction(async (tx) => {
     const created = await tx.supplierOrder.create({
-      data: { weekId: wkId, supplierId: supId, version: (last?.version ?? 0) + 1, isExtra: true, reason, destination, createdBy: me.id },
+      data: { weekId: wkId, supplierId: supId, version: (last?.version ?? 0) + 1, isExtra: true, perSchool: true, reason, destination, createdBy: me.id },
     });
     await tx.supplierOrderItem.createMany({
       data: wanted.map((it) => ({
-        orderId: created.id, productId: it.productId, schoolId: null, quantity: it.quantity,
+        orderId: created.id, productId: it.productId, schoolId: it.schoolId, quantity: it.quantity,
         unit: prods.find((x) => x.id === it.productId)!.unit,
       })),
     });
@@ -237,7 +276,7 @@ export async function POST(req: Request) {
   }, { timeout: 30000, maxWait: 15000 });
   await sign({
     userId: me.id, userName: me.name, action: "CREATE", entity: "pedido extra", entityId: order.id,
-    detail: { fornecedor: supplier.name, itens: wanted.length, motivo: reason, destino: destination },
+    detail: { fornecedor: supplier.name, itens: new Set(wanted.map((i) => i.productId)).size, linhas: wanted.length, motivo: reason, destino: destination },
   });
   return NextResponse.json({ ok: true, id: order.id });
 }

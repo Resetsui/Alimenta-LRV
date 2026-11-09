@@ -210,6 +210,11 @@
   }
   .print-doc table.po-matrix th { background: #e8e8e8 !important; }
   .print-doc table.po-matrix td { text-align: right; white-space: nowrap; }
+  /* v0.25 — zebra cinza claro/branco: com muitos itens, cada linha lê-se de
+     longo da folha sem se perder entre as vizinhas (mesma receita da guia);
+     a coluna TOTAL acompanha um degrau mais escuro para manter o relevo */
+  .print-doc table.po-matrix tbody tr:nth-child(even) td { background: #f0f0f0 !important; }
+  .print-doc table.po-matrix tbody tr:nth-child(even) td.po-col-total { background: #e4e4e4 !important; }
   .print-doc table.po-matrix th.po-th-left, .print-doc table.po-matrix td.po-td-left { text-align: left; }
   /* coluna de produto estreita (35mm): nome comprido quebra em 2-3 linhas
      em vez de ser cortado — fonte um degrau menor que a matriz */
@@ -224,33 +229,11 @@
   .print-doc table.po-matrix.dense { font-size: 6.8pt; }
   .print-doc table.po-matrix.dense th, .print-doc table.po-matrix.dense td { padding: 1px 1.5px; }
 
-  /* v0.20 — caixa de VALORES do pedido (abaixo da matriz, última folha):
-     preço licitado DESTE fornecedor por item + total estimado. Compacta
-     (7pt) para não empurrar as assinaturas para outra folha à toa;
-     break-inside evita a caixa cortada ao meio */
-  .print-doc .po-values { margin-top: 2mm; break-inside: avoid; }
-  .print-doc .po-values-title {
-    font-size: 8pt; font-weight: 700; letter-spacing: 0.4px;
-    border-bottom: 0.9pt solid #000; padding-bottom: 0.6mm; margin-bottom: 0.8mm;
-  }
-  .print-doc table.po-values-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 7pt; }
-  .print-doc table.po-values-table th, .print-doc table.po-values-table td {
-    border: 0.9pt solid #000; padding: 1.4px 2px; white-space: nowrap; overflow: hidden;
-  }
-  .print-doc table.po-values-table th { background: #e8e8e8 !important; }
-  .print-doc table.po-values-table td.po-td-left, .print-doc table.po-values-table th.po-th-left {
-    text-align: left; white-space: normal; overflow-wrap: break-word;
-  }
-  .print-doc .po-values-total {
-    margin-top: 1mm; font-size: 9pt; font-weight: 700; text-align: right;
-  }
-  .print-doc .po-values-total .po-values-note {
-    display: block; font-size: 6.4pt; font-weight: 400; color: #555 !important; margin-top: 0.4mm;
-  }
-
-  /* pedido EXTRA: lista de poucos itens na mesma identidade do pedido semanal
-     (po-matrix em A4 paisagem), mas com linhas mais altas e fonte maior —
-     documento de conferência à mão; 2 linhas em branco para anotações */
+  /* pedido EXTRA ANTIGO (criado antes da v0.25): lista de poucos itens na
+     mesma identidade do pedido semanal (po-matrix em A4 paisagem), mas com
+     linhas mais altas e fonte maior — documento de conferência à mão;
+     2 linhas em branco para anotações. Os extras NOVOS usam a matriz
+     produto × destino igual à do pedido semanal (com zebra). */
   .print-doc table.po-matrix.xlist { font-size: 9pt; }
   .print-doc table.po-matrix.xlist th { font-size: 8.4pt; }
   .print-doc table.po-matrix.xlist th, .print-doc table.po-matrix.xlist td { padding: 1.8mm 2mm; }
@@ -278,9 +261,11 @@
   }
 
   /* grade de assinatura + data por escola (a escola assina no recebimento) —
-     auto-fill: 4 colunas com poucas escolas, 5 colunas quando são 21+ →
-     26-27 escolas em 6 linhas. break-inside: a grade nunca é cortada ao
-     meio — se não couber, vai inteira para a folha seguinte */
+     auto-fill em ~283mm úteis: 5 células por linha → 26-27 escolas em
+     6 linhas. v0.25: o componente ESTIMA (em mm calibrados na prévia) se a
+     grade cabe na folha dos itens; se não couber, ela sai em folha própria
+     (com cabeçalho). O break-inside fica como rede de segurança — nunca
+     cortada ao meio */
   .print-doc .po-sign-title {
     font-size: 7.6pt; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.4px; margin: 2mm 0 1mm; break-after: avoid;

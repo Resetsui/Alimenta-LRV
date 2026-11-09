@@ -227,8 +227,8 @@ model Fit {
 
 // Pedido enviado ao fornecedor (A4) — versões REV quando reaberto e reenviado.
 // isExtra=true → pedido EXTRA fora do ciclo semanal (acréscimo/reposição, com
-// motivo obrigatório, item a item sem destino por escola — gêmeo do lado dos
-// fornecedores do "lançamento extra" que o estoque já tem).
+// motivo obrigatório; v0.25: perSchool=true grava 1 linha por produto ×
+// destino — CD e/ou unidades, quantidade diferente para cada um).
 model SupplierOrder {
   id          String   @id @default(cuid())
   weekId      String
@@ -238,6 +238,10 @@ model SupplierOrder {
   version     Int      @default(1) // 1, 2, 3... impresso como REV
   isExtra     Boolean  @default(false) // true = pedido extra (não é REV de nada)
   reason      String? // motivo do pedido extra (obrigatório quando isExtra)
+  // v0.25 — true = pedido extra com quantidade POR DESTINO (uma linha por
+  // produto × destino; schoolId null = CD). Extras antigos (false) têm 1
+  // linha por produto sem destino — continuam imprimindo no formato antigo.
+  perSchool   Boolean  @default(false)
   // destino do pedido extra: quem vai receber — "CD — reposição de estoque"
   // e/ou nomes das unidades, já resolvidos e ordenados na criação (texto
   // estável: renomear escola depois não reescreve pedidos antigos)
@@ -255,7 +259,7 @@ model SupplierOrderItem {
   orderId   String
   order     SupplierOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
   productId String
-  schoolId  String? // null nos itens de pedido extra (sem destino por escola)
+  schoolId  String? // pedido semanal: escola da linha · extra v0.25: null = CD
   quantity  Float
   unit      String
 
@@ -314,6 +318,40 @@ model StockMovement {
   @@index([productId, type])
   @@index([weekId])
   @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Recebimentos do contratos (v0.24) — espelho da conferência da entrega LÁ.
+// A conferência acontece UMA vez, no sistema de contratos (order_items:
+// itemStatus RECEBIDO/PARCIAL + quantidade_recebida + NF). A sincronização
+// lê isso e, para item de produto ESTOCÁVEL, cria a ENTRADA no estoque CD
+// sozinha. quantity = última quantidade recebida VISTA lá; enteredQty =
+// quanto já virou movimento aqui. Delta = quantity − enteredQty:
+//   > 0 → ENTRADA da diferença (primeira entrada cheia ou complemento)
+//   < 0 → BAIXA da diferença (conferência corrigida para menos / desfeita)
+// Item de perecível (não estocável) é espelhado como "entrega direta" às
+// escolas — sem movimento (o consumo é digitado no lançamento delas).
+// Idempotente por construção: unique(orderItemId) — rodar 2× não duplica.
+model Recebimento {
+  id           String    @id @default(cuid())
+  orderItemId  String    @unique @map("order_item_id") // id do order_item LÁ
+  orderId      String    @map("order_id")
+  productId    String?   // produto LOCAL casado (null = sem casamento no catálogo)
+  supplierId   String?   // fornecedor LOCAL casado (null = não casou)
+  productName  String    @map("product_name") // nome CRU lá (exibição e re-casamento)
+  supplierName String    @map("supplier_name")
+  quantity     Float     @default(0) // última quantidade_recebida vista LÁ
+  enteredQty   Float     @default(0) @map("entered_qty") // quanto já virou movimento aqui
+  nf           String? // nota fiscal da conferência (item; senão a do pedido)
+  semanaRef    String?   @map("semana_ref") // "Semana 27/10" do pedido lá
+  deliveryDate DateTime? @map("delivery_date") // entrega prevista do pedido
+  orderStatus  String    @default("PENDENTE") @map("order_status")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([productId])
+  @@index([updatedAt])
+  @@map("recebimentos")
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

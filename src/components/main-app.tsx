@@ -60,6 +60,24 @@ export function MainApp() {
   const [selYear, setSelYear] = useState(new Date().getFullYear());
   const [loadingWeeks, setLoadingWeeks] = useState(true);
   const firstRun = useRef(true);
+  // v0.24 — auto-sync 1× por sessão: se o admin abrir o sistema com a última
+  // sincronização passada de 2h, o servidor sincroniza saldos + recebimentos
+  // sozinho (GET ?auto=1) e aqui só avisa com 1 toast. Não admin: nada (a
+  // sincronização diária do cron cobre; o botão manual continua no Cadastros).
+  const autoSyncDone = useRef(false);
+  useEffect(() => {
+    if (autoSyncDone.current || me?.role !== "ADMIN") return;
+    autoSyncDone.current = true;
+    api<{ ran: boolean; at: string | null; atualizados?: number; recebimentos?: { entradas: number } | null }>("/api/sync-saldos?auto=1")
+      .then((r) => {
+        if (!r.ran) return;
+        const e = r.recebimentos?.entradas ?? 0;
+        toast.success(
+          `Saldos sincronizados com o contratos${e > 0 ? ` — ${e} entrada${e > 1 ? "s" : ""} no estoque` : ""}`,
+        );
+      })
+      .catch(() => { /* offline/banco frio — o botão manual segue lá */ });
+  }, [me]);
 
   // session → store
   useEffect(() => {

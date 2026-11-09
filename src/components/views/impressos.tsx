@@ -23,8 +23,9 @@ import {
 interface OrderRow { productId: string; product: string; licitName: string | null; unit: string; total: number; price: number; value: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[] }
 interface ExtraOrder {
   id: string; reason: string | null; destination: string | null; generatedAt: string;
+  perSchool: boolean; hasCd: boolean;
   supplier: { id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null };
-  items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number; price: number; value: number }[];
+  items: { productId: string; product: string; licitName: string | null; licitCode: string | null; unit: string; quantity: number; price: number; value: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[] }[];
   totalValue: number;
 }
 interface OrderData {
@@ -102,6 +103,53 @@ type PrintMode =
   | { kind: "guides-route"; route: string }
   | null;
 
+// ─── Paginação por orçamento de altura (mm) — pedido semanal e extra ────────
+// A4 paisagem: 210mm − 2×6mm de margem = 198mm úteis. Constantes CALIBRADAS
+// na prévia impressa do Chrome (medidas do PDF em pt→mm): cabeçalho + linha do
+// fornecedor ≈ 26mm · tarja REV ≈ 5,5mm · linha de MOTIVO/DESTINO ≈ 5,5mm cada
+// · rodapé ≈ 7mm · cabeçalho da matriz (nomes verticais) ≈ 19,5mm · linha de
+// item ≈ 4,5mm por linha de texto no modo denso (5,0mm no normal) · linha da
+// grade de assinatura ≈ 12,3mm. A folha recebe TODOS os itens que couberem no
+// orçamento — nada de empurrar item para a folha 2 com espaço sobrando na 1
+// (o caso dos 2 produtos da prévia v0.25); a assinatura fica no pé da última
+// folha de itens quando cabe e ganha folha própria quando não cabe.
+const PAGE_USABLE_H = 198;
+const SHEET_TOP_H = 26; // cabeçalho institucional + linha do fornecedor
+const BANNER_H = 5.5; // tarja REV (semanal) ou MOTIVO/DESTINO (extra)
+const SHEET_FOOT_H = 7;
+const MATRIX_HEAD_H = 19.5; // thead com nomes verticais das unidades
+const SIGN_COLS = 5; // po-sign-grid: minmax(50mm,1fr) em ~283mm → 5 células/linha
+const estRowH = (name: string, dense: boolean) => {
+  // coluna de produto: 35mm a ~7pt ≈ 24 caracteres por linha (nome quebra)
+  const lines = Math.max(1, Math.ceil(name.length / 24));
+  return lines * (dense ? 4.5 : 5.0) + 0.3;
+};
+const signBlockH = (cells: number) =>
+  6 /*título*/ + Math.max(1, Math.ceil(cells / SIGN_COLS)) * 12.3 /*células + vão*/;
+// divide as linhas em folhas: cada folha comporta (budget − cabeçalho da
+// matriz) de itens; sempre ao menos 1 item por folha (nome comprido demais)
+function splitRowsByBudget<T>(rows: T[], rowH: (r: T) => number, budget: number): T[][] {
+  const pages: T[][] = [];
+  let cur: T[] = [];
+  let used = 0;
+  for (const r of rows) {
+    const h = rowH(r);
+    if (cur.length > 0 && MATRIX_HEAD_H + used + h > budget) { pages.push(cur); cur = []; used = 0; }
+    cur.push(r);
+    used += h;
+  }
+  pages.push(cur);
+  return pages;
+}
+// larguras da matriz: produto 35mm (régua do gestor) e o RESTO da folha se
+// divide igualmente entre as colunas de unidade (até 18mm cada — pedido
+// pequeno não deixa a matriz amontoada à esquerda; com 26 escolas cada
+// coluna ganha os mm que sobravam em branco depois do TOTAL)
+function matrixColW(nCols: number): number {
+  const avail = 283 - 35 - 9 - 12;
+  return nCols ? Math.min(18, avail / nCols) : 8;
+}
+
 export function ImpressosView() {
   const me = useApp((s) => s.me);
   const activeWeekId = useApp((s) => s.activeWeekId);
@@ -119,7 +167,9 @@ export function ImpressosView() {
   const [suppliers, setSuppliers] = useState<SupplierWithLicits[]>([]);
   const [xOpen, setXOpen] = useState(false);
   const [xSupplier, setXSupplier] = useState("");
-  const [xItems, setXItems] = useState<Record<string, number>>({});
+  // v0.25 — quantidade POR DESTINO: productId → (chave do destino → qtd).
+  // A chave "CD" é o estoque; o demais é o id da escola/unidade marcada.
+  const [xItems, setXItems] = useState<Record<string, Record<string, number>>>({});
   const [xReason, setXReason] = useState("");
   // destino do pedido extra: CD e/ou escolas/unidades que vão receber
   const [allSchools, setAllSchools] = useState<{ id: string; name: string; phase: string | null }[]>([]);
@@ -212,22 +262,26 @@ export function ImpressosView() {
 
   // Pedido extra de fornecedor — o gêmeo do "lançamento extra" do estoque,
   // do lado dos pedidos: acréscimo/reposição fora do ciclo semanal, com motivo
-  // e DESTINO obrigatórios, impresso em documento próprio com a mesma cara do
-  // pedido semanal (não mexe nos pedidos REV).
+  // e DESTINO obrigatórios, impresso no MESMO FORMATO do pedido semanal do
+  // fornecedor (matriz produto × destino). v0.25: cada unidade marcada pode
+  // receber uma QUANTIDADE DIFERENTE de cada produto (não vai a mesma qtd
+  // para todos — o pedido de 09/11).
   const submitExtraOrder = async () => {
     if (!xSupplier) return toast.error("Escolha o fornecedor");
-    const items = Object.entries(xItems)
-      .filter(([, q]) => q > 0)
-      .map(([productId, quantity]) => ({ productId, quantity }));
-    if (items.length === 0) return toast.error("Acrescente pelo menos 1 item");
+    // achata a matriz produto × destino em 1 linha por célula preenchida
+    const items = Object.entries(xItems).flatMap(([productId, byDest]) =>
+      xDests
+        .filter((d) => (byDest[d.key] ?? 0) > 0)
+        .map((d) => ({ productId, schoolId: d.key === "CD" ? null : d.key, quantity: byDest[d.key] })),
+    );
+    if (items.length === 0) return toast.error("Acrescente pelo menos 1 item — digite a quantidade nas células da matriz");
     if (xReason.trim().length < 3) return toast.error("Descreva o motivo (mínimo 3 letras)");
-    const schoolIds = Object.entries(xDest).filter(([, v]) => v).map(([id]) => id);
-    if (!xCd && schoolIds.length === 0) return toast.error("Informe o destino — marque o CD ou a(s) escola(s)/unidade(s) que vai(vão) receber");
+    if (!xCd && xDests.length === 0) return toast.error("Informe o destino — marque o CD ou a(s) escola(s)/unidade(s) que vai(vão) receber");
     setBusy("xopen");
     try {
       await api("/api/orders", {
         method: "POST",
-        body: JSON.stringify({ action: "extra", weekId: activeWeekId, supplierId: xSupplier, items, reason: xReason.trim(), cd: xCd, schoolIds }),
+        body: JSON.stringify({ action: "extra", weekId: activeWeekId, supplierId: xSupplier, items, reason: xReason.trim(), cd: xCd, schoolIds: xDests.filter((d) => d.key !== "CD").map((d) => d.key) }),
       });
       toast.success("Pedido extra gerado");
       setXOpen(false);
@@ -238,6 +292,16 @@ export function ImpressosView() {
       load();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
   };
+
+  // destinos ativos do pedido extra (CD + unidades marcadas, na ordem da rede)
+  // — viram as colunas da matriz de digitação e as colunas do impresso
+  const xDests = useMemo(
+    () => [
+      ...(xCd ? [{ key: "CD", label: "CD", full: "CD — reposição de estoque" }] : []),
+      ...allSchools.filter((s) => xDest[s.id]).map((s) => ({ key: s.id, label: shortSchool(s.name, 14), full: s.name })),
+    ],
+    [xCd, xDest, allSchools],
+  );
 
   const guidesByRoute = useMemo(() => {
     if (!guides) return [] as { route: string; list: Guide[] }[];
@@ -539,14 +603,14 @@ export function ImpressosView() {
 
       {/* ── Diálogo: pedido extra de fornecedor ───────────────────── */}
       <Dialog open={xOpen} onOpenChange={setXOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><FilePlus2 className="w-4 h-4" /> Pedido Extra Fornecedor</DialogTitle>
             <DialogDescription>
-              Acréscimo ou reposição fora do ciclo semanal — sai em documento próprio com a cara do pedido semanal, sem mexer nos pedidos da semana.
+              Acréscimo ou reposição fora do ciclo semanal — sai em documento próprio com a cara do pedido semanal, sem mexer nos pedidos da semana. Cada destino marcado recebe a sua própria quantidade de cada produto.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 max-h-[52vh] overflow-y-auto thin-scroll pr-1">
+          <div className="space-y-3 max-h-[60vh] overflow-y-auto thin-scroll pr-1">
             <div className="space-y-1.5">
               <Label>Fornecedor</Label>
               <Select value={xSupplier} onValueChange={(v) => { setXSupplier(v); setXItems({}); }}>
@@ -570,7 +634,7 @@ export function ImpressosView() {
                 />
                 <span className="text-xs font-medium">CD — reposição de estoque</span>
               </label>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 {allSchools.map((s) => (
                   <label key={s.id} className="flex items-center gap-2 rounded-lg border px-2 h-9 cursor-pointer">
                     <input
@@ -583,31 +647,60 @@ export function ImpressosView() {
                 ))}
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Marque o CD e/ou a(s) unidade(s) — pode ser mais de uma. Vai impresso no documento.
+                Marque o CD e/ou a(s) unidade(s) — pode ser mais de uma. Cada destino vira uma coluna na matriz abaixo e no documento impresso.
               </p>
             </div>
             {xSupplier && (
               <div className="space-y-1.5">
-                <Label>Itens licitados do fornecedor</Label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(suppliers.find((s) => s.id === xSupplier)?.licitations ?? []).filter((l) => l.active).map((l) => (
-                    <div key={l.productId} className="flex items-center gap-2 rounded-lg border px-2 h-9">
-                      <span className="text-xs truncate flex-1" title={l.licitName ?? l.product}>{l.licitName ?? l.product}</span>
-                      <Input
-                        type="number" min={0} step="any" placeholder="0"
-                        className="qty-input h-7 w-16 text-xs"
-                        value={xItems[l.productId] ?? ""}
-                        onChange={(e) => setXItems((s) => ({ ...s, [l.productId]: Number(e.target.value) || 0 }))}
-                      />
-                      <span className="text-[10px] text-muted-foreground w-6">{l.unit}</span>
-                    </div>
-                  ))}
-                </div>
+                <Label>Itens licitados — quantidade por destino</Label>
+                {xDests.length === 0 ? (
+                  <p className="text-xs text-muted-foreground rounded-lg border border-dashed p-3">
+                    Marque acima o CD e/ou as unidades que vão receber para digitar as quantidades.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto thin-scroll rounded-lg border max-h-64">
+                    <table className="text-xs tabular-nums" style={{ minWidth: 150 + xDests.length * 74 + 58 }}>
+                      <thead className="bg-muted sticky top-0 z-10">
+                        <tr>
+                          <th className="text-left px-2 py-1.5 border-r sticky left-0 z-20 bg-muted min-w-[150px]">Produto</th>
+                          {xDests.map((d) => (
+                            <th key={d.key} className="px-1.5 py-1.5 border-r min-w-[74px]" title={d.full}>
+                              <span className="block text-[10px] leading-[1.2] text-center line-clamp-2">{d.label}</span>
+                            </th>
+                          ))}
+                          <th className="px-2 py-1.5 text-right sticky right-0 z-20 bg-muted border-l min-w-[58px]">TOTAL</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(suppliers.find((s) => s.id === xSupplier)?.licitations ?? []).filter((l) => l.active).map((l) => {
+                          const byDest = xItems[l.productId] ?? {};
+                          const tot = xDests.reduce((s, d) => s + (byDest[d.key] ?? 0), 0);
+                          return (
+                            <tr key={l.productId} className="border-t">
+                              <td className="px-2 py-1 border-r font-medium sticky left-0 z-10 bg-card" title={l.licitName ?? l.product}>{l.licitName ?? l.product}</td>
+                              {xDests.map((d) => (
+                                <td key={d.key} className="border-r px-1 py-0.5">
+                                  <Input
+                                    type="number" min={0} step="any" placeholder="0"
+                                    className="qty-input h-7 w-full text-xs"
+                                    value={byDest[d.key] ?? ""}
+                                    onChange={(e) => setXItems((s) => ({ ...s, [l.productId]: { ...s[l.productId], [d.key]: Number(e.target.value) || 0 } }))}
+                                  />
+                                </td>
+                              ))}
+                              <td className="px-2 py-1 text-right font-bold sticky right-0 z-10 bg-card border-l">{tot > 0 ? fmtQty(tot) : ""}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
                 {(suppliers.find((s) => s.id === xSupplier)?.licitations ?? []).filter((l) => l.active).length === 0 && (
                   <p className="text-xs text-muted-foreground">Nenhum item licitado ativo para este fornecedor — cadastre em Cadastros › Fornecedores.</p>
                 )}
                 <p className="text-[11px] text-muted-foreground">
-                  {Object.values(xItems).filter((v) => v > 0).length} itens selecionados
+                  {Object.values(xItems).filter((byDest) => xDests.some((d) => (byDest[d.key] ?? 0) > 0)).length} itens com quantidade
                 </p>
               </div>
             )}
@@ -651,11 +744,13 @@ export function ImpressosView() {
   );
 }
 
-// ─── Impressão: pedido por fornecedor (A4 paisagem, 1 folha, P&B) ────────────
+// ─── Impressão: pedido por fornecedor (A4 paisagem, P&B) ────────────────────
 // Layout: cabeçalho institucional com brasão + nº do contrato · matriz
 // produtos × escolas (nomes verticais, todas as escolas do pedido) · grade
-// de assinatura + data por escola no pé da folha. Tons de cinza (impressora
-// preto e branco). Com 26-27 escolas continua em 1 folha (colunas dinâmicas).
+// de assinatura + data por escola. Tons de cinza (impressora preto e branco).
+// v0.25: SEM valores em R$ — o pedido é documento de conferência de
+// quantidade; as assinaturas ficam no pé da MESMA folha quando cabem e,
+// quando a matriz é grande demais, ganham folha própria ("folha 2 de 2").
 function PrintOrder({ orders, filterId }: { orders: OrderData; filterId: string | null }) {
   const list = filterId ? orders.orders.filter((o) => o.supplier.id === filterId) : orders.orders;
   return (
@@ -676,21 +771,37 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
   // com todas as escolas na folha, a matriz ganha corpo: >9 produtos ativa o
   // modo denso (linha menor) para manter o pedido + assinaturas em 1 folha
   const dense = o.rows.length > 9;
-  const perPage = dense ? 20 : 14; // produtos por folha; mais que isso → folhas extras
-  const pages: OrderRow[][] = [];
-  for (let i = 0; i < o.rows.length; i += perPage) pages.push(o.rows.slice(i, i + perPage));
-  if (pages.length === 0) pages.push([]);
-  // larguras: produto 35mm (régua do gestor) e o RESTO da folha se divide
-  // igualmente entre as colunas de escola (até 18mm cada — fornecedor
-  // pequeno não deixa a matriz amontoada à esquerda). Sem travar em 8mm:
-  // com 26 escolas cada coluna ganha os mm que antes sobravam em branco
-  // depois do TOTAL — a leitura dos números fica mais folgada.
-  const avail = 283 - 35 - 9 - 12; // espaço sobrando para as colunas de escola
-  const colW = cols.length
-    ? Math.min(18, avail / cols.length)
-    : 8;
+  // orçamento da folha: 198 úteis − topo − tarja REV − rodapé; os itens que
+  // couberem ficam na folha (medição em mm, vide constantes acima)
+  const budget = PAGE_USABLE_H - SHEET_TOP_H - (o.version > 1 ? BANNER_H : 0) - SHEET_FOOT_H;
+  const pages = splitRowsByBudget(o.rows, (r) => estRowH(r.licitName ?? r.product, dense), budget);
+  const colW = matrixColW(cols.length);
   const tblW = 35 + 9 + 12 + colW * cols.length;
   const last = pages.length - 1;
+
+  // v0.25 — a grade de assinatura cabe na MESMA folha da matriz? Estimativa
+  // em milímetros, generosa de propósito: na dúvida, a assinatura sai numa
+  // folha própria em vez de arriscar corte/espreimento no rodapé.
+  const hasSign = cols.length > 0;
+  const signH = signBlockH(cols.length);
+  const lastMatrixH = MATRIX_HEAD_H + pages[last].reduce((s, r) => s + estRowH(r.licitName ?? r.product, dense), 0);
+  const signOnItemsPage = hasSign && lastMatrixH + signH <= budget;
+  const totalPages = pages.length + (hasSign && !signOnItemsPage ? 1 : 0);
+
+  const signBlock = (
+    <>
+      <div className="po-sign-title">Recebimento — a escola assina no ato da entrega</div>
+      <div className="po-sign-grid">
+        {cols.map((c) => (
+          <div className="po-sign-cell" key={c.schoolId}>
+            <div className="po-sign-name" title={c.school}>{shortSchool(c.school, 30)}</div>
+            <div className="po-sign-line"><span className="po-sign-ass" /><span className="po-sign-date" /></div>
+            <div className="po-sign-labels"><span className="l1">Assinatura</span><span className="l2">Data</span></div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
 
   return (
     <>
@@ -705,7 +816,7 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
             <div className="po-right">
               <div className="po-title">PEDIDO SEMANAL DE INSUMOS</div>
               <div>{week.label} · entrega {fmtBR(week.delivery)}</div>
-              {pages.length > 1 && <div>folha {pi + 1} de {pages.length}</div>}
+              {totalPages > 1 && <div>folha {pi + 1} de {totalPages}</div>}
             </div>
           </div>
 
@@ -750,61 +861,9 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
             </tbody>
           </table>
 
-          {/* v0.20 — VALORES por item: o preço é o licitado DESTE fornecedor
-              (mesmo produto com 2 fornecedores = 2 valores diferentes nos
-              respectivos pedidos); "—" quando o item não tem preço cadastrado */}
-          {pi === last && o.rows.some((r) => r.price > 0) && (
-            <div className="po-values">
-              <div className="po-values-title">
-                VALORES — conforme contrato nº {o.supplier.contractNumber || "____________"}
-              </div>
-              <table className="po-values-table">
-                <colgroup>
-                  <col />
-                  <col style={{ width: "22mm" }} />
-                  <col style={{ width: "24mm" }} />
-                  <col style={{ width: "28mm" }} />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th className="po-th-left">Produto</th>
-                    <th style={{ textAlign: "center" }}>qtd</th>
-                    <th style={{ textAlign: "right" }}>vl. unit.</th>
-                    <th style={{ textAlign: "right" }}>valor</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {o.rows.map((r) => (
-                    <tr key={r.productId}>
-                      <td className="po-td-left">{r.licitName ?? r.product}</td>
-                      <td style={{ textAlign: "center" }}>{fmtQty(r.total)} {r.unit}</td>
-                      <td style={{ textAlign: "right" }}>{r.price > 0 ? fmtMoney(r.price) : "—"}</td>
-                      <td style={{ textAlign: "right" }}>{r.value > 0 ? fmtMoney(r.value) : "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div className="po-values-total">
-                VALOR TOTAL ESTIMADO — {fmtMoney(o.totalValue)}
-                <span className="po-values-note">valores licitados por item (espelho do sistema de contratos); o saldo em R$ é baixado lá a cada pedido registrado</span>
-              </div>
-            </div>
-          )}
-
-          {pi === last && cols.length > 0 && (
-            <>
-              <div className="po-sign-title">Recebimento — a escola assina no ato da entrega</div>
-              <div className="po-sign-grid">
-                {cols.map((c) => (
-                  <div className="po-sign-cell" key={c.schoolId}>
-                    <div className="po-sign-name" title={c.school}>{shortSchool(c.school, 30)}</div>
-                    <div className="po-sign-line"><span className="po-sign-ass" /><span className="po-sign-date" /></div>
-                    <div className="po-sign-labels"><span className="l1">Assinatura</span><span className="l2">Data</span></div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
+          {/* v0.25 — assinaturas no pé da folha quando cabem; quando a
+              matriz é grande demais, a folha própria lá embaixo assume */}
+          {pi === last && signOnItemsPage && signBlock}
 
           <div className="page-foot">
             <span>Entrega direta na escola — conferir com a merendeira na chegada</span>
@@ -812,19 +871,221 @@ function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: Or
           </div>
         </div>
       ))}
+
+      {/* v0.25 — a assinatura não coube na folha dos itens: folha própria,
+          com o MESMO cabeçalho (a escola vê de que pedido está assinando) */}
+      {hasSign && !signOnItemsPage && (
+        <div className="page-break">
+          <div className="po-head">
+            <img src="/brasao-lrv.png" alt="" className="po-brasao" />
+            <div>
+              <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
+              <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
+            </div>
+            <div className="po-right">
+              <div className="po-title">PEDIDO SEMANAL DE INSUMOS</div>
+              <div>{week.label} · entrega {fmtBR(week.delivery)}</div>
+              <div>folha {totalPages} de {totalPages} — assinaturas</div>
+            </div>
+          </div>
+
+          <div className="po-suprow">
+            <div><span className="po-sup-name">{o.supplier.name}</span>{o.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
+            {o.supplier.phone && <div>Fone: {o.supplier.phone}</div>}
+            <div style={{ marginLeft: "auto" }}>
+              <span className="po-contract">Contrato nº {o.supplier.contractNumber || "____________"}</span>
+            </div>
+          </div>
+          {o.version > 1 && <div className="po-rev">*** REV {o.version} — SUBSTITUI A VERSÃO ANTERIOR ***</div>}
+
+          {signBlock}
+
+          <div className="page-foot">
+            <span>Entrega direta na escola — conferir com a merendeira na chegada</span>
+            <span>Documento gerado em {new Date().toLocaleString("pt-BR")} · Prefeitura de Lucas do Rio Verde · MT</span>
+          </div>
+        </div>
+      )}
     </>
   );
 }
 
-// ─── Impressão: pedido EXTRA de fornecedor (A4 paisagem, 1 folha, P&B) ────────
-// Gêmeo do "lançamento extra" do estoque, do lado dos pedidos — e com a MESMA
-// cara do pedido semanal do fornecedor: A4 paisagem, mesmo cabeçalho, mesma
-// linha de fornecedor + contrato, mesma matriz visual (po-matrix). Lista de
-// itens com 2 linhas em branco para anotar à mão; DESTINO (CD e/ou escolas)
-// em destaque; as escolas de destino assinam no recebimento (mesma grade do
-// pedido semanal) — quando o destino é só o CD, assinam Secretaria e CD.
+// ─── Impressão: pedido EXTRA de fornecedor (A4 paisagem, P&B) ────────
+// Gêmeo do "lançamento extra" do estoque, do lado dos pedidos — e no
+// FORMATO EXATO do pedido semanal do fornecedor (pedido de 09/11): A4
+// paisagem, mesmo cabeçalho, mesma linha de fornecedor + contrato, MESMA
+// MATRIZ produtos × destinos (nomes verticais, coluna TOTAL, zebra cinza)
+// e a mesma grade de assinatura. v0.25: cada unidade de destino tem a sua
+// própria quantidade (coluna própria na matriz); a quantidade do CD (se
+// houver) fica na coluna "CD". SEM valores em R$ — documento de
+// conferência, igual ao pedido semanal. Extras criados ANTES da v0.25
+// (perSchool=false, quantidade única por produto) continuam imprimindo
+// no formato antigo — são documentos históricos.
 const CD_DEST = "CD — reposição de estoque"; // token exato que a API grava
 function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }) {
+  return x.perSchool
+    ? <PrintExtraOrderMatrix x={x} week={week} />
+    : <PrintExtraOrderLegacy x={x} week={week} />;
+}
+
+// novo formato (v0.25): matriz produto × destino com paginação por orçamento
+function PrintExtraOrderMatrix({ x, week }: { x: ExtraOrder; week: OrderData["week"] }) {
+  const today = new Date().toLocaleDateString("pt-BR");
+  // colunas = destinos: CD primeiro (quando entra no pedido) + escolas na
+  // ordem da rede (a API já devolve agrupado e ordenado por fase/nome)
+  const schoolCols = [...new Map(x.items.flatMap((i) => i.perSchool.map((p) => [p.schoolId, p] as const))).values()];
+  const cols: { key: string; name: string }[] = [
+    ...(x.hasCd ? [{ key: "CD", name: CD_DEST }] : []),
+    ...schoolCols.map((ps) => ({ key: ps.schoolId, name: ps.school })),
+  ];
+  // qtd de um item num destino: CD = total − soma das escolas (a linha null)
+  const qtyOf = (it: ExtraOrder["items"][number], key: string) =>
+    key === "CD"
+      ? it.quantity - it.perSchool.reduce((s, p) => s + p.quantity, 0)
+      : it.perSchool.find((p) => p.schoolId === key)?.quantity ?? 0;
+
+  const dense = x.items.length > 9;
+  // orçamento da folha: 198 úteis − topo − MOTIVO − DESTINO − rodapé
+  const budget = PAGE_USABLE_H - SHEET_TOP_H - BANNER_H - (x.destination ? BANNER_H : 0) - SHEET_FOOT_H;
+  const pages = splitRowsByBudget(x.items, (it) => estRowH(it.licitName ?? it.product, dense), budget);
+  const colW = matrixColW(cols.length);
+  const hasTotalCol = cols.length > 1; // 1 destino só: a coluna dele JÁ é o total
+  const tblW = 35 + 9 + (hasTotalCol ? 12 : 0) + colW * cols.length;
+  const last = pages.length - 1;
+
+  // assinaturas: grade das escolas (+ linha do CD quando ele também recebe);
+  // só o CD na história → bloco Solicitação/Recebimento
+  const cdAssH = x.hasCd && schoolCols.length > 0 ? 9 : 0;
+  const signH = schoolCols.length > 0 ? signBlockH(schoolCols.length) + cdAssH : 15;
+  const lastMatrixH = MATRIX_HEAD_H + pages[last].reduce((s, it) => s + estRowH(it.licitName ?? it.product, dense), 0);
+  const signOnItemsPage = lastMatrixH + signH <= budget;
+  const totalPages = pages.length + (signOnItemsPage ? 0 : 1);
+
+  const head = (sheetNote: string) => (
+    <div className="po-head">
+      <img src="/brasao-lrv.png" alt="" className="po-brasao" />
+      <div>
+        <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
+        <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
+      </div>
+      <div className="po-right">
+        <div className="po-title">PEDIDO EXTRA DE INSUMOS</div>
+        <div>{week.label} · emissão {today}</div>
+        {totalPages > 1 && <div>{sheetNote}</div>}
+      </div>
+    </div>
+  );
+  const suprow = (
+    <div className="po-suprow">
+      <div><span className="po-sup-name">{x.supplier.name}</span>{x.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
+      {x.supplier.phone && <div>Fone: {x.supplier.phone}</div>}
+      <div style={{ marginLeft: "auto" }}>
+        <span className="po-contract">Contrato nº {x.supplier.contractNumber || "____________"}</span>
+      </div>
+    </div>
+  );
+  const signBlock = schoolCols.length > 0 ? (
+    <>
+      <div className="po-sign-title">Recebimento — a escola/unidade assina no ato da entrega</div>
+      <div className="po-sign-grid">
+        {schoolCols.map((ps) => (
+          <div className="po-sign-cell" key={ps.schoolId}>
+            <div className="po-sign-name" title={ps.school}>{shortSchool(ps.school, 30)}</div>
+            <div className="po-sign-line"><span className="po-sign-ass" /><span className="po-sign-date" /></div>
+            <div className="po-sign-labels"><span className="l1">Assinatura</span><span className="l2">Data</span></div>
+          </div>
+        ))}
+      </div>
+      {x.hasCd && (
+        <div className="po-ass" style={{ marginTop: "4mm" }}>
+          <div>Recebimento — Estoque CD</div>
+        </div>
+      )}
+    </>
+  ) : (
+    <div className="po-ass">
+      <div>Solicitação — Secretaria de Educação</div>
+      <div>Recebimento — Estoque CD</div>
+    </div>
+  );
+  const foot = (
+    <div className="page-foot">
+      <span>Pedido fora do ciclo semanal — registrado na auditoria</span>
+      <span>Documento gerado em {new Date().toLocaleString("pt-BR")} · Prefeitura de Lucas do Rio Verde · MT</span>
+    </div>
+  );
+
+  return (
+    <div>
+      <style>{`@media print { @page { size: A4 landscape; margin: 6mm 6mm; } }`}</style>
+      {pages.map((pageRows, pi) => (
+        <div key={pi} className={pi > 0 ? "page-break" : ""}>
+          {head(`folha ${pi + 1} de ${totalPages}`)}
+          {suprow}
+          <div className="po-rev">MOTIVO: {(x.reason ?? "acréscimo fora do ciclo semanal").toUpperCase()}</div>
+          {x.destination && (
+            <div className="po-dest">DESTINO: <b>{x.destination}</b></div>
+          )}
+
+          <table className={cn("po-matrix", dense && "dense")} style={{ width: `${tblW}mm` }}>
+            <colgroup>
+              <col style={{ width: "35mm" }} />
+              <col style={{ width: "9mm" }} />
+              {cols.map((c) => <col key={c.key} style={{ width: `${colW}mm` }} />)}
+              {hasTotalCol && <col style={{ width: "12mm" }} />}
+            </colgroup>
+            <thead>
+              <tr>
+                <th className="po-th-left">Produto</th>
+                <th style={{ textAlign: "center" }}>un.</th>
+                {cols.map((c) => (
+                  <th key={c.key} className="po-vname" title={c.name}>{shortSchool(c.name, 34)}</th>
+                ))}
+                {hasTotalCol && <th style={{ textAlign: "right" }}>TOTAL</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {pageRows.map((it) => (
+                <tr key={it.productId}>
+                  <td className="po-td-left">{it.licitName ?? it.product}</td>
+                  <td style={{ textAlign: "center" }}>{it.unit}</td>
+                  {cols.map((c) => {
+                    const q = qtyOf(it, c.key);
+                    return <td key={c.key} style={{ textAlign: "center" }}>{q > 0 ? fmtQty(q) : ""}</td>;
+                  })}
+                  {hasTotalCol && <td className="po-col-total">{fmtQty(it.quantity)}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {pi === last && signOnItemsPage && signBlock}
+          {foot}
+        </div>
+      ))}
+
+      {/* a assinatura não coube na folha dos itens: folha própria, com o
+          MESMO cabeçalho (a escola vê de que pedido está assinando) */}
+      {!signOnItemsPage && (
+        <div className="page-break">
+          {head(`folha ${totalPages} de ${totalPages} — assinaturas`)}
+          {suprow}
+          <div className="po-rev">MOTIVO: {(x.reason ?? "acréscimo fora do ciclo semanal").toUpperCase()}</div>
+          {x.destination && (
+            <div className="po-dest">DESTINO: <b>{x.destination}</b></div>
+          )}
+          {signBlock}
+          {foot}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// formato ANTIGO (extras criados antes da v0.25 — quantidade única por
+// produto, sem matriz por destino): lista código/produto/qtd/un. com 2 linhas
+// em branco para anotar à mão; assinaturas das escolas do destino em grade
+function PrintExtraOrderLegacy({ x, week }: { x: ExtraOrder; week: OrderData["week"] }) {
   const today = new Date().toLocaleDateString("pt-BR");
   const destSchools = (x.destination ?? "").split(" · ").map((s) => s.trim()).filter((s) => s && s !== CD_DEST);
   return (
@@ -860,10 +1121,6 @@ function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }
           <col />
           <col style={{ width: "22mm" }} />
           <col style={{ width: "14mm" }} />
-          {/* v0.20 — vl. unit. + valor: mesmo produto com 2 fornecedores são
-              2 preços diferentes — cada pedido sai com O preço do seu fornecedor */}
-          <col style={{ width: "22mm" }} />
-          <col style={{ width: "26mm" }} />
         </colgroup>
         <thead>
           <tr>
@@ -871,8 +1128,6 @@ function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }
             <th className="po-th-left">Produto</th>
             <th style={{ textAlign: "right" }}>Qtd</th>
             <th style={{ textAlign: "center" }}>un.</th>
-            <th style={{ textAlign: "right" }}>vl. unit.</th>
-            <th style={{ textAlign: "right" }}>valor</th>
           </tr>
         </thead>
         <tbody>
@@ -882,19 +1137,11 @@ function PrintExtraOrder({ x, week }: { x: ExtraOrder; week: OrderData["week"] }
               <td className="po-td-left t-strong">{it.licitName ?? it.product}</td>
               <td className="t-strong">{fmtQty(it.quantity)}</td>
               <td style={{ textAlign: "center" }}>{it.unit}</td>
-              <td style={{ textAlign: "right" }}>{it.price > 0 ? fmtMoney(it.price) : "—"}</td>
-              <td style={{ textAlign: "right" }}>{it.value > 0 ? fmtMoney(it.value) : "—"}</td>
             </tr>
           ))}
           {[0, 1].map((i) => (
-            <tr key={`blank-${i}`} className="blank-row"><td /><td /><td /><td /><td /><td /></tr>
+            <tr key={`blank-${i}`} className="blank-row"><td /><td /><td /><td /></tr>
           ))}
-          {x.totalValue > 0 && (
-            <tr className="po-tr-total">
-              <td colSpan={5} style={{ textAlign: "right" }}>VALOR TOTAL ESTIMADO</td>
-              <td style={{ textAlign: "right" }}>{fmtMoney(x.totalValue)}</td>
-            </tr>
-          )}
         </tbody>
       </table>
 
