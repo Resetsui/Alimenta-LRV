@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.25
+# LRV Alimenta · v0.26
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,49 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.26 (patch — no Codespace, ~2 min + deploy)
+
+> **O zebra agora sai na impressão de verdade.** Ele estava no código desde a
+> v0.25, mas o navegador **não imprime fundos de cor por padrão** — por isso
+> aparecia nas prévias em PDF e não na hora de imprimir do sistema. A regra
+> `print-color-adjust: exact` obriga o Chrome/Edge/Firefox a imprimir os fundos
+> do documento (zebra cinza, cabeçalho, coluna TOTAL) **sem depender do
+> "gráficos de fundo" do diálogo de impressão**. Aproveitando: ancoras de
+> orientação para impressão em **preto e branco** — régua mais forte sob o
+> cabeçalho, divisor depois de produto/un. e relevo na borda da coluna TOTAL
+> (só espessura de linha: em impressora P&B é o peso da régua que orienta o
+> olho; nada de cor nova, nada de tamanho mudado).
+
+**O que mudou, em resumo:**
+
+- **globals.css (único arquivo de código)**: `print-color-adjust: exact` em
+  todo o documento impresso — zebra, cinza do cabeçalho, coluna TOTAL, barra
+  verde e faixas de destino agora saem em qualquer impressão, mesmo com
+  "gráficos de fundo" desligado no diálogo.
+- **Ancoras P&B na matriz do pedido** (semanal e extra): régua de 1,6pt sob o
+  cabeçalho (onde os dados começam), divisor de 1,6pt depois de produto/un.
+  (onde acabam as letras e começam os números) e relevo de 1,6pt na borda da
+  coluna TOTAL (o número-chave da conferência). Grade de 0,9pt continua a
+  mesma — só as âncoras engrossam.
+
+1. Faça upload do `lrv-alimenta-patch-v0.26.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.26.zip
+   ```
+2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.26: fundos do impresso saem na impressão (print-color-adjust) + ancoras P&B na matriz" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+4. Conferência rápida: **Impressos › Pedido do fornecedor › Imprimir** —
+   com a configuração padrão da impressora (não mexa em nada no diálogo),
+   a matriz sai com o zebra cinza claro/branco, o cabeçalho com fundo cinza
+   e a coluna TOTAL destacada — mesmo imprimindo em preto e branco.
 
 ---
 

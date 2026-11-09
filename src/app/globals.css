@@ -162,6 +162,17 @@
   .print-doc * { color: #000 !important; border-color: #999 !important; }
   .print-only { display: block !important; }
 
+  /* v0.26 — OS FUNDOS TÊM DE SAIR NA IMPRESSÃO DE VERDADE. Navegador não
+     imprime background por padrão: sem isto, o zebra/cinza do cabeçalho/
+     coluna TOTAL só apareciam em PDF gerado com a flag de fundo ligada
+     (era o caso das prévias) e NÃO na impressão do usuário. Com
+     print-color-adjust: exact o Chrome/Edge/Firefox imprimem esses fundos
+     SEM depender do "gráficos de fundo" do diálogo de impressão. */
+  .print-doc, .print-doc * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   /* barra de identidade verde no topo do documento */
   .print-doc .brand-bar { border-top: 3.5pt solid #177245 !important; margin: 0 -8mm 3mm; padding: 0 8mm; }
   .print-doc .brand-bar .brand-mark {
@@ -228,6 +239,20 @@
   .print-doc table.po-matrix tr.po-tr-total td { background: #e0e0e0 !important; font-weight: 700; }
   .print-doc table.po-matrix.dense { font-size: 6.8pt; }
   .print-doc table.po-matrix.dense th, .print-doc table.po-matrix.dense td { padding: 1px 1.5px; }
+
+  /* v0.26 — ancoras de orientação para impressão em P&B: só PESO de linha
+     (espessura), nada de cor nova ou tamanho. Numa impressora P&B é a
+     espessura da régua que orienta o olho:
+       · régua 1,6pt sob o cabeçalho — onde os dados começam
+       · divisor 1,6pt depois de produto/un. — onde acabam as letras e
+         começam os números das escolas
+       · relevo 1,6pt na borda da coluna TOTAL — o número que o fornecedor
+         confere de olho na conferência */
+  .print-doc table.po-matrix thead th { border-bottom-width: 1.6pt; }
+  .print-doc table.po-matrix:not(.xlist) th:nth-child(2),
+  .print-doc table.po-matrix:not(.xlist) td:nth-child(2) { border-right-width: 1.6pt; }
+  .print-doc table.po-matrix:not(.xlist) th:last-child,
+  .print-doc table.po-matrix:not(.xlist) td:last-child { border-left-width: 1.6pt; }
 
   /* pedido EXTRA ANTIGO (criado antes da v0.25): lista de poucos itens na
      mesma identidade do pedido semanal (po-matrix em A4 paisagem), mas com
