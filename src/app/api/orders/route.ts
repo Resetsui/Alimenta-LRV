@@ -75,7 +75,7 @@ export async function GET(req: Request) {
 
   // agrupar por fornecedor, mantendo apenas a MAIOR versão (a atual; anteriores = histórico REV)
   const bySupplier = new Map<string, {
-    supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null };
+    supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null; routes: unknown };
     version: number; generatedAt: string;
     rows: { productId: string; product: string; licitName: string | null; unit: string; price: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[]; total: number; value: number }[];
     totalValue: number;
@@ -113,7 +113,9 @@ export async function GET(req: Request) {
         })
         .sort((a, b) => (a.licitName ?? a.product).localeCompare(b.licitName ?? b.product));
       bySupplier.set(o.supplierId, {
-        supplier: { id: o.supplierId, name: o.supplier.name, isAF: o.supplier.isAF, email: o.supplier.email, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber },
+        // v0.27 — routes vai junto: o impresso reparte o pedido em blocos de
+        // rota (página própria por rota no mesmo documento)
+        supplier: { id: o.supplierId, name: o.supplier.name, isAF: o.supplier.isAF, email: o.supplier.email, phone: o.supplier.phone, contractNumber: o.supplier.contractNumber, routes: o.supplier.routes ?? null },
         version: o.version, generatedAt: o.generatedAt.toISOString(), rows,
         totalValue: rows.reduce((s, r) => s + r.value, 0),
       });

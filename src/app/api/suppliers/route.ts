@@ -81,6 +81,48 @@ export async function PATCH(req: Request) {
     }
   }
 
+  // v0.27 — rotas de impressão do pedido (ferramenta da aba Impressos, só
+  // admin): [{ id, name, schools: [schoolId], products: [productId] }] —
+  // lista vazia em schools/products = TODOS. O impresso reparte o pedido:
+  // 1 bloco por rota (página própria no mesmo documento) e o que não casa
+  // nenhuma rota fica na página padrão, como sempre saiu. Whitelist de
+  // shape: nada de campo estranho indo para o Json; rotas sem NENHUM filtro
+  // casariam com o pedido inteiro — recusadas.
+  if (b.routes !== undefined) {
+    const raw = b.routes as unknown;
+    if (!Array.isArray(raw)) return NextResponse.json({ error: "routes deve ser um array" }, { status: 422 });
+    if (raw.length > 12) return NextResponse.json({ error: "Máximo de 12 rotas por fornecedor" }, { status: 422 });
+    const seen = new Set<string>();
+    const clean: { id: string; name: string; schools: string[]; products: string[] }[] = [];
+    for (const r0 of raw) {
+      const r = (r0 ?? {}) as Record<string, unknown>;
+      const name = typeof r.name === "string" ? r.name.trim() : "";
+      if (!name) return NextResponse.json({ error: "Toda rota precisa de um nome" }, { status: 422 });
+      const schools = Array.isArray(r.schools)
+        ? r.schools.filter((x): x is string => typeof x === "string" && x.length > 0)
+        : null;
+      const products = Array.isArray(r.products)
+        ? r.products.filter((x): x is string => typeof x === "string" && x.length > 0)
+        : null;
+      if (!schools || !products) {
+        return NextResponse.json({ error: `Rota "${name}": listas de unidades/produtos inválidas` }, { status: 422 });
+      }
+      if (schools.length === 0 && products.length === 0) {
+        return NextResponse.json({ error: `A rota "${name}" precisa de pelo menos 1 unidade ou 1 produto — senão ela casaria com o pedido inteiro` }, { status: 422 });
+      }
+      const id = typeof r.id === "string" && r.id ? r.id : crypto.randomUUID();
+      if (seen.has(id)) return NextResponse.json({ error: `Rota repetida: "${name}"` }, { status: 422 });
+      seen.add(id);
+      clean.push({ id, name, schools, products });
+    }
+    const s = await db.supplier.update({ where: { id }, data: { routes: clean } });
+    await sign({
+      userId: me.id, userName: me.name, action: "UPDATE", entity: "rotas de fornecedor", entityId: id,
+      detail: { fornecedor: s.name, rotas: clean.map((r) => `${r.name} — ${r.schools.length || "todas as"} un. × ${r.products.length || "todos os"} prod.`) },
+    });
+    return NextResponse.json({ ok: true });
+  }
+
   const s = await db.supplier.update({ where: { id }, data: rest as never });
   await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "fornecedor", entityId: id, detail: { ...rest } });
   return NextResponse.json({ ok: true, active: s.active });

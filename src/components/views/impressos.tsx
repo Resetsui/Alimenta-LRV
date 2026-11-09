@@ -20,6 +20,10 @@ import {
   Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2,
 } from "lucide-react";
 
+// v0.27 — rota de impressão de um fornecedor (ferramenta "Rotas" da aba
+// Impressos): escolas e produtos marcados; lista VAZIA = todos. O par
+// produto × escola do pedido vai para a PRIMEIRA rota que casar.
+interface SupplierRoute { id: string; name: string; schools: string[]; products: string[] }
 interface OrderRow { productId: string; product: string; licitName: string | null; unit: string; total: number; price: number; value: number; perSchool: { schoolId: string; school: string; phase: string | null; quantity: number }[] }
 interface ExtraOrder {
   id: string; reason: string | null; destination: string | null; generatedAt: string;
@@ -30,12 +34,13 @@ interface ExtraOrder {
 }
 interface OrderData {
   week: { id: string; label: string; delivery: string; status: string };
-  orders: { supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null }; version: number; generatedAt: string; rows: OrderRow[]; totalValue: number }[];
+  orders: { supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null; routes: SupplierRoute[] | null }; version: number; generatedAt: string; rows: OrderRow[]; totalValue: number }[];
   extras: ExtraOrder[];
   schools: { id: string; name: string; phase: string | null }[];
 }
 interface SupplierWithLicits {
   id: string; name: string; isAF: boolean; phone: string | null; contractNumber: string | null; active: boolean;
+  routes: SupplierRoute[] | null;
   licitations: { productId: string; product: string; unit: string; licitName: string | null; balance: number; active: boolean }[];
 }
 interface GuideItem { productId: string; product: string; licitCode: string | null; approvedBrand: string | null; quantity: number; unit: string }
@@ -77,6 +82,62 @@ function orderSchools(o: OrderData["orders"][number]): { schoolId: string; schoo
 
 function qtyOf(r: OrderRow, schoolId: string): number {
   return r.perSchool.find((x) => x.schoolId === schoolId)?.quantity ?? 0;
+}
+
+// ─── v0.27 — reparte o pedido do fornecedor em BLOCOS DE ROTA ──────────────
+// Cada par (produto × escola) do pedido vai para a PRIMEIRA rota que casar:
+//   · produto ∈ rota.products (lista vazia = todos os produtos) E
+//   · escola  ∈ rota.schools  (lista vazia = todas as unidades)
+// O que nenhuma rota casa fica no bloco PADRÃO (a página de sempre, sem
+// faixa de rota) — nada de quantidade sumir: a soma dos blocos é sempre o
+// pedido inteiro. Fornecedor sem rotas = 1 bloco único, byte a byte igual
+// ao impresso de sempre (a repartição nem entra). TOTAL e valor de cada
+// linha são RECALCULADOS dentro do bloco (a página da rota mostra o total
+// DELA, não o da semana).
+interface OrderBlock {
+  route: { id: string; name: string } | null;
+  rows: OrderRow[];
+  cols: { schoolId: string; school: string; phase: string | null }[];
+}
+function splitOrderBlocks(o: OrderData["orders"][number]): OrderBlock[] {
+  const routes = (o.supplier.routes ?? []).filter((r) => r && typeof r.name === "string" && r.name.trim());
+  if (routes.length === 0) return [{ route: null, rows: o.rows, cols: orderSchools(o) }];
+  const buckets = new Map<string, { route: OrderBlock["route"]; rows: Map<string, OrderRow>; cols: Map<string, OrderBlock["cols"][number]> }>();
+  const bucketOf = (rt: SupplierRoute | null) => {
+    const key = rt?.id ?? "__padrao__";
+    let b = buckets.get(key);
+    if (!b) { b = { route: rt ? { id: rt.id, name: rt.name.trim() } : null, rows: new Map(), cols: new Map() }; buckets.set(key, b); }
+    return b;
+  };
+  for (const r of o.rows) {
+    if (r.perSchool.length === 0) { // item sem unidade (não ocorre no semanal): fica no padrão, inteiro
+      bucketOf(null).rows.set(r.productId, { ...r });
+      continue;
+    }
+    for (const ps of r.perSchool) {
+      const rt = routes.find((rt) =>
+        (rt.products?.length ? rt.products.includes(r.productId) : true) &&
+        (rt.schools?.length ? rt.schools.includes(ps.schoolId) : true)) ?? null;
+      const b = bucketOf(rt);
+      const cur = b.rows.get(r.productId) ?? { ...r, perSchool: [], total: 0, value: 0 };
+      cur.perSchool.push(ps);
+      cur.total += ps.quantity;
+      cur.value = cur.price > 0 ? cur.price * cur.total : 0;
+      b.rows.set(r.productId, cur);
+      if (!b.cols.has(ps.schoolId)) b.cols.set(ps.schoolId, { schoolId: ps.schoolId, school: ps.school, phase: ps.phase });
+    }
+  }
+  const blocks: OrderBlock[] = [];
+  for (const rt of [null, ...routes]) {
+    const b = buckets.get(rt?.id ?? "__padrao__");
+    if (!b || b.rows.size === 0) continue;
+    blocks.push({
+      route: b.route,
+      rows: [...b.rows.values()].sort((a, c) => (a.licitName ?? a.product).localeCompare(c.licitName ?? c.product)),
+      cols: [...b.cols.values()].sort((a, c) => phaseSeqOf(a.school, a.phase) - phaseSeqOf(c.school, c.phase) || a.school.localeCompare(c.school)),
+    });
+  }
+  return blocks;
 }
 
 // nome curto p/ coluna vertical e grade de assinatura (prefixos abreviados)
@@ -165,6 +226,8 @@ export function ImpressosView() {
   const [supItems, setSupItems] = useState<Record<string, number>>({});
   const [supReason, setSupReason] = useState("");
   const [suppliers, setSuppliers] = useState<SupplierWithLicits[]>([]);
+  // v0.27 — configuração de rotas de impressão (fornecedor em edição)
+  const [rtSupplier, setRtSupplier] = useState<SupplierWithLicits | null>(null);
   const [xOpen, setXOpen] = useState(false);
   const [xSupplier, setXSupplier] = useState("");
   // v0.25 — quantidade POR DESTINO: productId → (chave do destino → qtd).
@@ -213,6 +276,18 @@ export function ImpressosView() {
     window.addEventListener("afterprint", after);
     return () => window.removeEventListener("afterprint", after);
   }, []);
+
+  // v0.27 — abre o diálogo de rotas do fornecedor do card; se o fornecedor
+  // não estiver na lista de cadastros (inativo depois do pedido), monta um
+  // espelho a partir do próprio pedido para não travar a configuração
+  const openRoutes = (o: OrderData["orders"][number]) => {
+    const sup = suppliers.find((s) => s.id === o.supplier.id);
+    setRtSupplier(sup ?? {
+      id: o.supplier.id, name: o.supplier.name, isAF: o.supplier.isAF, phone: o.supplier.phone,
+      contractNumber: o.supplier.contractNumber, active: true, routes: o.supplier.routes,
+      licitations: o.rows.map((r) => ({ productId: r.productId, product: r.product, unit: r.unit, licitName: r.licitName, balance: 0, active: true })),
+    });
+  };
 
   const confirmGuide = async (id: string) => {
     setBusy(id);
@@ -379,6 +454,11 @@ export function ImpressosView() {
                     {o.supplier.contractNumber && (
                       <Badge variant="outline" className="h-5 text-[10px] tabular-nums">Contrato nº {o.supplier.contractNumber}</Badge>
                     )}
+                    {o.supplier.routes && o.supplier.routes.length > 0 && (
+                      <Badge variant="outline" className="h-5 text-[10px]">
+                        <Route className="w-3 h-3 mr-1" /> {o.supplier.routes.length} rota{o.supplier.routes.length > 1 ? "s" : ""}
+                      </Badge>
+                    )}
                     <span className="text-xs text-muted-foreground ml-auto tabular-nums">
                       {o.rows.length} produtos · {cols.length} escolas · entrega {fmtBR(orders.week.delivery)}
                       {o.totalValue > 0 && ` · ${fmtMoney(o.totalValue)} estimado`}
@@ -386,6 +466,11 @@ export function ImpressosView() {
                     <Button size="sm" onClick={() => doPrint({ kind: "order", supplierId: o.supplier.id })}>
                       <Printer className="w-3.5 h-3.5" /> Imprimir
                     </Button>
+                    {me?.role === "ADMIN" && (
+                      <Button size="sm" variant="outline" onClick={() => openRoutes(o)}>
+                        <Route className="w-3.5 h-3.5" /> Rotas
+                      </Button>
+                    )}
                   </div>
                   <div className="overflow-x-auto thin-scroll rounded-lg border max-h-72">
                     <table className="text-xs tabular-nums" style={{ minWidth: 240 + cols.length * 78 }}>
@@ -722,6 +807,21 @@ export function ImpressosView() {
         </DialogContent>
       </Dialog>
 
+      {/* ── v0.27 — Diálogo: rotas de impressão do fornecedor ──────────── */}
+      {rtSupplier && (
+        <RoutesDialog
+          supplier={rtSupplier}
+          schools={allSchools}
+          onClose={() => setRtSupplier(null)}
+          onSaved={() => {
+            load();
+            api<{ suppliers: SupplierWithLicits[] }>("/api/suppliers")
+              .then((r) => setSuppliers(r.suppliers.filter((s) => s.active)))
+              .catch(() => {});
+          }}
+        />
+      )}
+
       {/* ── DOCUMENTO DE IMPRESSÃO (A4) ───────────────────────────────── */}
       {/* Portal no body: o print-doc sai da árvore do app para que o CSS de
           impressão possa esconder a tela inteira (body > *:not(.print-doc)) —
@@ -744,6 +844,119 @@ export function ImpressosView() {
   );
 }
 
+// ─── v0.27 — configuração de ROTAS de impressão por fornecedor ─────────────
+// Ferramenta da aba Impressos (botão "Rotas" no card do fornecedor, só Adm).
+// Cada rota tem nome + unidades + produtos (lista vazia = TODOS). No impresso,
+// cada par produto × escola entra na PRIMEIRA rota que casar e vira um bloco
+// com página própria no MESMO documento; o que não casar fica na página
+// padrão, como sempre saiu. Caso clássico: fornecedor que entrega em todas as
+// escolas mas só um produto (rota por produto) e rotas por região (rota por
+// unidades). Salvamento vai para a auditoria.
+function RoutesDialog({ supplier, schools, onClose, onSaved }: {
+  supplier: SupplierWithLicits;
+  schools: { id: string; name: string; phase: string | null }[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [list, setList] = useState<SupplierRoute[]>(() =>
+    (supplier.routes ?? []).map((r) => ({ id: r.id, name: r.name, schools: [...(r.schools ?? [])], products: [...(r.products ?? [])] })));
+  const [busy, setBusy] = useState(false);
+
+  const patch = (i: number, p: Partial<SupplierRoute>) =>
+    setList((l) => l.map((r, k) => (k === i ? { ...r, ...p } : r)));
+  const toggle = (i: number, field: "schools" | "products", id: string) =>
+    setList((l) => l.map((r, k) => (k === i
+      ? { ...r, [field]: r[field].includes(id) ? r[field].filter((x) => x !== id) : [...r[field], id] }
+      : r)));
+  const add = () => setList((l) => [...l, { id: crypto.randomUUID(), name: `Rota ${l.length + 1}`, schools: [], products: [] }]);
+  const remove = (i: number) => setList((l) => l.filter((_, k) => k !== i));
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api("/api/suppliers", { method: "PATCH", body: JSON.stringify({ id: supplier.id, routes: list }) });
+      toast.success("Rotas salvas — valem a partir da próxima impressão");
+      onSaved();
+      onClose();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+  };
+
+  const sortedSchools = useMemo(
+    () => [...schools].sort((a, b) => phaseSeqOf(a.name, a.phase) - phaseSeqOf(b.name, b.phase) || a.name.localeCompare(b.name)),
+    [schools],
+  );
+  const prods = supplier.licitations.filter((l) => l.active);
+
+  return (
+    <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><Route className="w-4 h-4" /> Rotas de impressão — {supplier.name}</DialogTitle>
+          <DialogDescription>
+            Cada rota vira uma página própria no pedido impresso (mesmo documento). Uma linha produto × unidade entra na PRIMEIRA rota que casar —
+            deixe unidades ou produtos em branco para valerem &quot;todos&quot;. O que não casar nenhuma rota sai na página padrão, como sempre saiu.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 max-h-[55vh] overflow-y-auto thin-scroll pr-1">
+          {list.length === 0 && (
+            <p className="text-xs text-muted-foreground rounded-lg border border-dashed p-3">
+              Nenhuma rota — o fornecedor imprime como sempre: tudo em uma folha (e a assinatura em outra, quando a matriz é grande).
+            </p>
+          )}
+          {list.map((r, i) => (
+            <div key={r.id} className="rounded-lg border p-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <Input value={r.name} onChange={(e) => patch(i, { name: e.target.value })} placeholder="Nome da rota (ex.: Rota A — zona norte)" className="h-9" />
+                <Button variant="ghost" size="sm" className="text-destructive shrink-0" onClick={() => remove(i)}>Remover</Button>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Unidades da rota — {r.schools.length ? `${r.schools.length} marcada(s)` : "TODAS"}</Label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {sortedSchools.map((s) => (
+                    <label key={s.id} className="flex items-center gap-1.5 rounded border px-2 h-8 cursor-pointer">
+                      <input
+                        type="checkbox" className="accent-primary w-3.5 h-3.5 shrink-0"
+                        checked={r.schools.includes(s.id)} onChange={() => toggle(i, "schools", s.id)}
+                      />
+                      <span className="text-xs truncate" title={s.name}>{shortSchool(s.name, 26)}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Produtos da rota — {r.products.length ? `${r.products.length} marcado(s)` : "TODOS"}</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {prods.map((l) => (
+                    <label key={l.productId} className="flex items-center gap-1.5 rounded border px-2 h-8 cursor-pointer">
+                      <input
+                        type="checkbox" className="accent-primary w-3.5 h-3.5 shrink-0"
+                        checked={r.products.includes(l.productId)} onChange={() => toggle(i, "products", l.productId)}
+                      />
+                      <span className="text-xs">{l.licitName ?? l.product}</span>
+                    </label>
+                  ))}
+                </div>
+                {prods.length === 0 && (
+                  <p className="text-[11px] text-muted-foreground">Nenhum item licitado ativo — a rota pode ficar só por unidades.</p>
+                )}
+              </div>
+            </div>
+          ))}
+          <Button variant="outline" size="sm" onClick={add} className="w-full border-dashed">
+            <Route className="w-3.5 h-3.5" /> Nova rota
+          </Button>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button onClick={save} disabled={busy}>
+            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Salvar rotas"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ─── Impressão: pedido por fornecedor (A4 paisagem, P&B) ────────────────────
 // Layout: cabeçalho institucional com brasão + nº do contrato · matriz
 // produtos × escolas (nomes verticais, todas as escolas do pedido) · grade
@@ -751,6 +964,10 @@ export function ImpressosView() {
 // v0.25: SEM valores em R$ — o pedido é documento de conferência de
 // quantidade; as assinaturas ficam no pé da MESMA folha quando cabem e,
 // quando a matriz é grande demais, ganham folha própria ("folha 2 de 2").
+// v0.27: fornecedor com ROTAS configuradas sai repartido — página padrão
+// (o que não casou rota) + um bloco por rota, cada um com a matriz e as
+// assinaturas das unidades DELA; a numeração "folha X de Y" atravessa o
+// documento inteiro. Sem rotas, o resultado é idêntico ao de sempre.
 function PrintOrder({ orders, filterId }: { orders: OrderData; filterId: string | null }) {
   const list = filterId ? orders.orders.filter((o) => o.supplier.id === filterId) : orders.orders;
   return (
@@ -758,154 +975,138 @@ function PrintOrder({ orders, filterId }: { orders: OrderData; filterId: string 
       {/* o pedido do fornecedor sai em PAISAGEM para comportar todas as escolas */}
       <style>{`@media print { @page { size: A4 landscape; margin: 6mm 6mm; } }`}</style>
       {list.map((o, i) => (
-        <div key={o.supplier.id} className={i > 0 ? "page-break" : ""}>
-          <PrintOrderSheet o={o} week={orders.week} />
-        </div>
+        <PrintOrderDoc key={o.supplier.id} o={o} week={orders.week} docBreak={i > 0} />
       ))}
     </div>
   );
 }
 
-function PrintOrderSheet({ o, week }: { o: OrderData["orders"][number]; week: OrderData["week"] }) {
-  const cols = orderSchools(o);
-  // com todas as escolas na folha, a matriz ganha corpo: >9 produtos ativa o
-  // modo denso (linha menor) para manter o pedido + assinaturas em 1 folha
-  const dense = o.rows.length > 9;
-  // orçamento da folha: 198 úteis − topo − tarja REV − rodapé; os itens que
-  // couberem ficam na folha (medição em mm, vide constantes acima)
-  const budget = PAGE_USABLE_H - SHEET_TOP_H - (o.version > 1 ? BANNER_H : 0) - SHEET_FOOT_H;
-  const pages = splitRowsByBudget(o.rows, (r) => estRowH(r.licitName ?? r.product, dense), budget);
-  const colW = matrixColW(cols.length);
-  const tblW = 35 + 9 + 12 + colW * cols.length;
-  const last = pages.length - 1;
-
-  // v0.25 — a grade de assinatura cabe na MESMA folha da matriz? Estimativa
-  // em milímetros, generosa de propósito: na dúvida, a assinatura sai numa
-  // folha própria em vez de arriscar corte/espreimento no rodapé.
-  const hasSign = cols.length > 0;
-  const signH = signBlockH(cols.length);
-  const lastMatrixH = MATRIX_HEAD_H + pages[last].reduce((s, r) => s + estRowH(r.licitName ?? r.product, dense), 0);
+// layout pré-calculado de um bloco (paginação por orçamento em mm + colunas)
+interface LaidBlock {
+  b: OrderBlock;
+  dense: boolean;
+  pages: OrderRow[][];
+  signOnItemsPage: boolean;
+  sheets: number; // folhas de itens (+1 quando a assinatura ganha folha própria)
+  colW: number;
+  tblW: number;
+}
+function layBlock(o: OrderData["orders"][number], b: OrderBlock): LaidBlock {
+  // com as escolas do bloco na folha, a matriz ganha corpo: >9 produtos ativa
+  // o modo denso (linha menor) para manter o pedido + assinaturas em 1 folha
+  const dense = b.rows.length > 9;
+  // orçamento da folha: 198 úteis − topo − tarjas (REV e/ou ROTA) − rodapé
+  const banners = (o.version > 1 ? 1 : 0) + (b.route ? 1 : 0);
+  const budget = PAGE_USABLE_H - SHEET_TOP_H - BANNER_H * banners - SHEET_FOOT_H;
+  const pages = splitRowsByBudget(b.rows, (r) => estRowH(r.licitName ?? r.product, dense), budget);
+  const hasSign = b.cols.length > 0;
+  const signH = signBlockH(b.cols.length);
+  const lastMatrixH = MATRIX_HEAD_H + pages[pages.length - 1].reduce((s, r) => s + estRowH(r.licitName ?? r.product, dense), 0);
   const signOnItemsPage = hasSign && lastMatrixH + signH <= budget;
-  const totalPages = pages.length + (hasSign && !signOnItemsPage ? 1 : 0);
+  const colW = matrixColW(b.cols.length);
+  const tblW = 35 + 9 + 12 + colW * b.cols.length;
+  return { b, dense, pages, signOnItemsPage, sheets: pages.length + (hasSign && !signOnItemsPage ? 1 : 0), colW, tblW };
+}
 
-  const signBlock = (
-    <>
-      <div className="po-sign-title">Recebimento — a escola assina no ato da entrega</div>
-      <div className="po-sign-grid">
-        {cols.map((c) => (
-          <div className="po-sign-cell" key={c.schoolId}>
-            <div className="po-sign-name" title={c.school}>{shortSchool(c.school, 30)}</div>
-            <div className="po-sign-line"><span className="po-sign-ass" /><span className="po-sign-date" /></div>
-            <div className="po-sign-labels"><span className="l1">Assinatura</span><span className="l2">Data</span></div>
-          </div>
-        ))}
-      </div>
-    </>
-  );
-
+function PrintOrderDoc({ o, week, docBreak }: { o: OrderData["orders"][number]; week: OrderData["week"]; docBreak: boolean }) {
+  const laid = splitOrderBlocks(o).map((b) => layBlock(o, b));
+  const totalPages = laid.reduce((s, l) => s + l.sheets, 0);
+  // folhas do documento em sequência: itens de cada bloco (assinatura no pé
+  // da última quando cabe) + folha própria de assinatura por bloco quando
+  // não couber; a numeração atravessa padrão + rotas
+  const units = laid.flatMap((l) => {
+    const arr = l.pages.map((rows, pi) => ({ l, rows, signOnly: false, showSign: l.signOnItemsPage && pi === l.pages.length - 1 }));
+    if (l.b.cols.length > 0 && !l.signOnItemsPage) arr.push({ l, rows: [], signOnly: true, showSign: true });
+    return arr;
+  });
   return (
     <>
-      {pages.map((pageRows, pi) => (
-        <div key={pi} className={pi > 0 ? "page-break" : ""}>
-          <div className="po-head">
-            <img src="/brasao-lrv.png" alt="" className="po-brasao" />
-            <div>
-              <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
-              <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
+      {units.map((u, ui) => {
+        const { l } = u;
+        const b = l.b;
+        return (
+          <div key={`${b.route?.id ?? "padrao"}-${ui}`} className={ui > 0 || docBreak ? "page-break" : ""}>
+            <div className="po-head">
+              <img src="/brasao-lrv.png" alt="" className="po-brasao" />
+              <div>
+                <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
+                <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
+              </div>
+              <div className="po-right">
+                <div className="po-title">PEDIDO SEMANAL DE INSUMOS</div>
+                <div>{week.label} · entrega {fmtBR(week.delivery)}</div>
+                {totalPages > 1 && <div>folha {ui + 1} de {totalPages}{u.signOnly ? " — assinaturas" : ""}</div>}
+              </div>
             </div>
-            <div className="po-right">
-              <div className="po-title">PEDIDO SEMANAL DE INSUMOS</div>
-              <div>{week.label} · entrega {fmtBR(week.delivery)}</div>
-              {totalPages > 1 && <div>folha {pi + 1} de {totalPages}</div>}
+
+            <div className="po-suprow">
+              <div><span className="po-sup-name">{o.supplier.name}</span>{o.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
+              {o.supplier.phone && <div>Fone: {o.supplier.phone}</div>}
+              <div style={{ marginLeft: "auto" }}>
+                <span className="po-contract">Contrato nº {o.supplier.contractNumber || "____________"}</span>
+              </div>
             </div>
-          </div>
+            {b.route && <div className="po-rev">ROTA: {b.route.name.toUpperCase()}</div>}
+            {o.version > 1 && <div className="po-rev">*** REV {o.version} — SUBSTITUI A VERSÃO ANTERIOR ***</div>}
 
-          <div className="po-suprow">
-            <div><span className="po-sup-name">{o.supplier.name}</span>{o.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
-            {o.supplier.phone && <div>Fone: {o.supplier.phone}</div>}
-            <div style={{ marginLeft: "auto" }}>
-              <span className="po-contract">Contrato nº {o.supplier.contractNumber || "____________"}</span>
-            </div>
-          </div>
-          {o.version > 1 && <div className="po-rev">*** REV {o.version} — SUBSTITUI A VERSÃO ANTERIOR ***</div>}
+            {!u.signOnly && (
+              <table className={cn("po-matrix", l.dense && "dense")} style={{ width: `${l.tblW}mm` }}>
+                <colgroup>
+                  <col style={{ width: "35mm" }} />
+                  <col style={{ width: "9mm" }} />
+                  {b.cols.map((c) => <col key={c.schoolId} style={{ width: `${l.colW}mm` }} />)}
+                  <col style={{ width: "12mm" }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th className="po-th-left">Produto</th>
+                    <th style={{ textAlign: "center" }}>un.</th>
+                    {b.cols.map((c) => (
+                      <th key={c.schoolId} className="po-vname" title={c.school}>{shortSchool(c.school, 34)}</th>
+                    ))}
+                    <th style={{ textAlign: "right" }}>TOTAL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {u.rows.map((r) => (
+                    <tr key={r.productId}>
+                      <td className="po-td-left">{r.licitName ?? r.product}</td>
+                      <td style={{ textAlign: "center" }}>{r.unit}</td>
+                      {b.cols.map((c) => {
+                        const q = qtyOf(r, c.schoolId);
+                        return <td key={c.schoolId} style={{ textAlign: "center" }}>{q > 0 ? fmtQty(q) : ""}</td>;
+                      })}
+                      <td className="po-col-total">{fmtQty(r.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
 
-          <table className={cn("po-matrix", dense && "dense")} style={{ width: `${tblW}mm` }}>
-            <colgroup>
-              <col style={{ width: "35mm" }} />
-              <col style={{ width: "9mm" }} />
-              {cols.map((c) => <col key={c.schoolId} style={{ width: `${colW}mm` }} />)}
-              <col style={{ width: "12mm" }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th className="po-th-left">Produto</th>
-                <th style={{ textAlign: "center" }}>un.</th>
-                {cols.map((c) => (
-                  <th key={c.schoolId} className="po-vname" title={c.school}>{shortSchool(c.school, 34)}</th>
-                ))}
-                <th style={{ textAlign: "right" }}>TOTAL</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pageRows.map((r) => (
-                <tr key={r.productId}>
-                  <td className="po-td-left">{r.licitName ?? r.product}</td>
-                  <td style={{ textAlign: "center" }}>{r.unit}</td>
-                  {cols.map((c) => {
-                    const q = qtyOf(r, c.schoolId);
-                    return <td key={c.schoolId} style={{ textAlign: "center" }}>{q > 0 ? fmtQty(q) : ""}</td>;
-                  })}
-                  <td className="po-col-total">{fmtQty(r.total)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            {/* assinaturas no pé da folha quando cabem; quando a matriz é
+                grande demais, a folha própria logo abaixo assume */}
+            {u.showSign && (
+              <>
+                <div className="po-sign-title">Recebimento — a escola assina no ato da entrega</div>
+                <div className="po-sign-grid">
+                  {b.cols.map((c) => (
+                    <div className="po-sign-cell" key={c.schoolId}>
+                      <div className="po-sign-name" title={c.school}>{shortSchool(c.school, 30)}</div>
+                      <div className="po-sign-line"><span className="po-sign-ass" /><span className="po-sign-date" /></div>
+                      <div className="po-sign-labels"><span className="l1">Assinatura</span><span className="l2">Data</span></div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
 
-          {/* v0.25 — assinaturas no pé da folha quando cabem; quando a
-              matriz é grande demais, a folha própria lá embaixo assume */}
-          {pi === last && signOnItemsPage && signBlock}
-
-          <div className="page-foot">
-            <span>Entrega direta na escola — conferir com a merendeira na chegada</span>
-            <span>Documento gerado em {new Date().toLocaleString("pt-BR")} · Prefeitura de Lucas do Rio Verde · MT</span>
-          </div>
-        </div>
-      ))}
-
-      {/* v0.25 — a assinatura não coube na folha dos itens: folha própria,
-          com o MESMO cabeçalho (a escola vê de que pedido está assinando) */}
-      {hasSign && !signOnItemsPage && (
-        <div className="page-break">
-          <div className="po-head">
-            <img src="/brasao-lrv.png" alt="" className="po-brasao" />
-            <div>
-              <div className="po-pref">PREFEITURA MUNICIPAL DE LUCAS DO RIO VERDE</div>
-              <div className="po-secret">Secretaria Municipal de Educação · Alimentação Escolar — MT</div>
-            </div>
-            <div className="po-right">
-              <div className="po-title">PEDIDO SEMANAL DE INSUMOS</div>
-              <div>{week.label} · entrega {fmtBR(week.delivery)}</div>
-              <div>folha {totalPages} de {totalPages} — assinaturas</div>
-            </div>
-          </div>
-
-          <div className="po-suprow">
-            <div><span className="po-sup-name">{o.supplier.name}</span>{o.supplier.isAF ? " · AGRICULTURA FAMILIAR" : ""}</div>
-            {o.supplier.phone && <div>Fone: {o.supplier.phone}</div>}
-            <div style={{ marginLeft: "auto" }}>
-              <span className="po-contract">Contrato nº {o.supplier.contractNumber || "____________"}</span>
+            <div className="page-foot">
+              <span>Entrega direta na escola — conferir com a merendeira na chegada</span>
+              <span>Documento gerado em {new Date().toLocaleString("pt-BR")} · Prefeitura de Lucas do Rio Verde · MT</span>
             </div>
           </div>
-          {o.version > 1 && <div className="po-rev">*** REV {o.version} — SUBSTITUI A VERSÃO ANTERIOR ***</div>}
-
-          {signBlock}
-
-          <div className="page-foot">
-            <span>Entrega direta na escola — conferir com a merendeira na chegada</span>
-            <span>Documento gerado em {new Date().toLocaleString("pt-BR")} · Prefeitura de Lucas do Rio Verde · MT</span>
-          </div>
-        </div>
-      )}
+        );
+      })}
     </>
   );
 }

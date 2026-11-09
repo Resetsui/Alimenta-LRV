@@ -129,6 +129,15 @@ model Supplier {
   contractNumber String? // nº do contrato/pregão/ata — impresso no cabeçalho do pedido
   active Boolean @default(true)
 
+  // v0.27 — rotas de impressão do pedido (ferramenta da aba Impressos):
+  // [{ id, name, schools: [schoolId], products: [productId] }] — lista vazia
+  // em schools/products = TODOS. Cada rota casada vira um bloco próprio no
+  // impresso (página própria dentro do MESMO documento); o par produto ×
+  // escola vai para a PRIMEIRA rota que casar e o que não casa fica na
+  // página padrão, como sempre saiu. Configuração de PAPEL: nunca mexe em
+  // pedido, estoque ou sincronização.
+  routes Json?
+
   licitations Licitation[]
   fits        Fit[]
   orders      SupplierOrder[]
