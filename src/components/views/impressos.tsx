@@ -17,9 +17,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2,
+  Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2, Send,
 } from "lucide-react";
 
+// v0.28 — bandeja do contratos: os pedidos perecíveis da semana ENVIADA
+// podem ir, daqui, para a bandeja do sistema de contratos — lá o empenho de
+// cada item é proposto (chamada pública, FNDE, zerar dotação) e só a
+// confirmação do auxiliar debita o saldo. Chip discreto mostra a situação.
 // v0.27 — rota de impressão de um fornecedor (ferramenta "Rotas" da aba
 // Impressos): escolas e produtos marcados; lista VAZIA = todos. O par
 // produto × escola do pedido vai para a PRIMEIRA rota que casar.
@@ -267,6 +271,41 @@ export function ImpressosView() {
   };
   useEffect(() => { load(); }, [activeWeekId]);
 
+  // v0.28 — bandeja do contratos: chip de situação da semana + envio (admin).
+  // A tabela da ponte pode não existir ainda (SQL do Supabase pendente) — o
+  // chip só fica vazio, nunca estoura erro na tela.
+  const [bandejaChip, setBandejaChip] = useState("");
+  const loadBandejaChip = (weekId: string) => {
+    if (!weekId) { setBandejaChip(""); return; }
+    api<{ counts: { pendentes: number; confirmados: number; rejeitados: number } }>(`/api/bandeja?weekId=${weekId}`)
+      .then((r) => {
+        const c = r.counts;
+        const parts: string[] = [];
+        if (c.pendentes) parts.push(`${c.pendentes} na bandeja do contratos`);
+        if (c.confirmados) parts.push(`${c.confirmados} confirmado${c.confirmados > 1 ? "s" : ""} lá`);
+        if (c.rejeitados) parts.push(`${c.rejeitados} recusado${c.rejeitados > 1 ? "s" : ""} lá`);
+        setBandejaChip(parts.join(" · "));
+      })
+      .catch(() => setBandejaChip(""));
+  };
+  useEffect(() => { if (activeWeekId) loadBandejaChip(activeWeekId); else setBandejaChip(""); }, [activeWeekId]);
+
+  const enviarBandeja = async () => {
+    if (!activeWeekId) return;
+    setBusy("bandeja");
+    try {
+      const r = await api<{ semana: string; entrega: string | null; enviados: { fornecedor: string; itens: number; total: number; situacao: string }[] }>(
+        "/api/bandeja", { method: "POST", body: JSON.stringify({ weekId: activeWeekId }) },
+      );
+      toast.success(`Bandeja atualizada — ${r.semana}${r.entrega ? ` · entrega ${r.entrega}` : ""}`);
+      for (const e of r.enviados) {
+        if (e.itens > 0) toast.success(`${e.fornecedor}: ${e.situacao} — ${e.itens} item${e.itens > 1 ? "s" : ""}, ${fmtMoney(e.total)} estimado`);
+        else toast.info(`${e.fornecedor}: ${e.situacao}`);
+      }
+      loadBandejaChip(activeWeekId);
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
+  };
+
   const doPrint = (mode: PrintMode) => {
     setPrintMode(mode);
     setTimeout(() => { window.print(); }, 120);
@@ -440,6 +479,14 @@ export function ImpressosView() {
                 <Button size="sm" variant="outline" onClick={() => doPrint({ kind: "orders-all" })}>
                   <Printer className="w-3.5 h-3.5" /> Imprimir todos ({orders.orders.length})
                 </Button>
+              </div>
+            )}
+            {me?.role === "ADMIN" && orders.week.status === "ENVIADA" && orders.orders.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" disabled={busy === "bandeja"} onClick={enviarBandeja}>
+                  <Send className="w-3.5 h-3.5" /> {busy === "bandeja" ? "Enviando…" : "Enviar à bandeja do Contratos"}
+                </Button>
+                {bandejaChip && <span className="text-xs text-muted-foreground">{bandejaChip}</span>}
               </div>
             )}
             {orders.orders.map((o) => {

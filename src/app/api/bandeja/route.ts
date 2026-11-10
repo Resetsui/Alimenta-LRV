@@ -1,0 +1,236 @@
+import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { requireSession, isAdmin } from "@/lib/auth";
+import { sign } from "@/lib/audit";
+import { WEEK_LABEL, fmtBR } from "@/lib/calendar";
+
+// /api/bandeja — v0.28: envia os pedidos PERECÍVEIS da semana (distribuição
+// fechada, ENVIADA) para a "bandeja" do sistema de contratos, que propõe os
+// empenhos e espera a confirmação do auxiliar. Antes disso o auxiliar digitava
+// tudo no Betha primeiro (que escolhe empenho mal) e importava o SF por IA no
+// contratos — o fluxo agora nasce no controle e o Betha vira o último passo.
+//
+// POR QUE ESCRITA DIRETA NO public AQUI (única exceção do invariante
+// "contratos é lido, nunca escrito"): a tabela public.bandeja_pedidos é uma
+// PONTE projetada para isso — o papel controle_app só tem INSERT/UPDATE/SELECT
+// NELA (SQL do scripts/bandeja-pedidos.sql). Nenhuma tabela de negócio do
+// contratos é tocada; o débito de saldo continua acontecendo SOMENTE lá, na
+// confirmação humana, pela transação própria do POST /orders deles.
+//
+// O que vai: para cada fornecedor da MAIOR versão dos pedidos da semana
+// (mesma regra do impresso), os itens de produto NÃO estocável (perecível =
+// entrega direta às escolas — pedidos extras do CD são estocáveis e ficam
+// fora por natureza). O contratos casa fornecedor→contrato e produto→item
+// licitado pelo MESMO casamento do sync-saldos (norm + licitName).
+//
+// O que NÃO vai: preço é estimativa — lá quem manda é o preço do empenho
+// (fonte da verdade); divergência aparece na bandeja como alerta.
+//
+// Idempotência: chave weekId:supplierId:versão. Re-envio sobrescreve só
+// PENDENTE; se essa versão já foi CONFIRMADA lá, é ignorada; se saiu REV
+// nova, as versões antigas pendentes viram SUPERADO e a bandeja avisa que
+// existe pedido confirmado anterior.
+//
+// ROTAS:
+//   GET  ?weekId= — chip de status do impressos (contagens por situação)
+//   POST {weekId} — envia (admin; semana precisa estar ENVIADA)
+const NO_STORE = { "Cache-Control": "no-store" };
+
+interface BandejaItem {
+  licitName: string; // nome cru que casa no contratos (licitName ou nome do produto)
+  productName: string;
+  unit: string;
+  quantity: number;
+  estimatedPrice: number;
+}
+
+// leitura tolerante da tabela: antes do SQL rodar no Supabase a tabela não
+// existe — o chip do impressos mostra nada em vez de estourar erro
+async function bandejaRows(weekId: string): Promise<{ semana: string; version: number; status: string; total: number; reason: string | null }[]> {
+  try {
+    return await db.$queryRaw<{ semana: string; version: number; status: string; total: number; reason: string | null }[]>`
+      SELECT supplier_name AS semana, version, status, estimated_total AS total, reject_reason AS reason
+      FROM public.bandeja_pedidos
+      WHERE week_id = ${weekId}
+    `;
+  } catch {
+    return [];
+  }
+}
+
+export async function GET(req: Request) {
+  const me = await requireSession();
+  if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401, headers: NO_STORE });
+  const weekId = new URL(req.url).searchParams.get("weekId") ?? "";
+  if (!weekId) return NextResponse.json({ counts: { pendentes: 0, confirmados: 0, rejeitados: 0 }, suppliers: [] }, { headers: NO_STORE });
+
+  const rows = await bandejaRows(weekId);
+  // por fornecedor vale a linha da MAIOR versão (uma REV nova fala por ele)
+  const latest = new Map<string, { status: string; version: number }>();
+  for (const r of rows) {
+    const cur = latest.get(r.semana);
+    if (!cur || r.version > cur.version) latest.set(r.semana, { status: r.status, version: r.version });
+  }
+  let pendentes = 0, confirmados = 0, rejeitados = 0;
+  for (const s of latest.values()) {
+    if (s.status === "PENDENTE") pendentes++;
+    else if (s.status === "CONFIRMADO") confirmados++;
+    else if (s.status === "REJEITADO") rejeitados++;
+  }
+  return NextResponse.json({ counts: { pendentes, confirmados, rejeitados }, suppliers: [...latest.entries()] }, { headers: NO_STORE });
+}
+
+export async function POST(req: Request) {
+  const me = await requireSession();
+  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403, headers: NO_STORE });
+
+  let body: { weekId?: string };
+  try { body = await req.json(); } catch { return NextResponse.json({ error: "Corpo inválido" }, { status: 400, headers: NO_STORE }); }
+  const weekId = body.weekId ?? "";
+  if (!weekId) return NextResponse.json({ error: "weekId é obrigatório" }, { status: 400, headers: NO_STORE });
+
+  const week = await db.week.findUnique({ where: { id: weekId } });
+  if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404, headers: NO_STORE });
+  // o envio nasce do ESTADO CONGELADO da distribuição — reaberta, nada de enviar
+  // (reabrir + redistribuir = REV = re-enviar depois, a chave cuida de substituir)
+  if (week.status !== "ENVIADA") {
+    return NextResponse.json(
+      { error: "Só envio pedidos de semana ENVIADA — distribua a semana primeiro." },
+      { status: 422, headers: NO_STORE },
+    );
+  }
+
+  // mesma base do impresso: pedidos semanais, MAIOR versão por fornecedor
+  const orders = await db.supplierOrder.findMany({
+    where: { weekId, isExtra: false },
+    include: { supplier: true },
+    orderBy: { version: "asc" },
+  });
+  if (orders.length === 0) {
+    return NextResponse.json({ error: "Esta semana não tem pedidos gerados — distribua a semana primeiro." }, { status: 422, headers: NO_STORE });
+  }
+  const currentBySupplier = new Map<string, typeof orders[number]>();
+  for (const o of orders) {
+    const cur = currentBySupplier.get(o.supplierId);
+    if (!cur || o.version > cur.version) currentBySupplier.set(o.supplierId, o);
+  }
+  const currentOrders = [...currentBySupplier.values()];
+
+  const items = await db.supplierOrderItem.findMany({
+    where: { orderId: { in: currentOrders.map((o) => o.id) } },
+  });
+  const itemsByOrder = new Map<string, typeof items>();
+  for (const i of items) {
+    const arr = itemsByOrder.get(i.orderId) ?? [];
+    arr.push(i);
+    itemsByOrder.set(i.orderId, arr);
+  }
+  const [products, licits] = await Promise.all([
+    db.product.findMany({ where: { id: { in: [...new Set(items.map((i) => i.productId))] } } }),
+    db.licitation.findMany({
+      where: { productId: { in: [...new Set(items.map((i) => i.productId))] }, active: true },
+      select: { supplierId: true, productId: true, licitName: true, price: true },
+    }),
+  ]);
+  const prodById = new Map(products.map((p) => [p.id, p]));
+  const licitBy = new Map(licits.map((l) => [`${l.supplierId}|${l.productId}`, l]));
+
+  const label = WEEK_LABEL(new Date(week.startDate));
+  const delivery = week.deliveryDate ? new Date(week.deliveryDate) : null;
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+
+  let estocaveisIgnorados = 0;
+  const enviados: { fornecedor: string; itens: number; total: number; situacao: string }[] = [];
+  const pendentes: { chave: string; supplierId: string; supplierName: string; version: number; payload: BandejaItem[]; total: number }[] = [];
+
+  for (const o of currentOrders) {
+    const byProduct = new Map<string, number>();
+    for (const i of itemsByOrder.get(o.id) ?? []) {
+      byProduct.set(i.productId, (byProduct.get(i.productId) ?? 0) + i.quantity);
+    }
+    const payload: BandejaItem[] = [];
+    let total = 0;
+    for (const [pid, qty] of [...byProduct.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const p = prodById.get(pid);
+      // só perecíveis: estocável é compra direta/CD e não sai para a bandeja
+      if (!p || p.isStockable || !p.active) { estocaveisIgnorados += 1; continue; }
+      const licit = licitBy.get(`${o.supplierId}|${pid}`);
+      const price = licit?.price ?? 0;
+      payload.push({
+        licitName: licit?.licitName ?? p.name,
+        productName: p.name,
+        unit: p.unit || "un",
+        quantity: r2(qty),
+        estimatedPrice: r2(price),
+      });
+      total += price * qty;
+    }
+    if (payload.length === 0) {
+      enviados.push({ fornecedor: o.supplier.name, itens: 0, total: 0, situacao: "nada a enviar — só produtos estocáveis (não perecíveis)" });
+      continue;
+    }
+    pendentes.push({
+      chave: `${weekId}:${o.supplierId}:${o.version}`,
+      supplierId: o.supplierId, supplierName: o.supplier.name,
+      version: o.version, payload, total: r2(total),
+    });
+  }
+
+  for (const p of pendentes) {
+    // essa versão já virou pedido lá? então esta corrida é re-envio velho — não mexe
+    const existing = await db.$queryRaw<{ status: string }[]>`
+      SELECT status FROM public.bandeja_pedidos WHERE chave_externa = ${p.chave}
+    `.catch(() => [] as { status: string }[]);
+    const cur = existing[0];
+    if (cur && (cur.status === "CONFIRMADO" || cur.status === "REJEITADO")) {
+      enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} já ${cur.status === "CONFIRMADO" ? "confirmada" : "recusada"} lá — nada alterado` });
+      continue;
+    }
+    if (cur && cur.status === "PENDENTE") {
+      await db.$executeRaw`
+        UPDATE public.bandeja_pedidos
+        SET supplier_name = ${p.supplierName}, week_label = ${label}, semana_referencia = ${label},
+            delivery_date = ${delivery ? delivery.toISOString().slice(0, 10) : null}::date,
+            items = ${JSON.stringify(p.payload)}::jsonb, estimated_total = ${p.total},
+            updated_at = now()
+        WHERE chave_externa = ${p.chave} AND status = 'PENDENTE'
+      `;
+    } else {
+      await db.$executeRaw`
+        INSERT INTO public.bandeja_pedidos
+          (chave_externa, week_id, supplier_id, supplier_name, week_label, semana_referencia,
+           delivery_date, version, items, estimated_total, status)
+        VALUES (${p.chave}, ${weekId}, ${p.supplierId}, ${p.supplierName}, ${label}, ${label},
+                ${delivery ? delivery.toISOString().slice(0, 10) : null}::date,
+                ${p.version}, ${JSON.stringify(p.payload)}::jsonb, ${p.total}, 'PENDENTE')
+        ON CONFLICT (chave_externa) DO UPDATE SET
+          supplier_name = EXCLUDED.supplier_name, week_label = EXCLUDED.week_label,
+          semana_referencia = EXCLUDED.semana_referencia, delivery_date = EXCLUDED.delivery_date,
+          items = EXCLUDED.items, estimated_total = EXCLUDED.estimated_total, updated_at = now()
+        WHERE public.bandeja_pedidos.status IN ('PENDENTE', 'SUPERADO')
+      `;
+    }
+    // versões antigas pendentes do mesmo fornecedor/semana saem de cena (a
+    // bandeja mostra a atual; confirmadas ficam como histórico)
+    await db.$executeRaw`
+      UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
+      WHERE week_id = ${weekId} AND supplier_id = ${p.supplierId}
+        AND status = 'PENDENTE' AND chave_externa <> ${p.chave}
+    `;
+    enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} na bandeja${cur?.status === "SUPERADO" ? " (reativada)" : ""}` });
+  }
+
+  await sign({
+    userId: me.id, userName: me.name, action: "SEND_BANDEJA", entity: "bandeja",
+    detail: {
+      semana: label, entrega: delivery ? fmtBR(delivery) : null,
+      fornecedores: pendentes.length, itens: pendentes.reduce((s, p) => s + p.payload.length, 0),
+      estocaveisIgnorados,
+    },
+  });
+
+  return NextResponse.json({
+    ok: true, semana: label, entrega: delivery ? fmtBR(delivery) : null,
+    enviados, estocaveisIgnorados,
+  }, { headers: NO_STORE });
+}
