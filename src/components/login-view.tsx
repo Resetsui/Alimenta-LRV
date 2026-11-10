@@ -1,15 +1,20 @@
 "use client";
 
+// v0.29 — login repaginado: foco no essencial (email, senha, entrar), sem
+// contas de demonstração (não existem mais) e sem texto de venda no painel
+// lateral. Mostrar/ocultar senha incluído.
+
 import { useState, useEffect } from "react";
 import { signIn } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Leaf, LoaderCircle, AlertCircle, Info } from "lucide-react";
+import { Leaf, LoaderCircle, AlertCircle, Info, Eye, EyeOff } from "lucide-react";
 
 export function LoginView() {
   const [email, setEmail] = useState("");
   const [pass, setPass] = useState("");
+  const [showPass, setShowPass] = useState(false);
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
@@ -18,7 +23,7 @@ export function LoginView() {
   // o app volta para cá com ?sessao=expirada — explica em vez de só “sumir”
   useEffect(() => {
     if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("sessao") === "expirada") {
-      setInfo("Sua sessão terminou (ou a conta foi desativada). Entre novamente.");
+      setInfo("Sua sessão terminou. Entre novamente.");
     }
   }, []);
 
@@ -33,8 +38,11 @@ export function LoginView() {
 
   return (
     <div className="min-h-screen grid lg:grid-cols-2">
-      <div className="hidden lg:flex flex-col justify-between p-10 bg-primary text-primary-foreground">
-        <div className="flex items-center gap-3">
+      {/* painel institucional */}
+      <div className="hidden lg:flex relative overflow-hidden flex-col justify-between p-10 bg-primary text-primary-foreground">
+        <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-white/10 blur-2xl" />
+        <div className="absolute -bottom-32 -left-20 w-80 h-80 rounded-full bg-black/10 blur-2xl" />
+        <div className="relative flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-white/10 grid place-items-center">
             <Leaf className="w-5 h-5" />
           </div>
@@ -43,22 +51,21 @@ export function LoginView() {
             <div className="text-xs opacity-80">Prefeitura de Lucas do Rio Verde · MT</div>
           </div>
         </div>
-        <div>
+        <div className="relative">
           <h1 className="text-3xl font-bold leading-tight">
             O controle de pedidos<br />da alimentação escolar
           </h1>
-          <p className="mt-3 opacity-90 max-w-md leading-relaxed">
-            Uma digitação só. A semana como centro de tudo: lançamento fluido,
-            distribuição com rodízio entre fornecedores, guias prontas para imprimir
-            e estoque que nunca mente.
+          <p className="mt-3 opacity-80">
+            Da digitação da semana até a entrega na escola — um fluxo só.
           </p>
         </div>
-        <div className="text-xs opacity-70">Alimentação Escolar — Coordenação</div>
+        <div className="relative text-xs opacity-70">Alimentação Escolar — Coordenação</div>
       </div>
 
+      {/* formulário */}
       <div className="flex items-center justify-center p-6">
-        <form onSubmit={submit} className="w-full max-w-sm space-y-5">
-          <div className="lg:hidden flex items-center gap-3 mb-2">
+        <div className="w-full max-w-sm rounded-2xl border bg-card shadow-sm p-8 space-y-6">
+          <div className="lg:hidden flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-primary grid place-items-center text-primary-foreground">
               <Leaf className="w-5 h-5" />
             </div>
@@ -68,10 +75,7 @@ export function LoginView() {
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <h2 className="text-xl font-semibold tracking-tight">Entrar</h2>
-            <p className="text-sm text-muted-foreground">Use as credenciais criadas pelo administrador.</p>
-          </div>
+          <h2 className="text-xl font-semibold tracking-tight">Entrar</h2>
 
           {info && (
             <div className="flex items-start gap-2 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 text-sky-800 dark:text-sky-300 text-sm px-3 py-2">
@@ -84,38 +88,40 @@ export function LoginView() {
             </div>
           )}
 
-          <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email" type="email" required autoComplete="username"
-              value={email} onChange={(e) => setEmail(e.target.value)}
-              placeholder="voce@lrv.mt.gov.br" className="h-11"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="pass">Senha</Label>
-            <Input
-              id="pass" type="password" required autoComplete="current-password"
-              value={pass} onChange={(e) => setPass(e.target.value)}
-              placeholder="••••••••" className="h-11"
-            />
-          </div>
+          <form onSubmit={submit} className="space-y-5">
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email" type="email" required autoComplete="username"
+                value={email} onChange={(e) => setEmail(e.target.value)}
+                placeholder="voce@lrv.mt.gov.br" className="h-11"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="pass">Senha</Label>
+              <div className="relative">
+                <Input
+                  id="pass" type={showPass ? "text" : "password"} required autoComplete="current-password"
+                  value={pass} onChange={(e) => setPass(e.target.value)}
+                  placeholder="••••••••" className="h-11 pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 grid place-items-center rounded-md text-muted-foreground hover:text-foreground transition-colors"
+                  tabIndex={-1}
+                  aria-label={showPass ? "Ocultar senha" : "Mostrar senha"}
+                >
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
 
-          <Button type="submit" disabled={loading} className="w-full h-11 text-base font-semibold">
-            {loading ? <LoaderCircle className="w-5 h-5 animate-spin" /> : "Entrar"}
-          </Button>
-
-          <details className="text-xs text-muted-foreground border rounded-lg px-3 py-2.5">
-            <summary className="cursor-pointer select-none font-medium">
-              Contas de demonstração (seed v0.1)
-            </summary>
-            <ul className="mt-2 space-y-1 leading-relaxed">
-              <li><span className="font-mono">admin@lrv.mt.gov.br</span> · <span className="font-mono">Admin@2026</span> (adm)</li>
-              <li><span className="font-mono">nutri1@lrv.mt.gov.br</span> · <span className="font-mono">Nutri@2026</span> (nutrição)</li>
-              <li><span className="font-mono">cd@lrv.mt.gov.br</span> · <span className="font-mono">Cd@2026</span> (estoquista)</li>
-            </ul>
-          </details>
-        </form>
+            <Button type="submit" disabled={loading} className="w-full h-11 text-base font-semibold">
+              {loading ? <LoaderCircle className="w-5 h-5 animate-spin" /> : "Entrar"}
+            </Button>
+          </form>
+        </div>
       </div>
     </div>
   );

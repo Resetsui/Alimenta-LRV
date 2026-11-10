@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { useApp, api, fmtBR, dateOnly, type ViewKey, type Me } from "@/store/app-store";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
@@ -56,6 +57,9 @@ export function MainApp() {
   const [online, setOnline] = useState<OnlineUser[]>([]);
   const [dark, setDark] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  // v0.29 — seletor de semana virou Popover Radix: fecha ao clicar fora / Esc,
+  // abre por portal (por cima das colunas sticky z-30 do lançamento) e anima.
+  const [weekOpen, setWeekOpen] = useState(false);
   const [yearOpts, setYearOpts] = useState<number[]>([]);
   const [selYear, setSelYear] = useState(new Date().getFullYear());
   const [loadingWeeks, setLoadingWeeks] = useState(true);
@@ -232,77 +236,81 @@ export function MainApp() {
           {/* seletor global de semana — week-centric */}
           <div className="flex items-center gap-2 min-w-0">
             <CalendarDays className="w-4.5 h-4.5 w-[18px] h-[18px] text-muted-foreground shrink-0" />
-            <div className="relative">
-              <button
-                onClick={() => document.getElementById("week-dd")?.toggleAttribute("open")}
-                className="flex items-center gap-2 h-9 pl-3 pr-2 rounded-lg border bg-background hover:bg-accent/60 transition-colors text-sm font-semibold"
-              >
-                <span className="truncate max-w-[9rem] sm:max-w-[14rem]">{weekLabel || "Escolher semana"}</span>
-                {activeWeek && (
-                  <span className={cn(
-                    "hidden sm:inline text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide",
-                    activeWeek.status === "ABERTA" && "bg-amber-500/15 text-amber-700 dark:text-amber-400",
-                    activeWeek.status === "FECHADA" && "bg-primary/15 text-primary",
-                    activeWeek.status === "ENVIADA" && "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
-                  )}>
-                    {activeWeek.status === "ABERTA" ? "aberta" : activeWeek.status === "FECHADA" ? "fechada" : "enviada"}
-                  </span>
-                )}
-                <ChevronDown className="w-4 h-4 text-muted-foreground" />
-              </button>
-              <details id="week-dd" className="absolute top-11 left-0 z-30">
-                <summary className="hidden" />
-                <div className="w-80 max-h-[420px] overflow-y-auto thin-scroll rounded-xl border bg-popover shadow-lg p-1.5">
-                  <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
-                    <span className="text-muted-foreground">Ano</span>
-                    {yearOpts.map((y) => (
-                      <button
-                        key={y}
-                        onClick={() => setSelYear(y)}
-                        className={cn(
-                          "px-2 py-0.5 rounded font-semibold",
-                          y === selYear ? "bg-primary text-primary-foreground" : "hover:bg-accent"
-                        )}
-                      >{y}</button>
-                    ))}
-                  </div>
-                  {loadingWeeks && <div className="p-4 text-sm text-muted-foreground">carregando…</div>}
-                  {!loadingWeeks && weeks.length === 0 && (
-                    <div className="p-4 text-sm text-muted-foreground">Nenhuma semana — gere o calendário em Cadastros.</div>
+            <Popover open={weekOpen} onOpenChange={setWeekOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  title="Trocar a semana de trabalho"
+                  className="flex items-center gap-2 h-9 pl-3 pr-2 rounded-lg border bg-background hover:bg-accent/60 transition-colors text-sm font-semibold data-[state=open]:bg-accent/60"
+                >
+                  <span className="truncate max-w-[9rem] sm:max-w-[14rem]">{weekLabel || "Escolher semana"}</span>
+                  {activeWeek && (
+                    <span className={cn(
+                      "hidden sm:inline text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide",
+                      activeWeek.status === "ABERTA" && "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+                      activeWeek.status === "FECHADA" && "bg-primary/15 text-primary",
+                      activeWeek.status === "ENVIADA" && "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
+                    )}>
+                      {activeWeek.status === "ABERTA" ? "aberta" : activeWeek.status === "FECHADA" ? "fechada" : "enviada"}
+                    </span>
                   )}
-                  {weeks.map((w) => {
-                    const selected = w.id === activeWeekId;
-                    const late = w.status === "ABERTA" && new Date(w.closeDue) < new Date();
-                    return (
-                      <button
-                        key={w.id}
-                        onClick={() => { setWeek(w.id, w.label); document.getElementById("week-dd")?.removeAttribute("open"); }}
-                        className={cn(
-                          "w-full flex items-center gap-2 px-2.5 h-10 rounded-lg text-sm",
-                          selected ? "bg-primary/10 text-primary font-semibold" : "hover:bg-accent"
-                        )}
-                      >
-                        <span className="flex-1 text-left">{w.label}</span>
-                        {late && <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />}
-                        <span className={cn(
-                          "text-[10px] px-1.5 py-0.5 rounded font-bold uppercase",
-                          w.status === "ABERTA" ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" :
-                          w.status === "FECHADA" ? "bg-primary/15 text-primary" : "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400"
-                        )}>
-                          {w.status === "ABERTA" ? "aberta" : w.status === "FECHADA" ? "fechada" : "enviada"}
-                        </span>
-                        {selected && <Check className="w-4 h-4" />}
-                      </button>
-                    );
-                  })}
+                  <ChevronDown className={cn("w-4 h-4 text-muted-foreground transition-transform", weekOpen && "rotate-180")} />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                sideOffset={6}
+                onOpenAutoFocus={(e) => e.preventDefault()}
+                className="w-80 max-h-[420px] overflow-y-auto thin-scroll rounded-xl p-1.5"
+              >
+                <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
+                  <span className="text-muted-foreground">Ano</span>
+                  {yearOpts.map((y) => (
+                    <button
+                      key={y}
+                      onClick={() => setSelYear(y)}
+                      className={cn(
+                        "px-2 py-0.5 rounded font-semibold",
+                        y === selYear ? "bg-primary text-primary-foreground" : "hover:bg-accent"
+                      )}
+                    >{y}</button>
+                  ))}
                 </div>
-              </details>
-            </div>
+                {loadingWeeks && <div className="p-4 text-sm text-muted-foreground">carregando…</div>}
+                {!loadingWeeks && weeks.length === 0 && (
+                  <div className="p-4 text-sm text-muted-foreground">Nenhuma semana — gere o calendário em Cadastros.</div>
+                )}
+                {weeks.map((w) => {
+                  const selected = w.id === activeWeekId;
+                  const late = w.status === "ABERTA" && new Date(w.closeDue) < new Date();
+                  return (
+                    <button
+                      key={w.id}
+                      onClick={() => { setWeek(w.id, w.label); setWeekOpen(false); }}
+                      className={cn(
+                        "w-full flex items-center gap-2 px-2.5 h-10 rounded-lg text-sm",
+                        selected ? "bg-primary/10 text-primary font-semibold" : "hover:bg-accent"
+                      )}
+                    >
+                      <span className="flex-1 text-left">{w.label}</span>
+                      {late && <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />}
+                      <span className={cn(
+                        "text-[10px] px-1.5 py-0.5 rounded font-bold uppercase",
+                        w.status === "ABERTA" ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" :
+                        w.status === "FECHADA" ? "bg-primary/15 text-primary" : "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400"
+                      )}>
+                        {w.status === "ABERTA" ? "aberta" : w.status === "FECHADA" ? "fechada" : "enviada"}
+                      </span>
+                      {selected && <Check className="w-4 h-4" />}
+                    </button>
+                  );
+                })}
+              </PopoverContent>
+            </Popover>
             {activeWeek && (
               <div className="hidden xl:flex items-center gap-2 text-xs text-muted-foreground pl-1">
                 <span>fecha {fmtBR(activeWeek.closeDue)} 15h</span>
-                <span className="text-border">|</span>
-                <span>despacho {activeWeek.deliveryDate ? "" : ""}{activeWeek.label.replace("Semana ", "sem. ")}</span>
+                <span className="text-border">·</span>
+                <span>entrega {activeWeek.deliveryDate ? fmtBR(activeWeek.deliveryDate) : "a definir"}</span>
               </div>
             )}
           </div>
