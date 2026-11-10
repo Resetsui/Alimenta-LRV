@@ -189,6 +189,15 @@ export async function applyPlan(
 
     // re-distribuição limpa o anterior (a semana ainda não despachou — garantido acima)
     await tx.fit.deleteMany({ where: { weekId } });
+    // v0.29 — limpa TAMBÉM os pedidos semanais anteriores (e os itens deles).
+    // Antes: mantinha os antigos e criava uma "REV" só para os fornecedores que
+    // continuavam com encaixe — quem SAÍA da distribuição (saldo zerado no
+    // contrato) nunca ganhava versão nova e ficava com a antiga como vigente
+    // dele: o "pedido fantasma" no Impressos. Agora a semana é reconstruída do
+    // zero: os pedidos gravados são exatamente os do plano atual. Extras
+    // (isExtra=true) não são tocados.
+    await tx.supplierOrderItem.deleteMany({ where: { order: { weekId, isExtra: false } } });
+    await tx.supplierOrder.deleteMany({ where: { weekId, isExtra: false } });
     const validFits = fitsData.filter((f) => f.quantity > 0);
     if (validFits.length > 0) {
       await tx.fit.createMany({
@@ -199,8 +208,10 @@ export async function applyPlan(
       });
     }
 
-    // Pedidos por fornecedor — nova versão (REV). Ids gerados aqui para gravar
-    // pedido + itens em 2 INSERTs só (versions vêm de um groupBy único).
+    // Pedidos por fornecedor — gravados de novo POR INTEIRO (v0.29: sempre
+    // versão 1, sem histórico REV dentro da semana; a auditoria registra a
+    // re-distribuição). Ids gerados aqui para gravar pedido + itens em
+    // 2 INSERTs só.
     const bySupplier = new Map<string, { productId: string; schoolId: string; quantity: number }[]>();
     for (const f of validFits) {
       const arr = bySupplier.get(f.supplierId) ?? [];
@@ -209,13 +220,9 @@ export async function applyPlan(
     }
     let orders = 0;
     if (bySupplier.size > 0) {
-      const lastVersions = await tx.supplierOrder.groupBy({
-        by: ["supplierId"], where: { weekId }, _max: { version: true },
-      });
-      const nextVersion = new Map(lastVersions.map((r) => [r.supplierId, (r._max.version ?? 0) + 1]));
       const orderRows = [...bySupplier.entries()].map(([supplierId, list]) => ({
         id: crypto.randomUUID(), weekId, supplierId,
-        version: nextVersion.get(supplierId) ?? 1, createdBy: userId,
+        version: 1, createdBy: userId,
       }));
       await tx.supplierOrder.createMany({ data: orderRows });
       orders = orderRows.length;
