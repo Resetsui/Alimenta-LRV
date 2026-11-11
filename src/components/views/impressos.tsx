@@ -449,32 +449,59 @@ export function ImpressosView() {
   return (
     <>
       <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-        <div className="flex flex-wrap items-end gap-3">
+        {/* v0.40 — cabeçalho despoluído: os botões de AÇÃO da semana (extras,
+            imprimir tudo, bandeja) descem para uma barra própria junto das
+            abas — antes ficavam espremidas no título com cara de sobrando */}
         <PageHeader icon={Printer} title="Impressos" desc={
           <>
             {weekLabel} · pedidos por fornecedor (A4) e guias de despacho do CD (2 vias lado a lado no A4 paisagem)
           </>
-        } className="flex-1 min-w-[220px]" />
+        } className="w-full">
           {me?.role === "ADMIN" && (
-            <Button variant="outline" onClick={() => { setXSupplier(""); setXItems({}); setXReason(""); setXCd(false); setXDest({}); setXOpen(true); }}>
-              <FilePlus2 className="w-4 h-4" /> Pedido Extra Fornecedor
+            <Button size="sm" variant="outline" onClick={() => { setXSupplier(""); setXItems({}); setXReason(""); setXCd(false); setXDest({}); setXOpen(true); }}>
+              <FilePlus2 className="w-3.5 h-3.5" /> Pedido Extra Fornecedor
             </Button>
           )}
           {me?.role === "ADMIN" && guides.week.status === "ENVIADA" && (
-            <Button variant="outline" onClick={() => setSupOpen(true)}>
-              <PackagePlus className="w-4 h-4" /> Pedido Extra Estoque
+            <Button size="sm" variant="outline" onClick={() => setSupOpen(true)}>
+              <PackagePlus className="w-3.5 h-3.5" /> Pedido Extra Estoque
             </Button>
           )}
-        </div>
+        </PageHeader>
 
         <Tabs defaultValue="pedidos">
-          <TabsList>
-            <TabsTrigger value="pedidos">Pedidos por fornecedor</TabsTrigger>
-            <TabsTrigger value="guias">
-              Guias de despacho
-              {totalPend > 0 && <Badge className="ml-1.5 h-4 px-1.5 text-[10px] bg-amber-500 text-white">{totalPend}</Badge>}
-            </TabsTrigger>
-          </TabsList>
+          <div className="flex flex-wrap items-center gap-2">
+            <TabsList>
+              <TabsTrigger value="pedidos">Pedidos por fornecedor</TabsTrigger>
+              <TabsTrigger value="guias">
+                Guias de despacho
+                {totalPend > 0 && <Badge className="ml-1.5 h-4 px-1.5 text-[10px] bg-amber-500 text-white">{totalPend}</Badge>}
+              </TabsTrigger>
+            </TabsList>
+            {/* ações em massa da aba ativa — ao lado dos tabs, onde a mão já está */}
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <TabsContent value="pedidos" className="m-0 flex flex-wrap items-center gap-2">
+                {orders.orders.length > 1 && (
+                  <Button size="sm" variant="outline" onClick={() => doPrint({ kind: "orders-all" })}>
+                    <Printer className="w-3.5 h-3.5" /> Imprimir todos ({orders.orders.length})
+                  </Button>
+                )}
+                {me?.role === "ADMIN" && orders.week.status === "ENVIADA" && orders.orders.length > 0 && (
+                  <Button size="sm" variant="outline" disabled={busy === "bandeja"} onClick={enviarBandeja}>
+                    <Send className="w-3.5 h-3.5" /> {busy === "bandeja" ? "Enviando…" : "Enviar à bandeja do Contratos"}
+                  </Button>
+                )}
+                {bandejaChip && <span className="text-xs text-muted-foreground">{bandejaChip}</span>}
+              </TabsContent>
+              <TabsContent value="guias" className="m-0">
+                {guides.guides.length > 1 && (
+                  <Button size="sm" variant="outline" onClick={() => doPrint({ kind: "guides-all" })}>
+                    <Printer className="w-3.5 h-3.5" /> Imprimir todas as guias ({guides.guides.length})
+                  </Button>
+                )}
+              </TabsContent>
+            </div>
+          </div>
 
           {/* ── PEDIDOS ───────────────────────────────────────────────── */}
           <TabsContent value="pedidos" className="mt-3 space-y-3">
@@ -482,21 +509,6 @@ export function ImpressosView() {
               <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">
                 Nenhum pedido gerado — distribua a semana primeiro.
               </CardContent></Card>
-            )}
-            {orders.orders.length > 1 && (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => doPrint({ kind: "orders-all" })}>
-                  <Printer className="w-3.5 h-3.5" /> Imprimir todos ({orders.orders.length})
-                </Button>
-              </div>
-            )}
-            {me?.role === "ADMIN" && orders.week.status === "ENVIADA" && orders.orders.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="outline" disabled={busy === "bandeja"} onClick={enviarBandeja}>
-                  <Send className="w-3.5 h-3.5" /> {busy === "bandeja" ? "Enviando…" : "Enviar à bandeja do Contratos"}
-                </Button>
-                {bandejaChip && <span className="text-xs text-muted-foreground">{bandejaChip}</span>}
-              </div>
             )}
             {orders.orders.map((o) => {
               const cols = orderSchools(o);

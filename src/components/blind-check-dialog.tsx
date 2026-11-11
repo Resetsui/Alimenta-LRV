@@ -25,6 +25,7 @@ import {
   Check, CheckCircle2, Clock, EyeOff, LoaderCircle, Search, ShieldCheck, Trash2, TriangleAlert, X,
 } from "lucide-react";
 import { phaseOf } from "@/lib/phases";
+import { CatChip } from "@/lib/cat-tone";
 
 export interface BlindProduct {
   id: string; name: string; unit: string; category: string; licitName: string | null;
@@ -68,6 +69,12 @@ export function BlindCheckDialog({
       setSearch("");
       setResult(null);
       setFixes({});
+      // v0.40 — fluxo contínuo: o cursor já cai no PRIMEIRO campo (dá para
+      // digitar de imediato; antes era preciso clicar num input primeiro)
+      window.setTimeout(() => {
+        const first = inputRefs.current.values().next().value;
+        first?.focus();
+      }, 120);
     }
     // initial fica fora dos deps: a identidade muda a cada render do pai
   }, [open, school?.id]);
@@ -183,8 +190,8 @@ export function BlindCheckDialog({
                   {groups.map(([cat, prods]) => (
                     <Fragment key={cat}>
                       <tr>
-                        <td colSpan={2} className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground border-b bg-muted/60">
-                          {cat}
+                        <td colSpan={2} className="px-3 py-1 border-b bg-muted/60">
+                          <CatChip cat={cat} count={prods.length} />
                         </td>
                       </tr>
                       {prods.map((p) => (

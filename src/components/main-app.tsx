@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import {
   Home, PencilLine, Split, Printer, Boxes, FileBarChart,
   Settings, ScrollText, Leaf, Moon, Sun, LogOut, CalendarDays,
-  ChevronDown, Check, Users, AlertTriangle, LoaderCircle, Menu, X,
+  ChevronDown, Check, AlertTriangle, LoaderCircle, Menu, X,
 } from "lucide-react";
 
 // ─── Views ───────────────────────────────────────────────────────────────────
@@ -42,6 +42,11 @@ interface WeekOpt {
 interface OnlineUser { id: string; name: string; role: string }
 
 const ROLE_TAG: Record<string, string> = { ADMIN: "adm", NUTRI: "nutrição", ESTOQUE: "CD" };
+
+// v0.40 — views que trabalham SOBRE uma semana: só nelas a topbar mostra o
+// seletor de semana (o Iniciar tem o mini-cal próprio; Cadastros/Auditoria
+// não dependem de semana nenhuma)
+const WEEK_VIEWS = ["lancamento", "distribuicao", "impressos", "estoque", "relatorios"];
 
 export function MainApp() {
   const { data: session } = useSession();
@@ -216,18 +221,46 @@ export function MainApp() {
         </nav>
 
         {/* v0.39 — rodapé da sidebar em cartão: usuário, papel e ações de conta
-            agrupadas — mais acabado que o texto solto em cima da borda */}
+            agrupadas — mais acabado que o texto solto em cima da borda.
+            v0.40 — presença (online) e tema vieram da topbar para cá: junto do
+            usuário, sem ocupar a barra de cima nas views de leitura */}
         <div className="p-2.5 border-t border-sidebar-border">
           <div className={cn("rounded-xl bg-muted/50 border border-border/60 p-2.5", sidebarMini && "lg:bg-transparent lg:border-0 lg:p-0")}>
             <div className={cn("flex items-center gap-2", sidebarMini && "lg:justify-center")}>
-              <div className="w-8 h-8 rounded-full bg-primary/15 text-primary grid place-items-center text-[11px] font-bold shrink-0" title={sidebarMini ? me.name : undefined}>
-                {me.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
+              <div className="relative shrink-0" title={sidebarMini ? me.name : undefined}>
+                <div className="w-8 h-8 rounded-full bg-primary/15 text-primary grid place-items-center text-[11px] font-bold">
+                  {me.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
+                </div>
+                <span
+                  className={cn(
+                    "absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-sidebar",
+                    online.some((o) => o.id === me.id) ? "bg-emerald-500" : "bg-muted-foreground/40",
+                  )}
+                  title={online.some((o) => o.id === me.id) ? "online" : "offline"}
+                />
               </div>
               <div className={cn("min-w-0 leading-tight", sidebarMini && "lg:hidden")}>
                 <div className="text-xs font-semibold truncate">{me.name}</div>
                 <div className="text-[10px] text-muted-foreground truncate">
                   {me.role === "ADMIN" ? "Administrador" : me.role === "ESTOQUE" ? "Estoquista" : "Nutrição"} · S{activeWeek?.semester ?? "—"}
                 </div>
+              </div>
+              {/* presença dos colegas — tooltips com quem está online */}
+              <div
+                className={cn("ml-auto flex items-center -space-x-1.5", sidebarMini && "lg:hidden")}
+                title={online.map((o) => `${o.name} (${ROLE_TAG[o.role] ?? o.role})`).join("\n")}
+              >
+                {online.filter((o) => o.id !== me.id).slice(0, 4).map((o) => (
+                  <div
+                    key={o.id}
+                    className={cn(
+                      "w-6 h-6 rounded-full border-2 border-card grid place-items-center text-[9px] font-bold text-white",
+                      o.role === "ADMIN" ? "bg-primary" : o.role === "ESTOQUE" ? "bg-amber-600" : "bg-emerald-600"
+                    )}
+                  >
+                    {o.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
+                  </div>
+                ))}
               </div>
             </div>
             <div className={cn("mt-2.5 flex items-center gap-3 text-xs", sidebarMini && "lg:justify-center")}>
@@ -248,6 +281,13 @@ export function MainApp() {
               >
                 <LogOut className="w-3.5 h-3.5" /><span className={cn("whitespace-nowrap", sidebarMini && "lg:hidden")}>Sair</span>
               </button>
+              <button
+                onClick={toggleDark}
+                className="ml-auto w-7 h-7 grid place-items-center rounded-md hover:bg-accent/60 transition-colors shrink-0"
+                title="Alternar claro/escuro"
+              >
+                {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
             </div>
           </div>
         </div>
@@ -257,121 +297,110 @@ export function MainApp() {
 
       {/* ─── Conteúdo ────────────────────────────────────────────────────── */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Topbar */}
+        {/* Topbar — v0.40: o seletor de semana virou CONTEXTUAL: aparece só nas
+            views que trabalham sobre uma semana (o Iniciar/Cadastros têm as
+            próprias ferramentas de semana — o seletor ali só repetia). A
+            presença e o tema mudaram para o rodapé da sidebar, junto do
+            usuário: a barra fica limpa nas views de leitura. */}
         <header className="no-print h-14 shrink-0 border-b bg-card/85 backdrop-blur-md supports-[backdrop-filter]:bg-card/70 flex items-center gap-2 px-3 sm:px-4 sticky top-0 z-20">
           <button className="lg:hidden" onClick={() => setMenuOpen(true)}>
             <Menu className="w-5 h-5" />
           </button>
 
-          {/* seletor global de semana — week-centric */}
-          <div className="flex items-center gap-2 min-w-0">
-            <CalendarDays className="w-4.5 h-4.5 w-[18px] h-[18px] text-muted-foreground shrink-0" />
-            <Popover open={weekOpen} onOpenChange={setWeekOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  title="Trocar a semana de trabalho"
-                  className="flex items-center gap-2 h-9 pl-3 pr-2 rounded-lg border bg-background hover:bg-accent/60 transition-colors text-sm font-semibold data-[state=open]:bg-accent/60"
-                >
-                  <span className="truncate max-w-[9rem] sm:max-w-[14rem]">{weekLabel || "Escolher semana"}</span>
-                  {activeWeek && (
-                    <span className={cn(
-                      "hidden sm:inline text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide",
-                      activeWeek.status === "ABERTA" && "bg-amber-500/15 text-amber-700 dark:text-amber-400",
-                      activeWeek.status === "FECHADA" && "bg-sky-500/15 text-sky-700 dark:text-sky-400",
-                      activeWeek.status === "ENVIADA" && "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
-                    )}>
-                      {activeWeek.status === "ABERTA" ? "aberta" : activeWeek.status === "FECHADA" ? "fechada" : "enviada"}
-                    </span>
-                  )}
-                  <ChevronDown className={cn("w-4 h-4 text-muted-foreground transition-transform", weekOpen && "rotate-180")} />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent
-                align="start"
-                sideOffset={6}
-                onOpenAutoFocus={(e) => e.preventDefault()}
-                className="w-80 max-h-[420px] overflow-y-auto thin-scroll rounded-xl p-1.5"
-              >
-                <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
-                  <span className="text-muted-foreground">Ano</span>
-                  {yearOpts.map((y) => (
+          {WEEK_VIEWS.includes(view) ? (
+            <>
+              {/* seletor global de semana — week-centric */}
+              <div className="flex items-center gap-2 min-w-0">
+                <CalendarDays className="w-[18px] h-[18px] text-muted-foreground shrink-0" />
+                <Popover open={weekOpen} onOpenChange={setWeekOpen}>
+                  <PopoverTrigger asChild>
                     <button
-                      key={y}
-                      onClick={() => setSelYear(y)}
-                      className={cn(
-                        "px-2 py-0.5 rounded font-semibold",
-                        y === selYear ? "bg-primary text-primary-foreground" : "hover:bg-accent"
-                      )}
-                    >{y}</button>
-                  ))}
-                </div>
-                {loadingWeeks && <div className="p-4 text-sm text-muted-foreground">carregando…</div>}
-                {!loadingWeeks && weeks.length === 0 && (
-                  <div className="p-4 text-sm text-muted-foreground">Nenhuma semana — gere o calendário em Cadastros.</div>
-                )}
-                {weeks.map((w) => {
-                  const selected = w.id === activeWeekId;
-                  const late = w.status === "ABERTA" && new Date(w.closeDue) < new Date();
-                  return (
-                    <button
-                      key={w.id}
-                      onClick={() => { setWeek(w.id, w.label); setWeekOpen(false); }}
-                      className={cn(
-                        "w-full flex items-center gap-2 px-2.5 h-10 rounded-lg text-sm",
-                        selected ? "bg-primary/10 text-primary font-semibold" : "hover:bg-accent"
-                      )}
+                      title="Trocar a semana de trabalho"
+                      className="flex items-center gap-2 h-9 pl-3 pr-2 rounded-lg border bg-background hover:bg-accent/60 transition-colors text-sm font-semibold data-[state=open]:bg-accent/60"
                     >
-                      <span className="flex-1 text-left">{w.label}</span>
-                      {late && <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />}
-                      <span className={cn(
-                        "text-[10px] px-1.5 py-0.5 rounded font-bold uppercase",
-                        w.status === "ABERTA" ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" :
-                        w.status === "FECHADA" ? "bg-sky-500/15 text-sky-700 dark:text-sky-400" : "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400"
-                      )}>
-                        {w.status === "ABERTA" ? "aberta" : w.status === "FECHADA" ? "fechada" : "enviada"}
-                      </span>
-                      {selected && <Check className="w-4 h-4" />}
+                      <span className="truncate max-w-[9rem] sm:max-w-[14rem]">{weekLabel || "Escolher semana"}</span>
+                      {activeWeek && (
+                        <span className={cn(
+                          "hidden sm:inline text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide",
+                          activeWeek.status === "ABERTA" && "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+                          activeWeek.status === "FECHADA" && "bg-sky-500/15 text-sky-700 dark:text-sky-400",
+                          activeWeek.status === "ENVIADA" && "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
+                        )}>
+                          {activeWeek.status === "ABERTA" ? "aberta" : activeWeek.status === "FECHADA" ? "fechada" : "enviada"}
+                        </span>
+                      )}
+                      <ChevronDown className={cn("w-4 h-4 text-muted-foreground transition-transform", weekOpen && "rotate-180")} />
                     </button>
-                  );
-                })}
-              </PopoverContent>
-            </Popover>
-            {activeWeek && (
-              <div className="hidden xl:flex items-center gap-2 text-xs text-muted-foreground pl-1">
-                <span>fecha {fmtBR(activeWeek.closeDue)} 15h</span>
-                <span className="text-border">·</span>
-                <span>entrega {activeWeek.deliveryDate ? fmtBR(activeWeek.deliveryDate) : "a definir"}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1" />
-
-          {/* presença */}
-          <div className="hidden sm:flex items-center -space-x-1.5" title={online.map((o) => `${o.name} (${ROLE_TAG[o.role] ?? o.role})`).join("\n")}>
-            {online.slice(0, 5).map((o) => (
-              <div
-                key={o.id}
-                className={cn(
-                  "w-7 h-7 rounded-full border-2 border-card grid place-items-center text-[10px] font-bold text-white",
-                  o.role === "ADMIN" ? "bg-primary" : o.role === "ESTOQUE" ? "bg-amber-600" : "bg-emerald-600"
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    sideOffset={6}
+                    onOpenAutoFocus={(e) => e.preventDefault()}
+                    className="w-80 max-h-[420px] overflow-y-auto thin-scroll rounded-xl p-1.5"
+                  >
+                    <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
+                      <span className="text-muted-foreground">Ano</span>
+                      {yearOpts.map((y) => (
+                        <button
+                          key={y}
+                          onClick={() => setSelYear(y)}
+                          className={cn(
+                            "px-2 py-0.5 rounded font-semibold",
+                            y === selYear ? "bg-primary text-primary-foreground" : "hover:bg-accent"
+                          )}
+                        >{y}</button>
+                      ))}
+                    </div>
+                    {loadingWeeks && <div className="p-4 text-sm text-muted-foreground">carregando…</div>}
+                    {!loadingWeeks && weeks.length === 0 && (
+                      <div className="p-4 text-sm text-muted-foreground">Nenhuma semana — gere o calendário em Cadastros.</div>
+                    )}
+                    {weeks.map((w) => {
+                      const selected = w.id === activeWeekId;
+                      const late = w.status === "ABERTA" && new Date(w.closeDue) < new Date();
+                      return (
+                        <button
+                          key={w.id}
+                          onClick={() => { setWeek(w.id, w.label); setWeekOpen(false); }}
+                          className={cn(
+                            "w-full flex items-center gap-2 px-2.5 h-10 rounded-lg text-sm",
+                            selected ? "bg-primary/10 text-primary font-semibold" : "hover:bg-accent"
+                          )}
+                        >
+                          <span className="flex-1 text-left">{w.label}</span>
+                          {late && <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />}
+                          <span className={cn(
+                            "text-[10px] px-1.5 py-0.5 rounded font-bold uppercase",
+                            w.status === "ABERTA" ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" :
+                            w.status === "FECHADA" ? "bg-sky-500/15 text-sky-700 dark:text-sky-400" : "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400"
+                          )}>
+                            {w.status === "ABERTA" ? "aberta" : w.status === "FECHADA" ? "fechada" : "enviada"}
+                          </span>
+                          {selected && <Check className="w-4 h-4" />}
+                        </button>
+                      );
+                    })}
+                  </PopoverContent>
+                </Popover>
+                {activeWeek && (
+                  <div className="hidden xl:flex items-center gap-2 text-xs text-muted-foreground pl-1">
+                    <span>fecha {fmtBR(activeWeek.closeDue)} 15h</span>
+                    <span className="text-border">·</span>
+                    <span>entrega {activeWeek.deliveryDate ? fmtBR(activeWeek.deliveryDate) : "a definir"}</span>
+                  </div>
                 )}
-              >
-                {o.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
               </div>
-            ))}
-            <span className="ml-3 hidden md:flex items-center gap-1 text-xs text-muted-foreground">
-              <Users className="w-3.5 h-3.5" /> {online.length}
-            </span>
-          </div>
 
-          <button
-            onClick={toggleDark}
-            className="w-9 h-9 grid place-items-center rounded-lg hover:bg-accent/60 transition-colors"
-            title="Alternar claro/escuro"
-          >
-            {dark ? <Sun className="w-4.5 h-4.5 w-[18px] h-[18px]" /> : <Moon className="w-4.5 h-4.5 w-[18px] h-[18px]" />}
-          </button>
+              <div className="flex-1" />
+            </>
+          ) : (
+            /* views sem semana: só a trilha do setor — âncora visual mínima */
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sm font-semibold truncate">
+                {view === "painel" ? "Início" : view === "cadastros" ? "Cadastros" : view === "auditoria" ? "Auditoria" : ""}
+              </span>
+            </div>
+          )}
         </header>
 
         {/* View */}

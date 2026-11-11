@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -132,6 +131,17 @@ export function LancamentoView() {
   const selRef = useRef<string[]>([]);
   const initedWeekRef = useRef<string | null>(null);
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+
+  // v0.40 — fluxo contínuo de digitação: o convite de relançamento e o diálogo
+  // cego roubavam o foco da grade; ao fechar ("Mais tarde", Esc, concluir), o
+  // cursor caía no body e o usuário tinha que clicar na célula de novo para
+  // continuar. Guardamos a última célula digitada e devolvemos o foco a ela —
+  // setas/Enter voltam a navegar na hora.
+  const lastCellRef = useRef<string | null>(null);
+  const refocusGrid = useCallback(() => {
+    const k = lastCellRef.current;
+    if (k) window.setTimeout(() => { inputRefs.current.get(k)?.focus(); }, 80);
+  }, []);
 
   // espelhos "valor mais recente" para uso em timers/efeitos assíncronos
   useEffect(() => { selRef.current = sel; }, [sel]);
@@ -400,6 +410,7 @@ export function LancamentoView() {
   // prompt pós-lançamento: ao focar célula de OUTRA escola, a anterior "terminou"
   const onCellFocus = (pid: string, sid: string) => {
     setFocusCell({ pid, sid });
+    lastCellRef.current = `${sid}:${pid}`;
     if (!data || !isAberta || blindOpenRef.current) return;
     for (const sc of selSchools) {
       if (sc.id === sid || promptedRef.current.has(sc.id)) continue;
@@ -989,21 +1000,8 @@ export function LancamentoView() {
         }}
       />
 
-      {/* relançamento (2ª digitação cega) */}
-      <BlindCheckDialog
-        weekId={activeWeekId}
-        school={blindSchool}
-        products={data.products.map((p) => ({ id: p.id, name: p.name, unit: p.unit, category: p.category, licitName: p.licitName }))}
-        // v0.6.1 — a 2ª digitação submetida fica salva (quantity2); reabrir o
-        // diálogo retoma esses valores em vez de zerar o formulário
-        initial={blindSchool ? (data.cells2[blindSchool.id] ?? {}) : {}}
-        open={blindOpen}
-        onOpenChange={setBlindOpen}
-        onDone={() => setReloadKey((k) => k + 1)}
-      />
-
       {/* convite pós-lançamento: "relançar agora?" */}
-      <AlertDialog open={!!promptSchool} onOpenChange={(o) => { if (!o) setPromptSchool(null); }}>
+      <AlertDialog open={!!promptSchool} onOpenChange={(o) => { if (!o) { setPromptSchool(null); refocusGrid(); } }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
@@ -1020,7 +1018,7 @@ export function LancamentoView() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setPromptSchool(null)}>Mais tarde</AlertDialogCancel>
+            <AlertDialogCancel onClick={() => { setPromptSchool(null); refocusGrid(); }}>Mais tarde</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 const s = promptSchool;
@@ -1033,6 +1031,19 @@ export function LancamentoView() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* relançamento (2ª digitação cega) */}
+      <BlindCheckDialog
+        weekId={activeWeekId}
+        school={blindSchool}
+        products={data.products.map((p) => ({ id: p.id, name: p.name, unit: p.unit, category: p.category, licitName: p.licitName }))}
+        // v0.6.1 — a 2ª digitação submetida fica salva (quantity2); reabrir o
+        // diálogo retoma esses valores em vez de zerar o formulário
+        initial={blindSchool ? (data.cells2[blindSchool.id] ?? {}) : {}}
+        open={blindOpen}
+        onOpenChange={(o) => { setBlindOpen(o); if (!o) refocusGrid(); }}
+        onDone={() => setReloadKey((k) => k + 1)}
+      />
     </div>
   );
 }
@@ -1106,6 +1117,13 @@ function ConferenceTab({
 
   const confSchools = useMemo(() => confGroups.flatMap(([, list]) => list), [confGroups]);
 
+  // v0.40 — fila de pendências: lançada e (sem conferência | com divergência)
+  const pendientes = useMemo(() => confSchools.filter((s) => {
+    const chk = bySchool.get(s.id) ?? { itens: 0, conferidos: 0, divergentes: 0 };
+    const st = checkStateOf(chk.itens, chk.conferidos, chk.divergentes);
+    return st === "rascunho" || st === "conferindo" || st === "divergente";
+  }), [confSchools, bySchool]);
+
   // produtos lançados (com filtro de busca)
   const term = search.trim().toLowerCase();
   const productsShown = useMemo(() => (
@@ -1121,54 +1139,73 @@ function ConferenceTab({
   const totalValue = confSchools.reduce((s, sc) => s + schoolValue(sc.id), 0);
 
   return (
-    <TabsContent value="conferencia" className="mt-3 flex-1 min-h-0 flex flex-col gap-3">
-      {/* resumo */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
-        <Card>
-          <CardContent className="p-3">
-            <div className="flex items-baseline justify-between">
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">escolas lançaram</span>
-              <span className="text-lg font-bold tabular-nums">{stats.escolasCom}<span className="text-muted-foreground text-sm font-medium">/{stats.escolasTotal}</span></span>
-            </div>
-            <Progress value={stats.escolasTotal ? (stats.escolasCom / stats.escolasTotal) * 100 : 0} className="h-1.5 mt-1.5" />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3">
-            <div className="flex items-baseline justify-between">
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">itens lançados</span>
-              <span className="text-lg font-bold tabular-nums">{stats.itens}</span>
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-1.5">células preenchidas na grade</p>
-          </CardContent>
-        </Card>
-        <Card className={cn(stats.escolasConferidas === stats.escolasCom && stats.escolasCom > 0 && "border-emerald-600/40")}>
-          <CardContent className="p-3">
-            <div className="flex items-baseline justify-between">
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">conferência cega</span>
-              <span className={cn("text-lg font-bold tabular-nums", stats.escolasConferidas === stats.escolasCom && stats.escolasCom > 0 ? "text-emerald-600 dark:text-emerald-400" : "")}>
-                {stats.escolasConferidas}<span className="text-muted-foreground text-sm font-medium">/{stats.escolasCom}</span>
-              </span>
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-1.5">
-              conferida = lançamento e relançamento batem
-            </p>
-          </CardContent>
-        </Card>
-        <Card className={cn(stats.divergentes > 0 && "border-destructive/40")}>
-          <CardContent className="p-3">
-            <div className="flex items-baseline justify-between">
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">divergências</span>
-              <span className={cn("text-lg font-bold tabular-nums", stats.divergentes > 0 ? "text-destructive" : "text-emerald-600 dark:text-emerald-400")}>
-                {stats.divergentes}
-              </span>
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-1.5">
-              {stats.divergentes > 0 ? "valores diferentes entre as duas digitações — relance a escola para resolver" : "nenhuma — tudo bateu"}
-            </p>
-          </CardContent>
-        </Card>
+    <TabsContent value="conferencia" className="mt-3 flex-1 min-h-0 flex flex-col gap-2.5">
+      {/* v0.40 — resumo numa LINHA compacta: antes eram 4 cards que comiam ~
+          110px da tela; os números importam, os subtítulos não. A tabela é a
+          estrela daqui — ela herdou a altura (e as pendências de conferência
+          vieram junto, ver rodapé). */}
+      <div className="flex flex-wrap items-stretch gap-2 shrink-0 text-xs">
+        <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5">
+          <span className="text-muted-foreground">lançaram</span>
+          <span className="font-bold tabular-nums text-sm">{stats.escolasCom}/{stats.escolasTotal}</span>
+        </div>
+        <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5">
+          <span className="text-muted-foreground">itens</span>
+          <span className="font-bold tabular-nums text-sm">{stats.itens}</span>
+        </div>
+        <div className={cn(
+          "flex items-center gap-2 rounded-lg border px-3 py-1.5",
+          stats.escolasConferidas === stats.escolasCom && stats.escolasCom > 0 ? "border-emerald-600/40 bg-emerald-600/[0.06]" : "bg-card",
+        )}>
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+          <span className="text-muted-foreground">conferidas</span>
+          <span className={cn("font-bold tabular-nums text-sm", stats.escolasConferidas === stats.escolasCom && stats.escolasCom > 0 ? "text-emerald-600 dark:text-emerald-400" : "")}>
+            {stats.escolasConferidas}/{stats.escolasCom}
+          </span>
+        </div>
+        <div className={cn(
+          "flex items-center gap-2 rounded-lg border px-3 py-1.5",
+          stats.divergentes > 0 ? "border-destructive/40 bg-destructive/[0.06]" : "bg-card",
+        )}>
+          <span className="text-muted-foreground">divergências</span>
+          <span className={cn("font-bold tabular-nums text-sm", stats.divergentes > 0 ? "text-destructive" : "text-emerald-600 dark:text-emerald-400")}>{stats.divergentes}</span>
+        </div>
+        <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5 ml-auto">
+          <span className="text-muted-foreground">R$ estimado</span>
+          <span className="font-bold tabular-nums text-sm text-primary">{totalValue > 0 ? fmtMoney(totalValue) : "—"}</span>
+        </div>
       </div>
+
+      {/* v0.40 — fila de pendências: escolas lançadas que ainda NÃO foram
+          relançadas (2ª digitação) ou com divergência aberta — chips clicáveis
+          que abrem o relançamento direto. Antes só a bolinha miúda no nome da
+          coluna sinalizava; agora o "onde clicar" está explícito e a próprio
+          coluna ganha um fundo âmbar suave na pendência. */}
+      {pendientes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400 flex items-center gap-1">
+            <RefreshCw className="w-3 h-3" /> falta relançar
+          </span>
+          {pendientes.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => isAberta && onRelaunch(s)}
+              disabled={!isAberta}
+              className={cn(
+                "group inline-flex items-center gap-1.5 h-7 pl-2 pr-1.5 rounded-full border text-xs font-medium transition-colors",
+                "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20",
+                !isAberta && "opacity-60 cursor-not-allowed",
+              )}
+              title={isAberta ? `${s.name} — abrir 2ª digitação (cega)` : "semana fechada"}
+            >
+              <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", phaseOf(s.phase).dot)} />
+              <span className="max-w-[11rem] truncate">{shortName(s.name)}</span>
+              <RefreshCw className="w-3 h-3 opacity-50 group-hover:opacity-100 transition-opacity" />
+            </button>
+          ))}
+        </div>
+      )}
 
       <Card className="flex-1 min-h-0 flex flex-col">
         <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
@@ -1208,18 +1245,25 @@ function ConferenceTab({
                       tabela rola ~2500px e o total da semana sumia da vista.
                       v0.6.3 — separador opaco no saldo (border-l): a border-r do
                       TOTAL era translúcida (/60) e o arredondamento subpixel da
-                      tabela abria uma fresta por onde o rolamento aparecia */}
+                      tabela abria uma fresta por onde o rolamento aparecia.
+                      v0.40 — SALDO em caps (era "saldo" minúsculo, único header
+                      assim) e faixa contínua bg-primary/10 colada no TOTAL,
+                      sem fresta entre as duas colunas fixas */}
                   <th rowSpan={2} className="relative px-3 py-2 text-right font-bold bg-muted border-b border-l sticky right-[88px] z-30 w-[104px] min-w-[104px] whitespace-nowrap">
                     <span className="absolute inset-0 bg-primary/10" />
-                    <span className="relative">TOTAL</span>
+                    <span className="relative text-[11px] tracking-wide">TOTAL</span>
                   </th>
-                  <th rowSpan={2} className="px-2 py-2 text-right font-semibold text-xs bg-muted border-b border-l sticky right-0 z-30 w-[88px] min-w-[88px] whitespace-nowrap">saldo</th>
+                  <th rowSpan={2} className="px-2 py-2 text-right text-[11px] font-semibold uppercase tracking-wide bg-muted border-b border-l sticky right-0 z-30 w-[88px] min-w-[88px] whitespace-nowrap">saldo</th>
                 </tr>
                 <tr className="bg-muted">
                   {confSchools.map((s) => {
                     const chk = bySchool.get(s.id) ?? { itens: 0, conferidos: 0, divergentes: 0 };
                     const state = checkStateOf(chk.itens, chk.conferidos, chk.divergentes);
                     const active = hoverCol === s.id;
+                    // v0.40 — pendência ganha cor: sem 2ª digitação ou com
+                    // divergência = âmbar; a coluna "acende" e o título diz o
+                    // que fazer (antes só uma bolinha de 8px no nome)
+                    const pendente = state === "rascunho" || state === "conferindo" || state === "divergente";
                     // binário, sem contagem (regra: conferida só se 1ª = 2ª)
                     const label = state === "conferida" ? "conferida — 1ª e 2ª digitação batem"
                       : state === "divergente" ? "divergência aberta — relance para resolver"
@@ -1232,21 +1276,23 @@ function ConferenceTab({
                         onMouseLeave={() => setHoverCol((c) => (c === s.id ? null : c))}
                         className={cn(
                           "relative px-1.5 py-1 border-r border-b text-xs whitespace-nowrap",
+                          pendente && isAberta && "bg-amber-500/[0.08] hover:bg-amber-500/[0.16]",
                           active && "bg-primary/10",
-                          isAberta && "cursor-pointer"
+                          isAberta ? "cursor-pointer" : "cursor-default",
                         )}
                         onClick={() => isAberta && onRelaunch(s)}
-                        title={`${s.name} — ${label}${isAberta && state !== "vazia" ? " · clique para relançar (2ª digitação)" : ""}`}
+                        title={`${s.name} — ${label}${isAberta ? " · clique para relançar (2ª digitação)" : ""}`}
                       >
                         <div className={cn("absolute top-0 inset-x-0 h-[3px] rounded-t", phaseOf(s.phase).bar)} />
                         <div className="pt-0.5 flex flex-col items-center gap-0.5 min-w-[74px]">
                           <span className="inline-block max-w-[82px] truncate align-bottom font-semibold">{shortName(s.name)}</span>
                           {/* binário: ✓ conferida · ⚠ divergência · ● lançada sem conferir · nada = sem lançamento */}
-                          <span className={cn("flex items-center h-3", CHECK_META[state].text)}>
+                          <span className={cn("flex items-center h-3 gap-0.5", CHECK_META[state].text)}>
                             {state === "conferida" ? <Check className="w-3 h-3" />
                               : state === "divergente" ? <AlertTriangle className="w-3 h-3" />
                                 : chk.itens === 0 ? null
                                   : <span className={cn("w-2 h-2 rounded-full", CHECK_META[state].dot)} />}
+                            {pendente && isAberta && <RefreshCw className="w-2.5 h-2.5 opacity-60" />}
                           </span>
                         </div>
                       </th>
