@@ -247,7 +247,7 @@ export function MainApp() {
                     <span className={cn(
                       "hidden sm:inline text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wide",
                       activeWeek.status === "ABERTA" && "bg-amber-500/15 text-amber-700 dark:text-amber-400",
-                      activeWeek.status === "FECHADA" && "bg-primary/15 text-primary",
+                      activeWeek.status === "FECHADA" && "bg-sky-500/15 text-sky-700 dark:text-sky-400",
                       activeWeek.status === "ENVIADA" && "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
                     )}>
                       {activeWeek.status === "ABERTA" ? "aberta" : activeWeek.status === "FECHADA" ? "fechada" : "enviada"}
@@ -296,7 +296,7 @@ export function MainApp() {
                       <span className={cn(
                         "text-[10px] px-1.5 py-0.5 rounded font-bold uppercase",
                         w.status === "ABERTA" ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" :
-                        w.status === "FECHADA" ? "bg-primary/15 text-primary" : "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400"
+                        w.status === "FECHADA" ? "bg-sky-500/15 text-sky-700 dark:text-sky-400" : "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400"
                       )}>
                         {w.status === "ABERTA" ? "aberta" : w.status === "FECHADA" ? "fechada" : "enviada"}
                       </span>

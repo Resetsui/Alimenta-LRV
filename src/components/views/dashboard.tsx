@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, useApp, fmtBR, fmtQty, dateOnly } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -11,13 +11,12 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
 import {
   ArrowRight, ArrowLeft, AlertTriangle, Boxes, Truck, PencilLine, Split, Printer,
-  CheckCircle2, Clock, School, CalendarDays, CalendarClock, ChevronRight,
+  CheckCircle2, Clock, LoaderCircle, School, CalendarDays, CalendarClock, ChevronRight,
   ChevronDown, Lock, Search, X, Package, Warehouse,
 } from "lucide-react";
 
@@ -64,6 +63,9 @@ interface WeekDetail {
   pedidos: DetailOrder[];
 }
 
+// v0.31 — paleta de status por MATIZ (não por tom de verde): âmbar = em
+// lançamento, AZUL = fechada (em distribuição), verde = enviada — as três
+// fases ficam distinguíveis de relance no calendário e nos chips
 const STATUS: Record<string, { txt: string; dot: string; row: string; badge: string; line: string }> = {
   ABERTA: {
     txt: "em lançamento", dot: "bg-amber-500",
@@ -72,13 +74,13 @@ const STATUS: Record<string, { txt: string; dot: string; row: string; badge: str
     line: "border-l-amber-500",
   },
   FECHADA: {
-    txt: "fechada", dot: "bg-primary",
-    row: "hover:bg-primary/5 border-l-primary",
-    badge: "bg-primary/15 text-primary",
-    line: "border-l-primary",
+    txt: "fechada · em distribuição", dot: "bg-sky-500",
+    row: "hover:bg-sky-500/5 border-l-sky-500",
+    badge: "bg-sky-500/15 text-sky-700 dark:text-sky-400",
+    line: "border-l-sky-500",
   },
   ENVIADA: {
-    txt: "enviada", dot: "bg-emerald-600",
+    txt: "enviada · pedidos prontos", dot: "bg-emerald-600",
     row: "hover:bg-emerald-600/5 border-l-emerald-600",
     badge: "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
     line: "border-l-emerald-600",
@@ -162,6 +164,7 @@ function EmptyHint({ q }: { q: string }) {
 }
 
 // ─── v0.30 — pipeline da semana: as 4 etapas do fluxo em tile clicável ──────
+// v0.31 — tiles mais baixos (a meta é o calendário caber inteiro de primeira)
 interface PStep {
   key: string; n: number; label: string; icon: React.ElementType;
   state: "done" | "active" | "todo";
@@ -174,20 +177,20 @@ function PipelineStep({ s }: { s: PStep }) {
   const clickable = !!s.onClick;
   const inner = (
     <>
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         <span className={cn(
-          "w-7 h-7 rounded-lg grid place-items-center shrink-0 transition-colors",
+          "w-7 h-7 rounded-md grid place-items-center shrink-0 transition-colors",
           s.state === "done" && "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
           s.state === "active" && "bg-primary text-primary-foreground",
           s.state === "todo" && "bg-muted text-muted-foreground",
         )}>
-          <s.icon className="w-4 h-4" />
+          <s.icon className="w-3.5 h-3.5" />
         </span>
         <span className="min-w-0">
           <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground leading-none">
             {s.n} · {s.label}
           </span>
-          <span className="block text-xs font-semibold mt-1 truncate">{s.meta}</span>
+          <span className="block text-[11px] font-semibold mt-0.5 truncate">{s.meta}</span>
         </span>
         <span className="ml-auto shrink-0">
           {s.state === "done" && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
@@ -200,17 +203,507 @@ function PipelineStep({ s }: { s: PStep }) {
           {s.state === "todo" && clickable && <ChevronRight className="w-4 h-4 text-muted-foreground" />}
         </span>
       </div>
-      {s.bar !== undefined && <Progress value={s.bar} className="h-1.5 mt-2.5" />}
+      {s.bar !== undefined && <Progress value={s.bar} className="h-1 mt-1.5" />}
     </>
   );
   const cls = cn(
-    "relative rounded-xl border p-3 text-left transition-all block w-full",
+    "relative rounded-lg border p-2.5 text-left transition-all block w-full",
     s.state === "done" && "border-emerald-600/25 bg-emerald-600/[0.05]",
     s.state === "active" && "border-primary/35 bg-primary/[0.05] shadow-soft",
     s.state === "todo" && "border-dashed border-border/80 opacity-70",
     clickable && "hover:-translate-y-0.5 hover:shadow-soft cursor-pointer",
   );
   return clickable ? <button className={cls} onClick={s.onClick}>{inner}</button> : <div className={cls}>{inner}</div>;
+}
+
+// ─── v0.31 — calendário reutilizável ─────────────────────────────────────────
+// O MESMO componente vive nos dois modos: largura total na visão geral e rail
+// compacto ao lado do preview da semana. O layoutId é o truque da animação:
+// quando um modo desmonta e o outro monta no mesmo commit, o framer-motion
+// "entrega" o elemento e ele desliza/encolhe de um lugar para o outro.
+function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }: {
+  rows: { monday: Date; week: LiveWeek | null }[];
+  month: Date;
+  onNav: (dir: 1 | -1) => void;
+  onToday: () => void;
+  onOpen: (w: LiveWeek) => void;
+  focusId: string | null;
+  compact: boolean;
+}) {
+  const today = new Date();
+  const todayIso = iso(today);
+  // largura da coluna "semana" encolhe no modo rail
+  const grid = compact ? "grid-cols-[84px_repeat(7,1fr)]" : "grid-cols-[112px_repeat(7,1fr)]";
+  return (
+    <motion.div
+      layoutId="week-calendar"
+      transition={{ layout: { type: "spring", stiffness: 260, damping: 30 } }}
+      className="min-w-0"
+    >
+      <Card className={cn("overflow-hidden", !compact && "shadow-soft")}>
+        <CardHeader className={cn("pb-2", compact && "px-3 pt-3 pb-1")}>
+          <div className="flex items-center gap-2">
+            <CalendarDays className={cn("text-primary", compact ? "w-4 h-4" : "w-5 h-5")} />
+            <CardTitle className={compact ? "text-sm" : "text-base"}>
+              {MESES[month.getMonth()]} {month.getFullYear()}
+            </CardTitle>
+            <div className="ml-auto flex items-center gap-1">
+              <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => onNav(-1)}>
+                <ArrowLeft className="w-4 h-4" />
+              </Button>
+              <Button size="sm" variant="outline" className="h-8" onClick={onToday}>hoje</Button>
+              <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => onNav(1)}>
+                <ArrowRight className="w-4 h-4" />
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={`${month.getFullYear()}-${month.getMonth()}`}
+              initial={{ opacity: 0, x: compact ? -10 : 14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: compact ? 10 : -14 }}
+              transition={{ duration: 0.18 }}
+            >
+              {/* cabeçalho dos dias */}
+              <div className={cn(grid, "text-[11px] font-semibold uppercase tracking-wide text-muted-foreground border-b bg-muted/40")}>
+                <div className="px-2 py-1.5">semana</div>
+                {DIAS.map((d) => <div key={d} className="px-2 py-1.5 text-center border-l">{d}</div>)}
+              </div>
+
+              {rows.map(({ monday, week }) => {
+                const ws = week ? STATUS[week.status] ?? STATUS.ABERTA : null;
+                const days = Array.from({ length: 7 }, (_, i) => {
+                  const d = new Date(monday);
+                  d.setDate(d.getDate() + i);
+                  return d;
+                });
+                const isTodayWeek = days.some((d) => iso(d) === todayIso);
+                const startIso = week ? iso(dateOnly(week.startDate)) : null;
+                const shifted = week ? dateOnly(week.startDate).getDay() !== 1 : false;
+                const focused = !!week && focusId === week.id;
+                return (
+                  <div
+                    key={iso(monday)}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      if (week) onOpen(week);
+                      else toast.info("Nenhuma semana registrada nesta data — o calendário do ano é gerado em Cadastros.");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        if (week) onOpen(week);
+                        else toast.info("Nenhuma semana registrada nesta data — o calendário do ano é gerado em Cadastros.");
+                      }
+                    }}
+                    className={cn(
+                      grid,
+                      "border-b border-l-4 transition-colors cursor-pointer",
+                      week
+                        ? cn("border-l-transparent", ws?.row, isTodayWeek && "bg-muted/40")
+                        : "opacity-40 border-l-transparent hover:opacity-75",
+                      focused && "ring-2 ring-inset ring-primary/50 bg-primary/[0.06]",
+                    )}
+                  >
+                    {/* chip da semana — rótulo REAL (igual ao seletor do topo) */}
+                    <div className={cn("px-2 flex items-center gap-1.5 border-r min-w-0", compact ? "py-1.5" : "py-2")}>
+                      <span className={cn("w-2 h-2 rounded-full shrink-0", ws?.dot ?? "bg-muted-foreground/30")} />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className={cn("font-bold leading-none", compact ? "text-xs" : "text-sm")}>
+                            {week ? fmtBR(week.startDate) : fmtBR(monday)}
+                          </span>
+                          {shifted && (
+                            <span
+                              title={week?.note ?? "início da semana deslocado"}
+                              className="text-amber-600 dark:text-amber-400"
+                            >
+                              <CalendarClock className="w-3 h-3" />
+                            </span>
+                          )}
+                        </div>
+                        <div className={cn("text-muted-foreground truncate", compact ? "text-[9px]" : "text-[10px]")}>
+                          {week ? ws?.txt ?? week.status : "sem registro"}
+                        </div>
+                      </div>
+                    </div>
+                    {/* dias */}
+                    {days.map((d, i) => {
+                      const weekend = i >= 5;
+                      const isToday = iso(d) === todayIso;
+                      const isStart = shifted && startIso === iso(d);
+                      return (
+                        <div
+                          key={i}
+                          className={cn(
+                            "px-1.5 py-1.5 border-l",
+                            compact ? "min-h-10 text-[11px]" : "min-h-[3.75rem] text-xs",
+                            weekend && "bg-muted/20",
+                            week && !weekend && ws?.dot === "bg-amber-500" && "bg-amber-500/[0.04]",
+                            week && !weekend && ws?.dot === "bg-sky-500" && "bg-sky-500/[0.07]",
+                            week && !weekend && ws?.dot === "bg-emerald-600" && "bg-emerald-600/[0.04]",
+                            d.getMonth() !== month.getMonth() && "opacity-30"
+                          )}
+                        >
+                          <span className={cn(
+                            "inline-grid place-items-center rounded-full tabular-nums",
+                            compact ? "w-5 h-5 text-[10px]" : "w-7 h-7 text-[13px]",
+                            isToday && "bg-primary text-primary-foreground font-bold",
+                            isStart && "ring-1 ring-amber-500/70 font-bold text-amber-700 dark:text-amber-400"
+                          )}>
+                            {d.getDate()}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </motion.div>
+          </AnimatePresence>
+          {/* legenda — só no modo expandido (no rail o espaço é curto) */}
+          {!compact && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-[11px] text-muted-foreground border-t bg-muted/30">
+              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-500" /> em lançamento</span>
+              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-sky-500" /> fechada · em distribuição</span>
+              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-600" /> enviada · pedidos prontos</span>
+              <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400"><CalendarClock className="w-3 h-3" /> início deslocado</span>
+              <span className="ml-auto">clique numa semana para conferir o pedido completo</span>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </motion.div>
+  );
+}
+
+// ─── v0.31 — preview da semana em PAINEL GRANDE (no lugar do Sheet lateral) ──
+// Abre ao lado do calendário compacto: cabeçalho do documento, progresso do
+// lançamento, busca e as três abas — com scroll próprio e ações fixas embaixo.
+function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onClose }: {
+  detail: WeekDetail;
+  busy: boolean;
+  q: string;
+  setQ: (v: string) => void;
+  me: { name?: string | null; role?: string | null } | null;
+  onGo: (w: LiveWeek, view: "lancamento" | "distribuicao" | "impressos") => void;
+  onFechar: () => void;
+  onSelect: (w: LiveWeek) => void;
+  onClose: () => void;
+}) {
+  const w = detail.week;
+  const st = STATUS[w.status] ?? STATUS.ABERTA;
+  const cd = w.status === "ABERTA" ? countdown(w.closeDue) : null;
+
+  // filtro de busca (sem acento) — alimenta as três abas
+  const nq = norm(q.trim());
+  const hasQ = nq.length > 0;
+
+  const escolasVis = detail.escolas.filter((s) =>
+    !hasQ ||
+    norm(s.name).includes(nq) ||
+    s.items.some((it) => norm(it.product).includes(nq) || (it.supplier && norm(it.supplier).includes(nq))));
+  const itensVis = detail.porItem.filter((it) =>
+    !hasQ ||
+    norm(it.name).includes(nq) ||
+    it.escolas.some((e) => norm(e.school).includes(nq) || (e.supplier && norm(e.supplier).includes(nq))));
+  const pedidosVis = detail.pedidos.filter((o) =>
+    !hasQ || norm(o.supplier).includes(nq) || o.items.some((i) => norm(i.product).includes(nq)));
+  const guiasVis = [...detail.guias.porEscola]
+    .sort((a, b) => Number(a.confirmed) - Number(b.confirmed)) // pendentes primeiro
+    .filter((g) => !hasQ || norm(g.school).includes(nq) || g.items.some((i) => norm(i.product).includes(nq)));
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: 28 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
+      className="min-w-0"
+    >
+      <Card className="relative flex flex-col overflow-hidden shadow-soft lg:h-[calc(100vh-7.25rem)]">
+        {/* troca de semana em curso — véu com spinner sobre o conteúdo atual */}
+        {busy && (
+          <div className="absolute inset-0 z-10 grid place-items-center bg-background/55 backdrop-blur-[1.5px]">
+            <LoaderCircle className="w-6 h-6 animate-spin text-muted-foreground" />
+          </div>
+        )}
+
+        {/* cabeçalho do documento */}
+        <div className="px-4 sm:px-5 pt-4 pb-3 border-b shrink-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 -ml-1.5" onClick={onClose} title="Voltar ao calendário">
+              <ArrowLeft className="w-4 h-4" />
+            </Button>
+            <CardTitle className="text-lg leading-none">{w.label}</CardTitle>
+            <Badge variant="secondary" className={st.badge}>{st.txt}</Badge>
+            {cd && (
+              <span className={cn("text-[10px] font-bold px-1.5 py-1 rounded-md tabular-nums shrink-0", cd.cls)}>
+                {cd.txt}
+              </span>
+            )}
+            <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 ml-auto" onClick={onClose} title="Fechar preview (Esc)">
+              <X className="w-4 h-4" />
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground pl-7">
+            <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> fecha {fmtBR(dateOnly(w.closeDue))}</span>
+            <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> vans {w.dispatchFrom ? `${fmtBR(dateOnly(w.dispatchFrom))} e ${fmtBR(dateOnly(w.dispatchTo ?? w.dispatchFrom))}` : "—"}</span>
+            <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {w.deliveryDate ? fmtBR(dateOnly(w.deliveryDate)) : "—"}</span>
+          </div>
+          {w.note && <p className="text-[11px] text-amber-600 dark:text-amber-400 pl-7">📍 {w.note}</p>}
+        </div>
+
+        {/* progresso + busca */}
+        <div className="px-4 sm:px-5 pt-3 pb-3 border-b space-y-2.5 shrink-0">
+          <div className="space-y-1.5">
+            <div className="flex items-baseline justify-between text-sm">
+              <span className="font-semibold">Lançamento</span>
+              <span className="text-muted-foreground tabular-nums text-xs">
+                {detail.progresso.escolasCom}/{detail.progresso.totalEscolas} escolas lançaram · {detail.progresso.totalItens} itens
+              </span>
+            </div>
+            <Progress value={detail.progresso.totalEscolas ? (detail.progresso.escolasCom / detail.progresso.totalEscolas) * 100 : 0} className="h-2" />
+          </div>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Buscar por item, escola ou fornecedor…"
+              className="pl-8 pr-8 h-9"
+            />
+            {q && (
+              <button
+                onClick={() => setQ("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                title="Limpar busca"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* abas */}
+        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 sm:px-5 pt-3 pb-4">
+          <Tabs defaultValue="escola">
+            <TabsList className="w-full mb-3">
+              <TabsTrigger value="escola" className="flex-1">Por escola</TabsTrigger>
+              <TabsTrigger value="item" className="flex-1">Por item</TabsTrigger>
+              <TabsTrigger value="entregas" className="flex-1">Entregas</TabsTrigger>
+            </TabsList>
+
+            {/* ── Por escola ─────────────────────────────── */}
+            <TabsContent value="escola" className="mt-1 space-y-2">
+              {escolasVis.length === 0 ? <EmptyHint q={q} /> : escolasVis.map((s) => {
+                const nameHit = hasQ && norm(s.name).includes(nq);
+                const items = !hasQ || nameHit
+                  ? s.items
+                  : s.items.filter((it) => norm(it.product).includes(nq) || (it.supplier && norm(it.supplier).includes(nq)));
+                return (
+                  <Collapsible key={s.schoolId}>
+                    <div className={cn("rounded-lg border px-3 py-2", s.itens === 0 && "opacity-60")}>
+                      <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
+                        <School className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        <span className="font-medium text-sm truncate">{s.name}</span>
+                        <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
+                          {s.itens > 0 ? `${s.items.length} itens` : "sem lançamento"}
+                        </span>
+                        {s.qty > 0 && <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(s.qty)}</span>}
+                        <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent>
+                        {s.itens === 0 ? (
+                          <p className="pt-2 text-xs text-muted-foreground">Nenhum pedido lançado para esta escola nesta semana.</p>
+                        ) : (
+                          /* v0.18 — mesma organização da grade de lançamento:
+                             faixa de categoria (ordem do Cadastros) e, por
+                             baixo, os itens na ordem que a escola digitou */
+                          <div className="pt-2 mt-2 border-t">
+                            {groupByCat(items).map(([cat, its]) => (
+                              <Fragment key={cat}>
+                                <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                  {cat}
+                                </div>
+                                <div className="divide-y">
+                                  {its.map((it) => (
+                                    <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs">
+                                      <span className="flex-1 truncate">{it.product}</span>
+                                      <SupplierTag supplier={it.supplier} cd={it.cd} />
+                                      <span className="tabular-nums shrink-0 font-medium">{fmtQty(it.qty)} {it.unit}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </Fragment>
+                            ))}
+                          </div>
+                        )}
+                      </CollapsibleContent>
+                    </div>
+                  </Collapsible>
+                );
+              })}
+            </TabsContent>
+
+            {/* ── Por item ────────────────────────────────── */}
+            <TabsContent value="item" className="mt-1 space-y-2">
+              {itensVis.length === 0 ? <EmptyHint q={q} /> : groupByCat(itensVis).map(([cat, its]) => (
+                <Fragment key={cat}>
+                  <div className="pt-1.5 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
+                  {its.map((it) => {
+                    const nameHit = hasQ && norm(it.name).includes(nq);
+                    const schs = !hasQ || nameHit
+                      ? it.escolas
+                      : it.escolas.filter((e) => norm(e.school).includes(nq) || (e.supplier && norm(e.supplier).includes(nq)));
+                    return (
+                      <Collapsible key={it.productId}>
+                        <div className="rounded-lg border px-3 py-2">
+                          <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
+                            <Package className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                            <span className="font-medium text-sm truncate">{it.name}</span>
+                            <span className="ml-auto shrink-0"><ItemOriginTag it={it} /></span>
+                            <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(it.qty)} {it.unit}</span>
+                            <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                          </CollapsibleTrigger>
+                          <CollapsibleContent>
+                            <div className="pt-2 mt-2 border-t divide-y">
+                              {schs.map((e) => (
+                                <div key={e.school} className="flex items-center gap-2 py-1.5 text-xs">
+                                  <span className="flex-1 truncate">{e.school}</span>
+                                  {!it.cd && <SupplierTag supplier={e.supplier} cd={false} />}
+                                  <span className="tabular-nums shrink-0 font-medium">{fmtQty(e.qty)} {it.unit}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </CollapsibleContent>
+                        </div>
+                      </Collapsible>
+                    );
+                  })}
+                </Fragment>
+              ))}
+            </TabsContent>
+
+            {/* ── Entregas ────────────────────────────────── */}
+            <TabsContent value="entregas" className="mt-1 space-y-4">
+              {detail.pedidos.length === 0 && detail.guias.total === 0 && (
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  Pedidos aos fornecedores e guias do CD são gerados quando a semana é enviada (fechamento → distribuição → envio).
+                </p>
+              )}
+              {pedidosVis.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-sm font-semibold">Pedidos aos fornecedores</div>
+                  {pedidosVis.map((o) => (
+                    <Collapsible key={`${o.supplier}-${o.version}`}>
+                      <div className="rounded-lg border px-3 py-2">
+                        <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
+                          <Truck className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                          <span className="font-medium text-sm truncate">{o.supplier}</span>
+                          {o.version > 1 && (
+                            <Badge variant="secondary" className="text-[10px] h-5 shrink-0">REV {o.version}</Badge>
+                          )}
+                          <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
+                            {o.items.length} itens · {fmtBR(o.generatedAt)}
+                          </span>
+                          <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <div className="pt-2 mt-2 border-t divide-y">
+                            {o.items.map((i) => (
+                              <div key={i.product} className="flex justify-between gap-2 py-1.5 text-xs">
+                                <span className="truncate">{i.product}</span>
+                                <span className="tabular-nums font-medium shrink-0">{fmtQty(i.qty)} {i.unit}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </CollapsibleContent>
+                      </div>
+                    </Collapsible>
+                  ))}
+                </div>
+              )}
+              {guiasVis.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-sm font-semibold">Guias do CD → escolas (estocáveis)</div>
+                  {guiasVis.map((g) => (
+                    <Collapsible key={`${g.school}-${g.number}`}>
+                      <div className={cn("rounded-lg border px-3 py-2", g.confirmed ? "opacity-70" : "border-amber-500/40")}>
+                        <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
+                          {g.confirmed
+                            ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            : <Clock className="w-4 h-4 text-amber-600 shrink-0" />}
+                          <span className="font-medium text-sm truncate">{g.school}</span>
+                          {g.isSupplement && (
+                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] h-5 shrink-0">suplementar</Badge>
+                          )}
+                          <span className={cn("ml-auto text-[11px] tabular-nums shrink-0", g.confirmed ? "text-muted-foreground" : "font-semibold text-amber-700 dark:text-amber-400")}>
+                            {g.confirmed ? `entregue ${g.confirmedAt ? fmtBR(g.confirmedAt) : ""}` : "a confirmar"}
+                          </span>
+                          <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          {g.reason && <p className="pt-2 text-xs italic text-muted-foreground">motivo: {g.reason}</p>}
+                          <div className="pt-2 mt-2 border-t divide-y">
+                            {g.items.map((i) => (
+                              <div key={i.product} className="flex justify-between gap-2 py-1.5 text-xs">
+                                <span className="truncate">{i.product}</span>
+                                <span className="tabular-nums font-medium shrink-0">{fmtQty(i.qty)} {i.unit}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </CollapsibleContent>
+                      </div>
+                    </Collapsible>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+          </Tabs>
+        </div>
+
+        {/* ações */}
+        <div className="border-t px-4 sm:px-5 py-3 flex flex-wrap gap-2 bg-muted/30 shrink-0">
+          {w.status === "ABERTA" && (
+            <Button size="sm" onClick={() => onGo(w, "lancamento")}>
+              <PencilLine className="w-3.5 h-3.5" /> Lançar / conferir
+            </Button>
+          )}
+          {w.status === "ABERTA" && me?.role === "ADMIN" && (
+            <Button size="sm" variant="outline" onClick={onFechar}>
+              <Lock className="w-3.5 h-3.5" /> Fechar semana
+            </Button>
+          )}
+          {w.status === "FECHADA" && me?.role === "ADMIN" && (
+            <Button size="sm" onClick={() => onGo(w, "distribuicao")}>
+              <Split className="w-3.5 h-3.5" /> Distribuir
+            </Button>
+          )}
+          {w.status === "ENVIADA" && (
+            <Button size="sm" variant="outline" onClick={() => onGo(w, "impressos")}>
+              <Printer className="w-3.5 h-3.5" /> Guias e pedidos
+            </Button>
+          )}
+          {/* v0.18 — a grade completa (produtos × escolas, mesma tela que a
+              escola digitou, agora em modo leitura) a um clique da conferência */}
+          {(w.status === "FECHADA" || w.status === "ENVIADA") && (
+            <Button size="sm" variant="outline" onClick={() => onGo(w, "lancamento")}>
+              <PencilLine className="w-3.5 h-3.5" /> Ver grade
+            </Button>
+          )}
+          <Button
+            size="sm" variant="ghost" className="ml-auto"
+            onClick={() => onSelect(w)}
+          >
+            Selecionar semana
+          </Button>
+        </div>
+      </Card>
+    </motion.div>
+  );
 }
 
 export function DashboardView() {
@@ -225,10 +718,13 @@ export function DashboardView() {
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
   const [detail, setDetail] = useState<WeekDetail | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailBusy, setDetailBusy] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
   const [heroCloseOpen, setHeroCloseOpen] = useState(false);
   const [q, setQ] = useState("");
+  // sequência de cliques no calendário: só o ÚLTIMO clique abre o preview
+  // (evita corrida quando o usuário troca de semana rápido demais)
+  const seqRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -237,6 +733,17 @@ export function DashboardView() {
       .catch((e) => toast.error((e as Error).message));
     return () => { alive = false; };
   }, []);
+
+  // v0.31 — Esc fecha o modo foco (voltar ao calendário); se um diálogo
+  // estiver aberto, ele tem prioridade e o painel fica onde está
+  useEffect(() => {
+    if (!detail) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !closeOpen && !heroCloseOpen) setDetail(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detail, closeOpen, heroCloseOpen]);
 
   // linhas do calendário: segundas cuja SEMANA intersecta o mês visível.
   // a semana é casada por INTERVALO (segunda..domingo da linha), não pela data
@@ -266,9 +773,6 @@ export function DashboardView() {
     return rows;
   }, [monthCursor, data]);
 
-  const today = new Date();
-  const todayIso = iso(today);
-
   // v0.18 — próximas semanas do card lateral (início estritamente futuro: a
   // de hoje é a do card de abertura). useMemo ANTES de qualquer early return —
   // hook depois do if(!data) muda a ordem entre renders e derruba a árvore
@@ -281,13 +785,18 @@ export function DashboardView() {
       .slice(0, 4);
   }, [data]);
 
+  // v0.31 — abrir/ trocar a semana do preview; estado de BUSY dá o véu de
+  // carregamento quando o usuário pulsa para outra semana com o painel aberto
   const openWeek = async (w: LiveWeek) => {
+    const mySeq = ++seqRef.current;
+    setQ("");
+    setDetailBusy(true);
     try {
       const d = await api<WeekDetail>(`/api/dashboard?weekId=${w.id}`);
+      if (mySeq !== seqRef.current) return; // já clicou noutra semana depois
       setDetail(d);
-      setQ("");
-      setDetailOpen(true);
     } catch (e) { toast.error((e as Error).message); }
+    finally { if (mySeq === seqRef.current) setDetailBusy(false); }
   };
 
   const goWeek = (w: LiveWeek, view: "lancamento" | "distribuicao" | "impressos") => {
@@ -300,7 +809,7 @@ export function DashboardView() {
     return (
       <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
         <Skeleton className="h-9 w-64" />
-        <Skeleton className="h-28 rounded-xl border-l-4" />
+        <Skeleton className="h-24 rounded-xl border-l-4" />
         <Skeleton className="h-96 rounded-xl" />
         <div className="grid gap-4 md:grid-cols-3">
           <Skeleton className="h-40 rounded-xl" />
@@ -310,9 +819,6 @@ export function DashboardView() {
       </div>
     );
   }
-
-  const w = detail?.week;
-  const st = w ? STATUS[w.status] ?? STATUS.ABERTA : null;
 
   // v0.18 — semana em andamento (card de abertura)
   const hero = data.atual;
@@ -355,564 +861,190 @@ export function DashboardView() {
     },
   ] : [];
 
-  // filtro de busca (sem acento) — alimenta as três abas do detalhe
-  const nq = norm(q.trim());
-  const hasQ = nq.length > 0;
-
-  // listas pós-filtro (por escola / por item / entregas)
-  const escolasVis = detail
-    ? detail.escolas.filter((s) =>
-        !hasQ ||
-        norm(s.name).includes(nq) ||
-        s.items.some((it) => norm(it.product).includes(nq) || (it.supplier && norm(it.supplier).includes(nq))))
-    : [];
-  const itensVis = detail
-    ? detail.porItem.filter((it) =>
-        !hasQ ||
-        norm(it.name).includes(nq) ||
-        it.escolas.some((e) => norm(e.school).includes(nq) || (e.supplier && norm(e.supplier).includes(nq))))
-    : [];
-  const pedidosVis = detail
-    ? detail.pedidos.filter((o) =>
-        !hasQ || norm(o.supplier).includes(nq) || o.items.some((i) => norm(i.product).includes(nq)))
-    : [];
-  const guiasVis = detail
-    ? [...detail.guias.porEscola]
-        .sort((a, b) => Number(a.confirmed) - Number(b.confirmed)) // pendentes primeiro
-        .filter((g) => !hasQ || norm(g.school).includes(nq) || g.items.some((i) => norm(i.product).includes(nq)))
-    : [];
+  const navMonth = (dir: 1 | -1) =>
+    setMonthCursor(new Date(monthCursor.getFullYear(), monthCursor.getMonth() + dir, 1));
+  const goToday = () => {
+    const d = new Date();
+    setMonthCursor(new Date(d.getFullYear(), d.getMonth(), 1));
+  };
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Iniciar</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          {hero
-            ? `${me?.name?.split(" ")[0] ?? "Olá"}, o fluxo da semana está na pipeline abaixo — o calendário é a referência completa.`
-            : `${me?.name?.split(" ")[0] ?? "Olá"}, clique numa semana para conferir o pedido — item por item, quem entrega e o que ainda falta chegar.`}
-        </p>
-      </div>
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-4">
+      {/* ── MODO VISÃO GERAL: pipeline + calendário inteiro + lateral ────── */}
+      {!detail && (
+        <>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">Iniciar</h1>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              {hero
+                ? `${me?.name?.split(" ")[0] ?? "Olá"}, o fluxo da semana está na pipeline abaixo — o calendário é a referência completa.`
+                : `${me?.name?.split(" ")[0] ?? "Olá"}, clique numa semana para conferir o pedido — item por item, quem entrega e o que ainda falta chegar.`}
+            </p>
+          </div>
 
-      {/* ── PIPELINE DA SEMANA (v0.30 — compacta, o fluxo em 4 etapas) ── */}
-      {hero && heroSt ? (
-        <Card className={cn("border-l-4", heroSt.line)}>
-          <CardContent className="p-4 sm:p-5 space-y-3.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", heroSt.dot)} />
-              <h2 className="text-base font-bold tracking-tight leading-none">{hero.label}</h2>
-              <Badge variant="secondary" className={heroSt.badge}>{heroSt.txt}</Badge>
-              {hero.status === "ABERTA" && cd && (
-                <span className={cn("text-[11px] font-bold px-2 py-1 rounded-md tabular-nums shrink-0", cd.cls)}>
-                  {cd.txt}
-                </span>
-              )}
-              <span className="ml-auto flex items-center gap-3">
-                <span className="hidden md:flex items-center gap-3 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> fecha {fmtBR(dateOnly(hero.closeDue))}</span>
-                  <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> vans {hero.dispatchFrom ? `${fmtBR(dateOnly(hero.dispatchFrom))} e ${fmtBR(dateOnly(hero.dispatchTo ?? hero.dispatchFrom))}` : "—"}</span>
-                  <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {hero.deliveryDate ? fmtBR(dateOnly(hero.deliveryDate)) : "—"}</span>
-                </span>
-                <Button size="sm" variant="ghost" onClick={() => openWeek(hero)}>
-                  Detalhes <ArrowRight className="w-3.5 h-3.5" />
-                </Button>
-              </span>
-            </div>
-            {hero.note && <p className="text-xs text-amber-600 dark:text-amber-400">📍 {hero.note}</p>}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-              {steps.map((s) => <PipelineStep key={s.key} s={s} />)}
-            </div>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardContent className="p-4 text-sm text-muted-foreground">
-            Nenhuma semana no horizonte — {me?.role === "ADMIN" ? "gere o calendário do ano em Cadastros." : "aguardando o Adm preparar o calendário do ano."}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* ── CALENDÁRIO INTERATIVO — evidência principal (v0.30: largura total) ── */}
-        <Card className="overflow-hidden shadow-soft">
-          <CardHeader className="pb-3">
-            <div className="flex items-center gap-2">
-              <CalendarDays className="w-5 h-5 text-primary" />
-              <CardTitle className="text-base">
-                {MESES[monthCursor.getMonth()]} {monthCursor.getFullYear()}
-              </CardTitle>
-              <div className="ml-auto flex items-center gap-1">
-                <Button size="sm" variant="ghost" className="h-8 w-8 p-0"
-                  onClick={() => setMonthCursor(new Date(monthCursor.getFullYear(), monthCursor.getMonth() - 1, 1))}>
-                  <ArrowLeft className="w-4 h-4" />
-                </Button>
-                <Button size="sm" variant="outline" className="h-8"
-                  onClick={() => { const d = new Date(); setMonthCursor(new Date(d.getFullYear(), d.getMonth(), 1)); }}>
-                  hoje
-                </Button>
-                <Button size="sm" variant="ghost" className="h-8 w-8 p-0"
-                  onClick={() => setMonthCursor(new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 1))}>
-                  <ArrowRight className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="p-0">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={`${monthCursor.getFullYear()}-${monthCursor.getMonth()}`}
-                initial={{ opacity: 0, x: 14 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -14 }}
-                transition={{ duration: 0.18 }}
-              >
-                {/* cabeçalho dos dias */}
-                <div className="grid grid-cols-[112px_repeat(7,1fr)] text-[11px] font-semibold uppercase tracking-wide text-muted-foreground border-b bg-muted/40">
-                  <div className="px-2 py-1.5">semana</div>
-                  {DIAS.map((d) => <div key={d} className="px-2 py-1.5 text-center border-l">{d}</div>)}
+          {/* ── PIPELINE DA SEMANA (v0.31 — mais baixa ainda) ───────────── */}
+          {hero && heroSt ? (
+            <Card className={cn("border-l-4", heroSt.line)}>
+              <CardContent className="p-3 sm:p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", heroSt.dot)} />
+                  <h2 className="text-sm font-bold tracking-tight leading-none">{hero.label}</h2>
+                  <Badge variant="secondary" className={heroSt.badge}>{heroSt.txt}</Badge>
+                  {hero.status === "ABERTA" && cd && (
+                    <span className={cn("text-[10px] font-bold px-1.5 py-1 rounded-md tabular-nums shrink-0", cd.cls)}>
+                      {cd.txt}
+                    </span>
+                  )}
+                  <span className="ml-auto flex items-center gap-3">
+                    <span className="hidden lg:flex items-center gap-3 text-[11px] text-muted-foreground">
+                      <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> fecha {fmtBR(dateOnly(hero.closeDue))}</span>
+                      <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> vans {hero.dispatchFrom ? `${fmtBR(dateOnly(hero.dispatchFrom))} e ${fmtBR(dateOnly(hero.dispatchTo ?? hero.dispatchFrom))}` : "—"}</span>
+                      <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {hero.deliveryDate ? fmtBR(dateOnly(hero.deliveryDate)) : "—"}</span>
+                    </span>
+                    <Button size="sm" variant="ghost" className="h-8" onClick={() => openWeek(hero)}>
+                      Detalhes <ArrowRight className="w-3.5 h-3.5" />
+                    </Button>
+                  </span>
                 </div>
+                {hero.note && <p className="text-[11px] leading-snug text-amber-600 dark:text-amber-400">📍 {hero.note}</p>}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5">
+                  {steps.map((s) => <PipelineStep key={s.key} s={s} />)}
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <Card>
+              <CardContent className="p-4 text-sm text-muted-foreground">
+                Nenhuma semana no horizonte — {me?.role === "ADMIN" ? "gere o calendário do ano em Cadastros." : "aguardando o Adm preparar o calendário do ano."}
+              </CardContent>
+            </Card>
+          )}
 
-                {monthRows.map(({ monday, week }) => {
-                  const ws = week ? STATUS[week.status] ?? STATUS.ABERTA : null;
-                  const days = Array.from({ length: 7 }, (_, i) => {
-                    const d = new Date(monday);
-                    d.setDate(d.getDate() + i);
-                    return d;
-                  });
-                  const isTodayWeek = days.some((d) => iso(d) === todayIso);
-                  const startIso = week ? iso(dateOnly(week.startDate)) : null;
-                  const shifted = week ? dateOnly(week.startDate).getDay() !== 1 : false;
+          {/* ── CALENDÁRIO INTERATIVO — evidência principal, largura total ── */}
+          <CalendarCard
+            rows={monthRows}
+            month={monthCursor}
+            onNav={navMonth}
+            onToday={goToday}
+            onOpen={openWeek}
+            focusId={null}
+            compact={false}
+          />
+
+          {/* ── LATERAL EM LINHA: pendências · próximas semanas · estoque ── */}
+          <div className="grid gap-4 md:grid-cols-3 items-start">
+            <Card>
+              <CardHeader className="pb-2"><CardTitle className="text-base">Pendências</CardTitle></CardHeader>
+              <CardContent className="space-y-2">
+                {data.pendencias.length === 0 && (
+                  <p className="text-sm text-muted-foreground">Nada pendente. Tudo no lugar. 🌿</p>
+                )}
+                {data.pendencias.map((p, i) => (
+                  <button
+                    key={i}
+                    onClick={() => {
+                      const wk = data.weeks.find((x) => x.id === p.weekId);
+                      if (wk) goWeek(wk, p.kind === "lancamento" ? "lancamento" : p.kind === "distribuir" ? "distribuicao" : "impressos");
+                    }}
+                    className="w-full flex items-center gap-3 text-left rounded-lg border px-3 py-2.5 hover:bg-accent/50 transition-colors text-sm"
+                  >
+                    {p.kind === "lancamento" && <PencilLine className="w-4 h-4 text-amber-600 shrink-0" />}
+                    {p.kind === "distribuir" && <Split className="w-4 h-4 text-primary shrink-0" />}
+                    {p.kind === "despacho" && <Truck className="w-4 h-4 text-emerald-600 shrink-0" />}
+                    <span className="flex-1">{p.label}</span>
+                    <ArrowRight className="w-4 h-4 text-muted-foreground" />
+                  </button>
+                ))}
+              </CardContent>
+            </Card>
+
+            {/* v0.18 — o lugar do "Sistema de contratos" (placeholder estático
+                desde a v0.1) agora mostra o que vem DEPOIS da semana em andamento:
+                prazos das próximas semanas; um clique abre a conferência */}
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base flex items-center gap-2"><CalendarClock className="w-4 h-4" /> Próximas semanas</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1">
+                {proximas.length === 0 && (
+                  <p className="text-sm text-muted-foreground">Nada marcado à frente — o calendário do ano é gerado em Cadastros.</p>
+                )}
+                {proximas.map((x) => {
+                  const xs = STATUS[x.status] ?? STATUS.ABERTA;
                   return (
-                    <div
-                      key={iso(monday)}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        if (week) openWeek(week);
-                        else toast.info("Nenhuma semana registrada nesta data — o calendário do ano é gerado em Cadastros.");
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          if (week) openWeek(week);
-                          else toast.info("Nenhuma semana registrada nesta data — o calendário do ano é gerado em Cadastros.");
-                        }
-                      }}
-                      className={cn(
-                        "grid grid-cols-[112px_repeat(7,1fr)] border-b border-l-4 transition-colors cursor-pointer",
-                        week
-                          ? cn("border-l-transparent", ws?.row, isTodayWeek && "bg-muted/40")
-                          : "opacity-40 border-l-transparent hover:opacity-75"
-                      )}
+                    <button
+                      key={x.id}
+                      onClick={() => openWeek(x)}
+                      className="w-full flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-accent/50 transition-colors text-sm"
                     >
-                      {/* chip da semana — rótulo REAL (igual ao seletor do topo) */}
-                      <div className="px-2 py-2 flex items-center gap-1.5 border-r min-w-0">
-                        <span className={cn("w-2 h-2 rounded-full shrink-0", ws?.dot ?? "bg-muted-foreground/30")} />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1">
-                            <span className="text-sm font-bold leading-none">
-                              {week ? fmtBR(week.startDate) : fmtBR(monday)}
-                            </span>
-                            {shifted && (
-                              <span
-                                title={week?.note ?? "início da semana deslocado"}
-                                className="text-amber-600 dark:text-amber-400"
-                              >
-                                <CalendarClock className="w-3.5 h-3.5" />
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-muted-foreground truncate">
-                            {week ? ws?.txt ?? week.status : "sem registro"}
-                          </div>
-                        </div>
-                      </div>
-                      {/* dias */}
-                      {days.map((d, i) => {
-                        const weekend = i >= 5;
-                        const isToday = iso(d) === todayIso;
-                        const isStart = shifted && startIso === iso(d);
-                        return (
-                          <div
-                            key={i}
-                            className={cn(
-                              "min-h-[4.25rem] px-1.5 py-1.5 border-l text-xs",
-                              weekend && "bg-muted/20",
-                              week && !weekend && ws?.dot === "bg-amber-500" && "bg-amber-500/[0.04]",
-                              week && !weekend && ws?.dot === "bg-primary" && "bg-primary/[0.04]",
-                              week && !weekend && ws?.dot === "bg-emerald-600" && "bg-emerald-600/[0.04]",
-                              d.getMonth() !== monthCursor.getMonth() && "opacity-30"
-                            )}
-                          >
-                            <span className={cn(
-                              "inline-grid place-items-center w-7 h-7 rounded-full tabular-nums text-[13px]",
-                              isToday && "bg-primary text-primary-foreground font-bold",
-                              isStart && "ring-1 ring-amber-500/70 font-bold text-amber-700 dark:text-amber-400"
-                            )}>
-                              {d.getDate()}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                      <span className={cn("w-2 h-2 rounded-full shrink-0", xs.dot)} />
+                      <span className="font-medium tabular-nums">{fmtBR(x.startDate)}</span>
+                      <span className="text-[11px] text-muted-foreground truncate">{xs.txt}</span>
+                      <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
+                        fecha {fmtBR(dateOnly(x.closeDue))}
+                      </span>
+                    </button>
                   );
                 })}
-              </motion.div>
-            </AnimatePresence>
-            <div className="flex flex-wrap items-center gap-4 px-4 py-2.5 text-[11px] text-muted-foreground border-t bg-muted/30">
-              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-500" /> em lançamento</span>
-              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-primary" /> fechada</span>
-              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-600" /> enviada/despachada</span>
-              <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400"><CalendarClock className="w-3 h-3" /> início deslocado</span>
-              <span className="ml-auto">clique para conferir — ou lançar, se aberta</span>
-            </div>
-          </CardContent>
-        </Card>
+              </CardContent>
+            </Card>
 
-        {/* ── LATERAL EM LINHA: pendências · próximas semanas · estoque ── */}
-        <div className="grid gap-4 md:grid-cols-3 items-start mt-4">
-          <Card>
-            <CardHeader className="pb-2"><CardTitle className="text-base">Pendências</CardTitle></CardHeader>
-            <CardContent className="space-y-2">
-              {data.pendencias.length === 0 && (
-                <p className="text-sm text-muted-foreground">Nada pendente. Tudo no lugar. 🌿</p>
-              )}
-              {data.pendencias.map((p, i) => (
-                <button
-                  key={i}
-                  onClick={() => {
-                    const wk = data.weeks.find((x) => x.id === p.weekId);
-                    if (wk) goWeek(wk, p.kind === "lancamento" ? "lancamento" : p.kind === "distribuir" ? "distribuicao" : "impressos");
-                  }}
-                  className="w-full flex items-center gap-3 text-left rounded-lg border px-3 py-2.5 hover:bg-accent/50 transition-colors text-sm"
-                >
-                  {p.kind === "lancamento" && <PencilLine className="w-4 h-4 text-amber-600 shrink-0" />}
-                  {p.kind === "distribuir" && <Split className="w-4 h-4 text-primary shrink-0" />}
-                  {p.kind === "despacho" && <Truck className="w-4 h-4 text-emerald-600 shrink-0" />}
-                  <span className="flex-1">{p.label}</span>
-                  <ArrowRight className="w-4 h-4 text-muted-foreground" />
-                </button>
-              ))}
-            </CardContent>
-          </Card>
-
-          {/* v0.18 — o lugar do "Sistema de contratos" (placeholder estático
-              desde a v0.1) agora mostra o que vem DEPOIS da semana em andamento:
-              prazos das próximas semanas; um clique abre a conferência */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base flex items-center gap-2"><CalendarClock className="w-4 h-4" /> Próximas semanas</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1">
-              {proximas.length === 0 && (
-                <p className="text-sm text-muted-foreground">Nada marcado à frente — o calendário do ano é gerado em Cadastros.</p>
-              )}
-              {proximas.map((x) => {
-                const xs = STATUS[x.status] ?? STATUS.ABERTA;
-                return (
-                  <button
-                    key={x.id}
-                    onClick={() => openWeek(x)}
-                    className="w-full flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-accent/50 transition-colors text-sm"
-                  >
-                    <span className={cn("w-2 h-2 rounded-full shrink-0", xs.dot)} />
-                    <span className="font-medium tabular-nums">{fmtBR(x.startDate)}</span>
-                    <span className="text-[11px] text-muted-foreground">{xs.txt}</span>
-                    <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
-                      fecha {fmtBR(dateOnly(x.closeDue))}
-                    </span>
-                  </button>
-                );
-              })}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base flex items-center gap-2"><Boxes className="w-4 h-4" /> Estoque CD</CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm space-y-1.5">
-              {data.estoqueAlertas.length === 0 ? (
-                <p className="text-muted-foreground">Disponível positivo em todos os itens.</p>
-              ) : (
-                data.estoqueAlertas.map((a) => (
-                  <div key={a.name} className="flex items-center gap-2 text-sm">
-                    <AlertTriangle className="w-3.5 h-3.5 text-destructive shrink-0" />
-                    <span className="flex-1">{a.name}</span>
-                    <span className="font-semibold text-destructive">
-                      {a.available < 0 ? `${a.available.toLocaleString("pt-BR")} ${a.unit} (a cobrir)` : "esgotado"}
-                    </span>
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-      </div>
-
-      {/* ── SHEET: detalhe da semana ─────────────────────────────── */}
-      <Sheet open={detailOpen} onOpenChange={(o) => { setDetailOpen(o); if (!o) setDetail(null); }}>
-        <SheetContent className="w-full sm:max-w-xl p-0 flex flex-col">
-          {w && st && detail && (
-            <>
-              <SheetHeader className="px-5 pt-5 pb-3 border-b shrink-0">
-                <div className="flex items-center gap-2">
-                  <SheetTitle className="text-xl">{w.label}</SheetTitle>
-                  <Badge variant="secondary" className={st.badge}>{st.txt}</Badge>
-                </div>
-                <SheetDescription className="flex flex-wrap gap-x-4 gap-y-1">
-                  <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> fecha {fmtBR(dateOnly(w.closeDue))}</span>
-                  <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> vans {w.dispatchFrom ? `${fmtBR(dateOnly(w.dispatchFrom))} e ${fmtBR(dateOnly(w.dispatchTo ?? w.dispatchFrom))}` : "—"}</span>
-                  <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {w.deliveryDate ? fmtBR(dateOnly(w.deliveryDate)) : "—"}</span>
-                </SheetDescription>
-                {w.note && <p className="text-xs text-amber-600 dark:text-amber-400">📍 {w.note}</p>}
-              </SheetHeader>
-
-              {/* progresso + busca */}
-              <div className="px-5 pt-4 pb-3 border-b space-y-3 shrink-0">
-                <div className="space-y-1.5">
-                  <div className="flex items-baseline justify-between text-sm">
-                    <span className="font-semibold">Lançamento</span>
-                    <span className="text-muted-foreground tabular-nums text-xs">
-                      {detail.progresso.escolasCom}/{detail.progresso.totalEscolas} escolas lançaram · {detail.progresso.totalItens} itens
-                    </span>
-                  </div>
-                  <Progress value={detail.progresso.totalEscolas ? (detail.progresso.escolasCom / detail.progresso.totalEscolas) * 100 : 0} className="h-2" />
-                </div>
-                <div className="relative">
-                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                  <Input
-                    value={q}
-                    onChange={(e) => setQ(e.target.value)}
-                    placeholder="Buscar por item, escola ou fornecedor…"
-                    className="pl-8 pr-8 h-9"
-                  />
-                  {q && (
-                    <button
-                      onClick={() => setQ("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      title="Limpar busca"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* abas */}
-              <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-5 pt-3 pb-4">
-                <Tabs defaultValue="escola">
-                  <TabsList className="w-full mb-3">
-                    <TabsTrigger value="escola" className="flex-1">Por escola</TabsTrigger>
-                    <TabsTrigger value="item" className="flex-1">Por item</TabsTrigger>
-                    <TabsTrigger value="entregas" className="flex-1">Entregas</TabsTrigger>
-                  </TabsList>
-
-                  {/* ── Por escola ─────────────────────────────── */}
-                  <TabsContent value="escola" className="mt-1 space-y-2">
-                    {escolasVis.length === 0 ? <EmptyHint q={q} /> : escolasVis.map((s) => {
-                      const nameHit = hasQ && norm(s.name).includes(nq);
-                      const items = !hasQ || nameHit
-                        ? s.items
-                        : s.items.filter((it) => norm(it.product).includes(nq) || (it.supplier && norm(it.supplier).includes(nq)));
-                      return (
-                        <Collapsible key={s.schoolId}>
-                          <div className={cn("rounded-lg border px-3 py-2", s.itens === 0 && "opacity-60")}>
-                            <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                              <School className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                              <span className="font-medium text-sm truncate">{s.name}</span>
-                              <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
-                                {s.itens > 0 ? `${s.items.length} itens` : "sem lançamento"}
-                              </span>
-                              {s.qty > 0 && <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(s.qty)}</span>}
-                              <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                            </CollapsibleTrigger>
-                            <CollapsibleContent>
-                              {s.itens === 0 ? (
-                                <p className="pt-2 text-xs text-muted-foreground">Nenhum pedido lançado para esta escola nesta semana.</p>
-                              ) : (
-                                /* v0.18 — mesma organização da grade de lançamento:
-                                   faixa de categoria (ordem do Cadastros) e, por
-                                   baixo, os itens na ordem que a escola digitou */
-                                <div className="pt-2 mt-2 border-t">
-                                  {groupByCat(items).map(([cat, its]) => (
-                                    <Fragment key={cat}>
-                                      <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                                        {cat}
-                                      </div>
-                                      <div className="divide-y">
-                                        {its.map((it) => (
-                                          <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs">
-                                            <span className="flex-1 truncate">{it.product}</span>
-                                            <SupplierTag supplier={it.supplier} cd={it.cd} />
-                                            <span className="tabular-nums shrink-0 font-medium">{fmtQty(it.qty)} {it.unit}</span>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </Fragment>
-                                  ))}
-                                </div>
-                              )}
-                            </CollapsibleContent>
-                          </div>
-                        </Collapsible>
-                      );
-                    })}
-                  </TabsContent>
-
-                  {/* ── Por item ────────────────────────────────── */}
-                  <TabsContent value="item" className="mt-1 space-y-2">
-                    {itensVis.length === 0 ? <EmptyHint q={q} /> : groupByCat(itensVis).map(([cat, its]) => (
-                      <Fragment key={cat}>
-                        <div className="pt-1.5 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
-                        {its.map((it) => {
-                          const nameHit = hasQ && norm(it.name).includes(nq);
-                          const schs = !hasQ || nameHit
-                            ? it.escolas
-                            : it.escolas.filter((e) => norm(e.school).includes(nq) || (e.supplier && norm(e.supplier).includes(nq)));
-                          return (
-                            <Collapsible key={it.productId}>
-                              <div className="rounded-lg border px-3 py-2">
-                                <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                                  <Package className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                                  <span className="font-medium text-sm truncate">{it.name}</span>
-                                  <span className="ml-auto shrink-0"><ItemOriginTag it={it} /></span>
-                                  <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(it.qty)} {it.unit}</span>
-                                  <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                                </CollapsibleTrigger>
-                                <CollapsibleContent>
-                                  <div className="pt-2 mt-2 border-t divide-y">
-                                    {schs.map((e) => (
-                                      <div key={e.school} className="flex items-center gap-2 py-1.5 text-xs">
-                                        <span className="flex-1 truncate">{e.school}</span>
-                                        {!it.cd && <SupplierTag supplier={e.supplier} cd={false} />}
-                                        <span className="tabular-nums shrink-0 font-medium">{fmtQty(e.qty)} {it.unit}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </CollapsibleContent>
-                              </div>
-                            </Collapsible>
-                          );
-                        })}
-                      </Fragment>
-                    ))}
-                  </TabsContent>
-
-                  {/* ── Entregas ────────────────────────────────── */}
-                  <TabsContent value="entregas" className="mt-1 space-y-4">
-                    {detail.pedidos.length === 0 && detail.guias.total === 0 && (
-                      <p className="text-sm text-muted-foreground leading-relaxed">
-                        Pedidos aos fornecedores e guias do CD são gerados quando a semana é enviada (fechamento → distribuição → envio).
-                      </p>
-                    )}
-                    {pedidosVis.length > 0 && (
-                      <div className="space-y-2">
-                        <div className="text-sm font-semibold">Pedidos aos fornecedores</div>
-                        {pedidosVis.map((o) => (
-                          <Collapsible key={`${o.supplier}-${o.version}`}>
-                            <div className="rounded-lg border px-3 py-2">
-                              <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                                <Truck className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                                <span className="font-medium text-sm truncate">{o.supplier}</span>
-                                {o.version > 1 && (
-                                  <Badge variant="secondary" className="text-[10px] h-5 shrink-0">REV {o.version}</Badge>
-                                )}
-                                <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
-                                  {o.items.length} itens · {fmtBR(o.generatedAt)}
-                                </span>
-                                <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                              </CollapsibleTrigger>
-                              <CollapsibleContent>
-                                <div className="pt-2 mt-2 border-t divide-y">
-                                  {o.items.map((i) => (
-                                    <div key={i.product} className="flex justify-between gap-2 py-1.5 text-xs">
-                                      <span className="truncate">{i.product}</span>
-                                      <span className="tabular-nums font-medium shrink-0">{fmtQty(i.qty)} {i.unit}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </CollapsibleContent>
-                            </div>
-                          </Collapsible>
-                        ))}
-                      </div>
-                    )}
-                    {guiasVis.length > 0 && (
-                      <div className="space-y-2">
-                        <div className="text-sm font-semibold">Guias do CD → escolas (estocáveis)</div>
-                        {guiasVis.map((g) => (
-                          <Collapsible key={`${g.school}-${g.number}`}>
-                            <div className={cn("rounded-lg border px-3 py-2", g.confirmed ? "opacity-70" : "border-amber-500/40")}>
-                              <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                                {g.confirmed
-                                  ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                  : <Clock className="w-4 h-4 text-amber-600 shrink-0" />}
-                                <span className="font-medium text-sm truncate">{g.school}</span>
-                                {g.isSupplement && (
-                                  <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] h-5 shrink-0">suplementar</Badge>
-                                )}
-                                <span className={cn("ml-auto text-[11px] tabular-nums shrink-0", g.confirmed ? "text-muted-foreground" : "font-semibold text-amber-700 dark:text-amber-400")}>
-                                  {g.confirmed ? `entregue ${g.confirmedAt ? fmtBR(g.confirmedAt) : ""}` : "a confirmar"}
-                                </span>
-                                <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                              </CollapsibleTrigger>
-                              <CollapsibleContent>
-                                {g.reason && <p className="pt-2 text-xs italic text-muted-foreground">motivo: {g.reason}</p>}
-                                <div className="pt-2 mt-2 border-t divide-y">
-                                  {g.items.map((i) => (
-                                    <div key={i.product} className="flex justify-between gap-2 py-1.5 text-xs">
-                                      <span className="truncate">{i.product}</span>
-                                      <span className="tabular-nums font-medium shrink-0">{fmtQty(i.qty)} {i.unit}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </CollapsibleContent>
-                            </div>
-                          </Collapsible>
-                        ))}
-                      </div>
-                    )}
-                  </TabsContent>
-                </Tabs>
-              </div>
-
-              {/* ações */}
-              <div className="border-t px-5 py-3 flex flex-wrap gap-2 bg-muted/30 shrink-0">
-                {w.status === "ABERTA" && (
-                  <Button size="sm" onClick={() => { goWeek(w, "lancamento"); setDetailOpen(false); }}>
-                    <PencilLine className="w-3.5 h-3.5" /> Lançar / conferir
-                  </Button>
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base flex items-center gap-2"><Boxes className="w-4 h-4" /> Estoque CD</CardTitle>
+              </CardHeader>
+              <CardContent className="text-sm space-y-1.5">
+                {data.estoqueAlertas.length === 0 ? (
+                  <p className="text-muted-foreground">Disponível positivo em todos os itens.</p>
+                ) : (
+                  data.estoqueAlertas.map((a) => (
+                    <div key={a.name} className="flex items-center gap-2 text-sm">
+                      <AlertTriangle className="w-3.5 h-3.5 text-destructive shrink-0" />
+                      <span className="flex-1">{a.name}</span>
+                      <span className="font-semibold text-destructive">
+                        {a.available < 0 ? `${a.available.toLocaleString("pt-BR")} ${a.unit} (a cobrir)` : "esgotado"}
+                      </span>
+                    </div>
+                  ))
                 )}
-                {w.status === "ABERTA" && me?.role === "ADMIN" && (
-                  <Button size="sm" variant="outline" onClick={() => setCloseOpen(true)}>
-                    <Lock className="w-3.5 h-3.5" /> Fechar semana
-                  </Button>
-                )}
-                {w.status === "FECHADA" && me?.role === "ADMIN" && (
-                  <Button size="sm" onClick={() => { goWeek(w, "distribuicao"); setDetailOpen(false); }}>
-                    <Split className="w-3.5 h-3.5" /> Distribuir
-                  </Button>
-                )}
-                {w.status === "ENVIADA" && (
-                  <Button size="sm" variant="outline" onClick={() => { goWeek(w, "impressos"); setDetailOpen(false); }}>
-                    <Printer className="w-3.5 h-3.5" /> Guias e pedidos
-                  </Button>
-                )}
-                {/* v0.18 — a grade completa (produtos × escolas, mesma tela que a
-                    escola digitou, agora em modo leitura) a um clique da conferência */}
-                {(w.status === "FECHADA" || w.status === "ENVIADA") && (
-                  <Button size="sm" variant="outline" onClick={() => { goWeek(w, "lancamento"); setDetailOpen(false); }}>
-                    <PencilLine className="w-3.5 h-3.5" /> Ver grade
-                  </Button>
-                )}
-                <Button
-                  size="sm" variant="ghost" className="ml-auto"
-                  onClick={() => { setWeek(w.id, w.label); setDetailOpen(false); }}
-                >
-                  Selecionar semana
-                </Button>
-              </div>
-            </>
-          )}
-        </SheetContent>
-      </Sheet>
+              </CardContent>
+            </Card>
+          </div>
+        </>
+      )}
+
+      {/* ── MODO FOCO (v0.31): preview da semana + calendário compacto ao lado ──
+          O clique numa semana ENCOLHE o calendário para a coluna esquerda (o
+          layoutId anima o movimento) e abre o painel grande na direita — o
+          usuário troca de semana no rail sem fechar o preview. Sem
+          AnimatePresence no contêiner: os dois calendários nunca coexistem,
+          então a "entrega" do layoutId acontece limpa nas duas direções. */}
+      {detail && (
+        <div className="grid gap-4 lg:grid-cols-[minmax(280px,330px)_minmax(0,1fr)] items-start">
+          <div className="min-w-0 lg:sticky lg:top-[4.75rem]">
+            <CalendarCard
+              rows={monthRows}
+              month={monthCursor}
+              onNav={navMonth}
+              onToday={goToday}
+              onOpen={openWeek}
+              focusId={detail.week.id}
+              compact
+            />
+          </div>
+          <DetailPanel
+            detail={detail}
+            busy={detailBusy}
+            q={q}
+            setQ={setQ}
+            me={me}
+            onGo={goWeek}
+            onFechar={() => setCloseOpen(true)}
+            onSelect={(w) => { setWeek(w.id, w.label); setDetail(null); }}
+            onClose={() => setDetail(null)}
+          />
+        </div>
+      )}
 
       {detail && (
         <CloseWeekDialog
