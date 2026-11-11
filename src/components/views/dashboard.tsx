@@ -237,7 +237,7 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
   // grid — as 7 células empilhavam na vertical (bug do calendário esticado).
   // No modo compacto é a MESMA grade em miniatura: 7 colunas, células baixas.
   const grid = compact
-    ? "grid grid-cols-[84px_repeat(7,1fr)]"
+    ? "grid grid-cols-[92px_repeat(7,1fr)]"
     : "grid grid-cols-[112px_repeat(7,1fr)]";
   return (
     <motion.div
@@ -272,10 +272,11 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
               exit={{ opacity: 0, x: compact ? 10 : -14 }}
               transition={{ duration: 0.18 }}
             >
-              {/* cabeçalho dos dias */}
-              <div className={cn(grid, "text-[11px] font-semibold uppercase tracking-wide text-muted-foreground border-b bg-muted/40")}>
-                <div className="px-2 py-1.5">semana</div>
-                {DIAS.map((d) => <div key={d} className="px-2 py-1.5 text-center border-l">{d}</div>)}
+              {/* cabeçalho dos dias — na miniatura, fonte menor e padding justo
+                  para seg/ter/qua… não quebrarem linha (bug da v0.32) */}
+              <div className={cn(grid, "font-semibold uppercase text-muted-foreground border-b bg-muted/40", compact ? "text-[9px]" : "text-[11px] tracking-wide")}>
+                <div className={cn("border-r", compact ? "px-1 py-1 leading-none" : "px-2 py-1.5")}>semana</div>
+                {DIAS.map((d) => <div key={d} className={cn("border-l text-center whitespace-nowrap", compact ? "px-0.5 py-1 leading-none" : "px-2 py-1.5")}>{d}</div>)}
               </div>
 
               {rows.map(({ monday, week }) => {
@@ -314,7 +315,7 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
                     )}
                   >
                     {/* chip da semana — rótulo REAL (igual ao seletor do topo) */}
-                    <div className={cn("px-2 flex items-center gap-1.5 border-r min-w-0", compact ? "py-1.5" : "py-2")}>
+                    <div className={cn("flex items-center gap-1.5 border-r min-w-0", compact ? "px-1.5 py-1.5" : "px-2 py-2")}>
                       <span className={cn("w-2 h-2 rounded-full shrink-0", ws?.dot ?? "bg-muted-foreground/30")} />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1">
@@ -344,8 +345,8 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
                         <div
                           key={i}
                           className={cn(
-                            "px-1.5 py-1.5 border-l",
-                            compact ? "min-h-10 text-[11px]" : "min-h-[3.75rem] text-xs",
+                            "border-l",
+                            compact ? "px-1 py-1 min-h-10 text-[11px]" : "px-1.5 py-1.5 min-h-[3.75rem] text-xs",
                             weekend && "bg-muted/20",
                             week && !weekend && ws?.dot === "bg-amber-500" && "bg-amber-500/[0.04]",
                             week && !weekend && ws?.dot === "bg-sky-500" && "bg-sky-500/[0.07]",
@@ -502,7 +503,10 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
             </TabsList>
 
             {/* ── Por escola ─────────────────────────────── */}
-            <TabsContent value="escola" className="mt-1 space-y-2">
+            {/* v0.33 — 2 colunas no preview largo: aproveita o espaço
+                horizontal que sobrava ao lado do mini calendário */}
+            <TabsContent value="escola" className="mt-1">
+              <div className="grid gap-2 xl:grid-cols-2 items-start">
               {escolasVis.length === 0 ? <EmptyHint q={q} /> : escolasVis.map((s) => {
                 const nameHit = hasQ && norm(s.name).includes(nq);
                 const items = !hasQ || nameHit
@@ -551,13 +555,15 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                   </Collapsible>
                 );
               })}
+              </div>
             </TabsContent>
 
             {/* ── Por item ────────────────────────────────── */}
-            <TabsContent value="item" className="mt-1 space-y-2">
+            <TabsContent value="item" className="mt-1">
+              <div className="grid gap-x-3 gap-y-4 xl:grid-cols-2 items-start">
               {itensVis.length === 0 ? <EmptyHint q={q} /> : groupByCat(itensVis).map(([cat, its]) => (
-                <Fragment key={cat}>
-                  <div className="pt-1.5 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
+                <div key={cat} className="space-y-2 min-w-0">
+                  <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
                   {its.map((it) => {
                     const nameHit = hasQ && norm(it.name).includes(nq);
                     const schs = !hasQ || nameHit
@@ -588,14 +594,16 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                       </Collapsible>
                     );
                   })}
-                </Fragment>
+                </div>
               ))}
+              </div>
             </TabsContent>
 
             {/* ── Entregas ────────────────────────────────── */}
-            <TabsContent value="entregas" className="mt-1 space-y-4">
+            <TabsContent value="entregas" className="mt-1">
+              <div className="grid gap-4 xl:grid-cols-2 items-start">
               {detail.pedidos.length === 0 && detail.guias.total === 0 && (
-                <p className="text-sm text-muted-foreground leading-relaxed">
+                <p className="text-sm text-muted-foreground leading-relaxed xl:col-span-2">
                   Pedidos aos fornecedores e guias do CD são gerados quando a semana é enviada (fechamento → distribuição → envio).
                 </p>
               )}
@@ -666,6 +674,7 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                   ))}
                 </div>
               )}
+              </div>
             </TabsContent>
           </Tabs>
         </div>
@@ -716,6 +725,7 @@ export function DashboardView() {
   const setView = useApp((s) => s.setView);
   const setWeek = useApp((s) => s.setWeek);
   const bumpWeeks = useApp((s) => s.bumpWeeks);
+  const setSidebarMini = useApp((s) => s.setSidebarMini); // v0.33 — recolhe o menu no modo foco
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [monthCursor, setMonthCursor] = useState(() => {
@@ -749,6 +759,13 @@ export function DashboardView() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [detail, closeOpen, heroCloseOpen]);
+
+  // v0.33 — o modo foco recolhe o menu lateral a ícones (animação no shell);
+  // fechando o preview ou saindo da view, o menu volta ao normal
+  useEffect(() => {
+    setSidebarMini(!!detail);
+    return () => setSidebarMini(false);
+  }, [detail, setSidebarMini]);
 
   // linhas do calendário: segundas cuja SEMANA intersecta o mês visível.
   // a semana é casada por INTERVALO (segunda..domingo da linha), não pela data
@@ -874,7 +891,7 @@ export function DashboardView() {
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-4">
+    <div className={cn("p-4 sm:p-6 mx-auto space-y-4", detail ? "max-w-[1600px]" : "max-w-7xl")}>
       {/* ── MODO VISÃO GERAL: pipeline + calendário inteiro + lateral ────── */}
       {!detail && (
         <>
@@ -1025,7 +1042,7 @@ export function DashboardView() {
           AnimatePresence no contêiner: os dois calendários nunca coexistem,
           então a "entrega" do layoutId acontece limpa nas duas direções. */}
       {detail && (
-        <div className="grid gap-4 lg:grid-cols-[minmax(280px,330px)_minmax(0,1fr)] items-start">
+        <div className="grid gap-4 lg:grid-cols-[minmax(300px,370px)_minmax(0,1fr)] items-start">
           <div className="min-w-0 lg:sticky lg:top-[4.75rem]">
             <CalendarCard
               rows={monthRows}

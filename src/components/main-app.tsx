@@ -53,6 +53,7 @@ export function MainApp() {
   const weekLabel = useApp((s) => s.weekLabel);
   const setWeek = useApp((s) => s.setWeek);
   const weeksRev = useApp((s) => s.weeksRev);
+  const sidebarMini = useApp((s) => s.sidebarMini); // v0.33 — ícones só, no modo foco
   const [weeks, setWeeks] = useState<WeekOpt[]>([]);
   const [online, setOnline] = useState<OnlineUser[]>([]);
   const [dark, setDark] = useState(false);
@@ -162,15 +163,19 @@ export function MainApp() {
       {/* ─── Sidebar ─────────────────────────────────────────────────────── */}
       <aside
         className={cn(
-          "no-print fixed lg:static z-40 inset-y-0 left-0 w-[240px] shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col transition-transform",
+          // v0.33 — no modo foco do dashboard o menu recolhe a ícones (só no
+          // desktop; o drawer do mobile mantém 240px), com animação de largura
+          "no-print fixed lg:static z-40 inset-y-0 left-0 shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col transition-all duration-300 overflow-hidden",
+          "w-[240px]",
+          sidebarMini && "lg:w-[68px]",
           menuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
       >
-        <div className="h-14 flex items-center gap-2.5 px-4 border-b border-sidebar-border">
-          <div className="w-8 h-8 rounded-lg bg-primary grid place-items-center text-primary-foreground">
+        <div className={cn("h-14 flex items-center gap-2.5 border-b border-sidebar-border", sidebarMini ? "lg:justify-center lg:px-0" : "px-4")}>
+          <div className="w-8 h-8 rounded-lg bg-primary grid place-items-center text-primary-foreground shrink-0" title={sidebarMini ? "LRV Alimenta" : undefined}>
             <Leaf className="w-4 h-4" />
           </div>
-          <div className="leading-tight">
+          <div className={cn("leading-tight whitespace-nowrap transition-opacity duration-200", sidebarMini && "lg:hidden")}>
             <div className="font-bold tracking-tight">LRV Alimenta</div>
             <div className="text-[11px] text-muted-foreground">Alimentação Escolar · LRV</div>
           </div>
@@ -185,39 +190,45 @@ export function MainApp() {
             return (
               <button
                 key={n.key}
+                title={sidebarMini ? n.label : undefined}
                 onClick={() => { setView(n.key); setMenuOpen(false); }}
                 className={cn(
-                  "w-full flex items-center gap-3 rounded-lg px-3 h-10 text-sm font-medium transition-colors",
+                  "w-full flex items-center rounded-lg h-10 text-sm font-medium transition-colors",
+                  sidebarMini ? "lg:justify-center lg:px-0" : "gap-3 px-3",
                   active
                     ? "bg-primary text-primary-foreground"
                     : "text-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                 )}
               >
-                <n.icon className="w-4.5 h-4.5 w-[18px] h-[18px] shrink-0" />
-                {n.label}
+                <n.icon className="w-[18px] h-[18px] shrink-0" />
+                <span className={cn("whitespace-nowrap transition-opacity duration-200", sidebarMini && "lg:hidden")}>{n.label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-sidebar-border text-xs text-muted-foreground leading-relaxed">
-          Semestre {activeWeek?.semester ?? "—"} · {me.role === "ADMIN" ? "Adm" : me.role === "ESTOQUE" ? "Estoquista" : "Nutrição"}
-          <div className="mt-1 font-medium text-foreground">{me.name}</div>
-          <div className="mt-2.5 flex items-center gap-4">
+        <div className={cn("p-3 border-t border-sidebar-border text-xs text-muted-foreground leading-relaxed", sidebarMini && "lg:px-2")}>
+          <div className={cn("whitespace-nowrap transition-opacity duration-200", sidebarMini && "lg:hidden")}>
+            Semestre {activeWeek?.semester ?? "—"} · {me.role === "ADMIN" ? "Adm" : me.role === "ESTOQUE" ? "Estoquista" : "Nutrição"}
+          </div>
+          <div className={cn("mt-1 font-medium text-foreground truncate transition-opacity duration-200", sidebarMini && "lg:hidden")}>{me.name}</div>
+          <div className={cn("mt-2.5 flex items-center gap-4", sidebarMini && "lg:justify-center")}>
             <button
+              title={sidebarMini ? "Auditoria" : undefined}
               onClick={() => { setView("auditoria"); setMenuOpen(false); }}
               className={cn(
                 "flex items-center gap-1.5 font-medium transition-colors hover:text-primary",
                 view === "auditoria" && "text-primary"
               )}
             >
-              <ScrollText className="w-3.5 h-3.5" /> Auditoria
+              <ScrollText className="w-3.5 h-3.5" /><span className={cn("whitespace-nowrap", sidebarMini && "lg:hidden")}>Auditoria</span>
             </button>
             <button
+              title={sidebarMini ? me.name : undefined}
               onClick={() => signOut({ callbackUrl: "/" })}
               className="flex items-center gap-1.5 font-medium transition-colors hover:text-destructive"
             >
-              <LogOut className="w-3.5 h-3.5" /> Sair
+              <LogOut className="w-3.5 h-3.5" /><span className={cn("whitespace-nowrap", sidebarMini && "lg:hidden")}>Sair</span>
             </button>
           </div>
         </div>

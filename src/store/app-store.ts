@@ -25,11 +25,15 @@ interface AppState {
   activeSchoolId: string | null;
   weekLabel: string;
   weeksRev: number; // incrementa quando o estado de uma semana muda — o shell recarrega
+  // v0.33 — modo foco do dashboard recolhe o menu lateral a ícones para dar
+  // tela ao preview da semana; ao sair do foco, volta ao normal
+  sidebarMini: boolean;
   setMe: (me: Me | null) => void;
   setView: (v: ViewKey) => void;
   setWeek: (id: string | null, label?: string) => void;
   setSchool: (id: string | null) => void;
   bumpWeeks: () => void;
+  setSidebarMini: (v: boolean) => void;
 }
 
 export const useApp = create<AppState>((set) => ({
@@ -39,11 +43,13 @@ export const useApp = create<AppState>((set) => ({
   activeSchoolId: null,
   weekLabel: "",
   weeksRev: 0,
+  sidebarMini: false,
   setMe: (me) => set({ me }),
   setView: (view) => set({ view }),
   setWeek: (activeWeekId, weekLabel = "") => set({ activeWeekId, weekLabel }),
   setSchool: (activeSchoolId) => set({ activeSchoolId }),
   bumpWeeks: () => set((s) => ({ weeksRev: s.weeksRev + 1 })),
+  setSidebarMini: (sidebarMini) => set({ sidebarMini }),
 }));
 
 // fetch com erro padronizado — cache:"no-store" garante que atualizações de
