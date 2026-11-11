@@ -14,9 +14,10 @@ import { Input } from "@/components/ui/input";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
 import {
   ArrowRight, ArrowLeft, AlertTriangle, Boxes, Truck, PencilLine, Split, Printer,
-  CheckCircle2, Clock, LoaderCircle, School, CalendarDays, CalendarClock, ChevronRight,
+  CheckCircle2, Check, Clock, LoaderCircle, School, CalendarDays, CalendarClock, ChevronRight,
   Lock, Search, X, Package, Warehouse,
 } from "lucide-react";
+import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
 
 interface LiveWeek {
   id: string; label: string; status: string; startDate: string; closeDue: string; closeLate: boolean;
@@ -142,11 +143,12 @@ function SupplierTag({ supplier, cd }: { supplier: string | null; cd: boolean })
   return <Tag tone="wait" icon={Clock}>a distribuir</Tag>;
 }
 
-// ─── v0.35 — visão "Quem entrega" ───────────────────────────────────────────
-// Consolida os itens lançados das escolas por entregador: fornecedores, CD
-// (estocáveis) e "A distribuir" (itens ainda sem destino). Somar quantidade
-// aqui é válido: mesmo produto, mesma unidade.
-interface FornItem { product: string; unit: string; qty: number; escolas: string[]; category: string }
+// ─── v0.36 — visão "Fornecedores" ───────────────────────────────────────────
+// Consolida os itens lançados das escolas por fornecedor: cada fornecedor, CD
+// (estocáveis) e "A distribuir" (itens ainda sem destino), com a quantidade
+// total de cada produto no pedido. Somar aqui é válido: mesmo produto, mesma
+// unidade.
+interface FornItem { product: string; unit: string; qty: number; category: string }
 interface FornGroup { key: string; name: string; isCd: boolean; itens: FornItem[]; entregas: number }
 
 function buildFornGroups(detail: WeekDetail): FornGroup[] {
@@ -167,11 +169,10 @@ function buildFornGroups(detail: WeekDetail): FornGroup[] {
       }
       let p = g.itens.find((x) => x.product === it.product);
       if (!p) {
-        p = { product: it.product, unit: it.unit, qty: 0, escolas: [], category: it.category };
+        p = { product: it.product, unit: it.unit, qty: 0, category: it.category };
         g.itens.push(p);
       }
       p.qty += it.qty;
-      p.escolas.push(s.name);
       g.entregas++;
     }
   }
@@ -201,7 +202,7 @@ function SchoolDetailPanel({ s, hasQ, nq }: { s: DetailSchool | null; hasQ: bool
         <span className="font-semibold text-sm">{s.name}</span>
         {s.phase && (
           <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground bg-muted rounded px-1.5 py-0.5">
-            {s.phase}
+            {phaseOf(s.phase).label}
           </span>
         )}
         <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
@@ -223,7 +224,7 @@ function SchoolDetailPanel({ s, hasQ, nq }: { s: DetailSchool | null; hasQ: bool
               <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
               <div className="divide-y">
                 {its.map((it) => (
-                  <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs">
+                  <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs transition-colors hover:bg-muted/60">
                     <span className="flex-1 min-w-0 truncate" title={it.product}>{it.product}</span>
                     <SupplierTag supplier={it.supplier} cd={it.cd} />
                     <span className="w-[84px] shrink-0 text-right tabular-nums font-medium whitespace-nowrap">{fmtQty(it.qty)} {it.unit}</span>
@@ -238,8 +239,8 @@ function SchoolDetailPanel({ s, hasQ, nq }: { s: DetailSchool | null; hasQ: bool
   );
 }
 
-// detalhe de quem entrega: o que o fornecedor entrega consolidado (produto ×
-// qtd total × escolas atendidas) e, no CD, as guias de entrega com status
+// detalhe do fornecedor: o que ele deve entregar neste pedido consolidado
+// (produto × quantidade total) e, no CD, as guias de entrega com status
 function FornDetailPanel({ g, pedido, guias, hasQ, nq }: {
   g: FornGroup | null;
   pedido: DetailOrder | null;
@@ -253,7 +254,7 @@ function FornDetailPanel({ g, pedido, guias, hasQ, nq }: {
   const nameHit = hasQ && norm(g.name).includes(nq);
   const its = !hasQ || nameHit
     ? g.itens
-    : g.itens.filter((p) => norm(p.product).includes(nq) || p.escolas.some((e) => norm(e).includes(nq)));
+    : g.itens.filter((p) => norm(p.product).includes(nq));
   const pendGuias = guias.filter((x) => !x.confirmed).length;
   return (
     <div className="rounded-lg border bg-card overflow-hidden">
@@ -270,7 +271,7 @@ function FornDetailPanel({ g, pedido, guias, hasQ, nq }: {
           </Badge>
         )}
         <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
-          {g.itens.length} {g.itens.length === 1 ? "item" : "itens"} · {g.entregas} entregas
+          {g.itens.length} {g.itens.length === 1 ? "item" : "itens"} · {g.entregas} {g.entregas === 1 ? "linha" : "linhas"}
         </span>
       </div>
       {pedido && (
@@ -284,20 +285,16 @@ function FornDetailPanel({ g, pedido, guias, hasQ, nq }: {
         <div className="px-3 py-2">
           <div className="flex items-center gap-2 pb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
             <span className="flex-1">item</span>
-            <span className="w-[84px] shrink-0 text-right">qtd</span>
-            <span className="w-[38%] shrink-0 pl-2">escolas atendidas</span>
+            <span className="w-[84px] shrink-0 text-right">qtd total</span>
           </div>
           {groupByCat(its).map(([cat, list]) => (
             <Fragment key={cat}>
               <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
               <div className="divide-y">
                 {list.map((p) => (
-                  <div key={p.product} className="flex items-center gap-2 py-1.5 text-xs">
+                  <div key={p.product} className="flex items-center gap-2 py-1.5 text-xs transition-colors hover:bg-muted/60">
                     <span className="flex-1 min-w-0 truncate" title={p.product}>{p.product}</span>
-                    <span className="w-[84px] shrink-0 text-right tabular-nums font-medium whitespace-nowrap">{fmtQty(p.qty)} {p.unit}</span>
-                    <span className="w-[38%] shrink-0 pl-2 min-w-0 truncate text-muted-foreground" title={p.escolas.join(", ")}>
-                      {p.escolas.join(", ")}
-                    </span>
+                    <span className="w-[84px] shrink-0 text-right tabular-nums font-semibold whitespace-nowrap">{fmtQty(p.qty)} {p.unit}</span>
                   </div>
                 ))}
               </div>
@@ -576,8 +573,8 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
 
 // ─── v0.31 — preview da semana em PAINEL GRANDE (no lugar do Sheet lateral) ──
 // Abre ao lado do calendário compacto: cabeçalho do documento, progresso do
-// lançamento, busca e as três abas — com scroll próprio e ações fixas embaixo.
-function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onClose }: {
+// lançamento, busca e as duas visões — com scroll próprio e ações fixas embaixo.
+function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
   detail: WeekDetail;
   busy: boolean;
   q: string;
@@ -585,7 +582,6 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
   me: { name?: string | null; role?: string | null } | null;
   onGo: (w: LiveWeek, view: "lancamento" | "distribuicao" | "impressos") => void;
   onFechar: () => void;
-  onSelect: (w: LiveWeek) => void;
   onClose: () => void;
 }) {
   const w = detail.week;
@@ -596,10 +592,13 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
   // seleção volta ao primeiro da lista
   const [tab, setTab] = useState<"escolas" | "forn">("escolas");
   const [selSchool, setSelSchool] = useState<string | null>(null);
-  const [selForn, setSelForn] = useState<string | null>(null);
+  // v0.36 — seleção de fornecedor por ÍNDICE (e painel remontado por key): a
+  // troca nunca pega carona em estado obsoleto — o painel sempre reflete a
+  // linha clicada
+  const [selFornIdx, setSelFornIdx] = useState(0);
   useEffect(() => {
     setSelSchool(null);
-    setSelForn(null);
+    setSelFornIdx(0);
   }, [detail.week.id]);
 
   // filtro de busca (sem acento) — alimenta as três abas
@@ -620,19 +619,17 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
     !hasQ ||
     norm(s.name).includes(nq) ||
     s.items.some((it) => norm(it.product).includes(nq) || (it.supplier && norm(it.supplier).includes(nq))));
-  // v0.35 — "quem entrega" consolidado a partir dos itens lançados (a antiga
-  // aba Por item virou esta visão). Busca casa no nome do entregador, no
-  // produto ou na escola
+  // v0.36 — "Fornecedores" consolidado a partir dos itens lançados (a antiga
+  // aba Por item virou esta visão): por fornecedor, a quantidade total de cada
+  // produto no pedido. Busca casa no nome do fornecedor ou no produto
   const fornGroups = buildFornGroups(detail);
   const fornsVis = fornGroups.filter((g) =>
-    !hasQ ||
-    norm(g.name).includes(nq) ||
-    g.itens.some((p) => norm(p.product).includes(nq) || p.escolas.some((e) => norm(e).includes(nq))));
+    !hasQ || norm(g.name).includes(nq) || g.itens.some((p) => norm(p.product).includes(nq)));
 
   // seleção do master-detalhe — sem seleção (ou seleção filtrada fora), cai
   // no primeiro da lista e o painel nunca fica vazio
   const schoolSel = escolasVis.find((s) => s.schoolId === selSchool) ?? escolasVis[0] ?? null;
-  const fornSel = fornsVis.find((g) => g.key === selForn) ?? fornsVis[0] ?? null;
+  const fornSel = fornsVis[selFornIdx] ?? fornsVis[0] ?? null;
   const pedidosVis = detail.pedidos.filter((o) =>
     !hasQ || norm(o.supplier).includes(nq) || o.items.some((i) => norm(i.product).includes(nq)));
   const guiasVis = [...detail.guias.porEscola]
@@ -652,7 +649,7 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
       transition={{ duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
       className="min-w-0"
     >
-      <Card className="relative flex flex-col overflow-hidden shadow-soft lg:h-[calc(100vh-7.25rem)]">
+      <Card className="relative flex flex-col overflow-hidden shadow-soft lg:h-[calc(100vh-5.75rem)]">
         {/* troca de semana em curso — véu com spinner sobre o conteúdo atual */}
         {busy && (
           <div className="absolute inset-0 z-10 grid place-items-center bg-background/55 backdrop-blur-[1.5px]">
@@ -661,7 +658,7 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
         )}
 
         {/* cabeçalho do documento */}
-        <div className="px-4 sm:px-5 pt-4 pb-3 border-b shrink-0 space-y-1.5">
+        <div className="px-4 sm:px-5 pt-3 pb-2.5 border-b shrink-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 -ml-1.5" onClick={onClose} title="Voltar ao calendário">
               <ArrowLeft className="w-4 h-4" />
@@ -686,7 +683,7 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
         </div>
 
         {/* progresso + busca */}
-        <div className="px-4 sm:px-5 pt-3 pb-3 border-b space-y-2.5 shrink-0">
+        <div className="px-4 sm:px-5 pt-2.5 pb-2.5 border-b space-y-2 shrink-0">
         {/* v0.34 — resumo da semana em chips com números que significam algo:
             quantas escolas lançaram, quantos itens, quantos fornecedores e
             como estão as guias (quando houver). A antiga "soma total" de
@@ -732,13 +729,13 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
           </div>
         </div>
 
-        {/* v0.35 — consulta em MASTER-DETALHE: lista fixa à esquerda, painel
+        {/* v0.36 — consulta em MASTER-DETALHE: seletor à esquerda, painel
             grande à direita que nunca fica vazio. "Escolas" mostra o que cada
-            escola recebe (item × quem entrega × qtd); "Quem entrega" consolida
-            por fornecedor/CD — o que entrega, para quais escolas e quanto —
+            escola recebe (item × quem entrega × qtd); "Fornecedores" mostra o
+            que cada fornecedor/CD deve entregar (quantidade total por produto),
             com as guias do CD. As antigas abas Por item/Entregas viraram isso. */}
-        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 sm:px-5 pt-3 pb-4">
-          <div className="mb-3 flex items-center gap-2">
+        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 sm:px-5 pt-2.5 pb-3">
+          <div className="mb-2 flex items-center gap-2">
             <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-1">
               <button
                 onClick={() => setTab("escolas")}
@@ -756,59 +753,76 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                   tab === "forn" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                <Truck className="w-3.5 h-3.5" /> Quem entrega
+                <Truck className="w-3.5 h-3.5" /> Fornecedores
               </button>
             </div>
             <span className="ml-auto text-xs text-muted-foreground tabular-nums">
               {tab === "escolas"
                 ? `${escolasVis.length} ${escolasVis.length === 1 ? "escola" : "escolas"}`
-                : `${fornsVis.length} ${fornsVis.length === 1 ? "entregador" : "entregadores"}`}
+                : `${fornsVis.length} ${fornsVis.length === 1 ? "fornecedor" : "fornecedores"}`}
             </span>
           </div>
 
           {tab === "escolas" ? (
-            <div className="grid gap-3 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
-              {/* lista de escolas — desktop (presa no topo enquanto o detalhe rola) */}
-              <div className="hidden lg:block rounded-lg border bg-card overflow-y-auto thin-scroll lg:sticky lg:top-0 lg:max-h-[calc(100vh-20rem)]">
-                {escolasVis.map((s) => (
-                  <button
-                    key={s.schoolId}
-                    onClick={() => setSelSchool(s.schoolId)}
-                    title={s.name}
-                    className={cn(
-                      "w-full flex items-center gap-2 px-2.5 py-2 text-left border-b last:border-b-0 transition-colors",
-                      (schoolSel?.schoolId ?? null) === s.schoolId ? "bg-primary/10" : "hover:bg-muted/60"
-                    )}
-                  >
-                    <span
-                      className={cn("w-1.5 h-1.5 rounded-full shrink-0", s.itens > 0 ? "bg-emerald-500" : "bg-muted-foreground/30")}
-                      title={s.itens > 0 ? "com lançamento" : "sem lançamento"}
-                    />
-                    <span className="flex-1 min-w-0 truncate text-sm">{s.name}</span>
-                    <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">{s.items.length}</span>
-                  </button>
-                ))}
+            <div className="grid gap-3 lg:grid-cols-[320px_minmax(0,1fr)] items-start">
+              {/* v0.36 — seletor de escola no MESMO idioma visual do lançamento:
+                  chips pill coloridos por fase (PHASES), agrupados com bolinha +
+                  contador, separação gap-1.5; a selecionada fica cheia (chipOn)
+                  com check — funciona igual no desktop e no mobile */}
+              <div className="rounded-lg border bg-card px-2 py-2 overflow-y-auto thin-scroll lg:sticky lg:top-0 lg:max-h-[calc(100vh-17rem)]">
+                {PHASE_ORDER.map((phKey) => {
+                  const list = escolasVis.filter((s) => phaseOf(s.phase).key === phKey);
+                  if (list.length === 0) return null;
+                  const ph = PHASES[phKey];
+                  return (
+                    <div key={phKey} className="mb-1.5 last:mb-0">
+                      <div className="flex items-center gap-1.5 py-1">
+                        <span className={cn("w-2 h-2 rounded-full", ph.dot)} />
+                        <span className={cn("text-[11px] font-bold uppercase tracking-wide", ph.text)}>{ph.label}</span>
+                        <span className="text-[10px] text-muted-foreground">{list.length}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {list.map((s) => {
+                          const active = (schoolSel?.schoolId ?? null) === s.schoolId;
+                          return (
+                            <button
+                              key={s.schoolId}
+                              onClick={() => setSelSchool(s.schoolId)}
+                              title={`${s.name}${s.items.length > 0 ? ` · ${s.items.length} itens` : " — sem lançamento"}`}
+                              className={cn(
+                                "h-8 pl-2.5 pr-2 rounded-full border flex items-center gap-1.5 text-xs transition-colors",
+                                active ? cn(ph.chipOn, "font-semibold") : cn(ph.chip, "hover:brightness-95 dark:hover:brightness-125")
+                              )}
+                            >
+                              {active && <Check className="w-3 h-3 shrink-0" />}
+                              <span className="max-w-[10.5rem] truncate">{s.name}</span>
+                              {s.items.length > 0 && (
+                                <span className={cn(
+                                  "text-[10px] font-bold rounded-full px-1.5 min-w-5 tabular-nums",
+                                  active ? "bg-white/25" : "bg-black/[0.06] dark:bg-white/10"
+                                )}>{s.items.length}</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+                {escolasVis.length === 0 && (
+                  <p className="p-2 text-sm text-muted-foreground">Nada com essa busca.</p>
+                )}
               </div>
-              {/* troca de escola no mobile — select nativo no lugar da lista */}
-              <select
-                className="lg:hidden w-full rounded-md border bg-background px-2 py-2 text-sm"
-                value={schoolSel?.schoolId ?? ""}
-                onChange={(e) => setSelSchool(e.target.value)}
-              >
-                {escolasVis.map((s) => (
-                  <option key={s.schoolId} value={s.schoolId}>{s.name} · {s.items.length} itens</option>
-                ))}
-              </select>
               <SchoolDetailPanel s={schoolSel} hasQ={hasQ} nq={nq} />
             </div>
           ) : (
             <div className="grid gap-3 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
-              {/* lista de quem entrega — desktop */}
-              <div className="hidden lg:block rounded-lg border bg-card overflow-y-auto thin-scroll lg:sticky lg:top-0 lg:max-h-[calc(100vh-20rem)]">
-                {fornsVis.map((g) => (
+              {/* lista de fornecedores — desktop */}
+              <div className="hidden lg:block rounded-lg border bg-card overflow-y-auto thin-scroll lg:sticky lg:top-0 lg:max-h-[calc(100vh-17rem)]">
+                {fornsVis.map((g, i) => (
                   <button
                     key={g.key}
-                    onClick={() => setSelForn(g.key)}
+                    onClick={() => setSelFornIdx(i)}
                     title={g.name}
                     className={cn(
                       "w-full flex items-center gap-2 px-2.5 py-2 text-left border-b last:border-b-0 transition-colors",
@@ -825,17 +839,19 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                   </button>
                 ))}
               </div>
-              {/* troca de entregador no mobile */}
+              {/* troca de fornecedor no mobile */}
               <select
                 className="lg:hidden w-full rounded-md border bg-background px-2 py-2 text-sm"
                 value={fornSel?.key ?? ""}
-                onChange={(e) => setSelForn(e.target.value)}
+                onChange={(e) => setSelFornIdx(Math.max(0, fornsVis.findIndex((g) => g.key === e.target.value)))}
               >
                 {fornsVis.map((g) => (
                   <option key={g.key} value={g.key}>{g.name} · {g.itens.length} itens</option>
                 ))}
               </select>
-              <FornDetailPanel g={fornSel} pedido={fornPedido} guias={fornSel?.isCd ? guiasVis : []} hasQ={hasQ} nq={nq} />
+              {/* v0.36 — key por fornecedor: o painel REMONTA a cada troca; nada
+                  do fornecedor anterior sobra no detalhe */}
+              <FornDetailPanel key={fornSel?.key ?? "none"} g={fornSel} pedido={fornPedido} guias={fornSel?.isCd ? guiasVis : []} hasQ={hasQ} nq={nq} />
             </div>
           )}
         </div>
@@ -869,12 +885,6 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
               <PencilLine className="w-3.5 h-3.5" /> Ver grade
             </Button>
           )}
-          <Button
-            size="sm" variant="ghost" className="ml-auto"
-            onClick={() => onSelect(w)}
-          >
-            Selecionar semana
-          </Button>
         </div>
       </Card>
     </motion.div>
@@ -1223,7 +1233,6 @@ export function DashboardView() {
             me={me}
             onGo={goWeek}
             onFechar={() => setCloseOpen(true)}
-            onSelect={(w) => { setWeek(w.id, w.label); setDetail(null); }}
             onClose={() => setDetail(null)}
           />
         </div>
