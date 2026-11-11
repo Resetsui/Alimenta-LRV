@@ -232,8 +232,13 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
 }) {
   const today = new Date();
   const todayIso = iso(today);
-  // largura da coluna "semana" encolhe no modo rail
-  const grid = compact ? "grid-cols-[84px_repeat(7,1fr)]" : "grid-cols-[112px_repeat(7,1fr)]";
+  // v0.32 — display:grid EXPLÍCITO junto do template de colunas: na v0.31 a
+  // variável carregava só "grid-cols-[...]" e as linhas perdiam o display
+  // grid — as 7 células empilhavam na vertical (bug do calendário esticado).
+  // No modo compacto é a MESMA grade em miniatura: 7 colunas, células baixas.
+  const grid = compact
+    ? "grid grid-cols-[84px_repeat(7,1fr)]"
+    : "grid grid-cols-[112px_repeat(7,1fr)]";
   return (
     <motion.div
       layoutId="week-calendar"
