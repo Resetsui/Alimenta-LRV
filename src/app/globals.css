@@ -4,8 +4,7 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-background: var(--background);  --color-foreground: var(--foreground);
   --font-sans: var(--font-inter);
   --font-mono: var(--font-geist-mono);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -43,12 +42,18 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* v0.30 — sombra "premium" em duas camadas: contato sutil + elevação difusa
+   com tom verde do tema (nada de cinza chapado). Uso: className="shadow-soft" */
+@theme {
+  --shadow-soft: 0 1px 2px rgb(16 40 27 / 0.05), 0 12px 32px -16px rgb(16 40 27 / 0.16);
+}
+
 /* ─────────────────────────────────────────────────────────────────────────────
    LRV Alimenta — Paleta A (verde LRV + neutros quentes) · light & dark
    verde profundo #177245 · âmbar pendências #D97706 · vermelho acima-do-saldo #DC2626
    ───────────────────────────────────────────────────────────────────────────── */
 :root {
-  --radius: 0.625rem;
+  --radius: 0.75rem;
   --background: #fafaf7;
   --foreground: #1c241f;
   --card: #ffffff;

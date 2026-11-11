@@ -114,7 +114,10 @@ export function AuditoriaView() {
 
       <div className="mt-3 divide-y text-sm">
         {logs === null && (
-          <div className="py-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>
+          // v0.30 — linhas pulsando no lugar do spinner
+          <div className="py-6 space-y-2.5">
+            {[0, 1, 2, 3, 4, 5, 6].map((i) => <div key={i} className="h-9 rounded-lg bg-accent animate-pulse" />)}
+          </div>
         )}
         {logs?.map((l) => (
           <div key={l.id} className="py-2 flex gap-3 items-start">

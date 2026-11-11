@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -40,6 +41,10 @@ interface DistData {
 }
 
 const fmtPct = (v: number) => `${Math.round(v)}%`;
+
+// v0.30 — paleta das fatias da barra de divisão (uma cor por fornecedor, na
+// ordem da lista; repete se houver mais de 5)
+const SPLIT_TONES = ["bg-emerald-600", "bg-amber-500", "bg-sky-600", "bg-violet-500", "bg-rose-500"] as const;
 
 // limites inteiros do slider, sempre dentro do range real (fracionário)
 const sliderBounds = (r: { min: number; max: number }) => ({
@@ -168,7 +173,12 @@ export function DistribuicaoView() {
     return <EmptyState icon={Lock} title="Acesso restrito" hint="A distribuição é definida pelo Adm." />;
   }
   if (!activeWeekId) return <EmptyState icon={Split} title="Escolha uma semana" hint="Selecione no topo da tela." />;
-  if (!data) return <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>;
+  if (!data) return (
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
+      <Skeleton className="h-8 w-56" />
+      {[0, 1, 2].map((i) => <Skeleton key={i} className="h-44 rounded-xl" />)}
+    </div>
+  );
 
   if (data.week.status === "ABERTA") {
     return (
@@ -204,7 +214,7 @@ export function DistribuicaoView() {
         </div>
         {data.jaDistribuido && (
           <Badge variant="outline" className="text-amber-600 border-amber-400/60">
-            <RefreshCw className="w-3 h-3" /> re-distribuição — pedidos saem como REV
+            <RefreshCw className="w-3 h-3" /> re-distribuição — substitui os pedidos anteriores
           </Badge>
         )}
       </div>
@@ -297,11 +307,25 @@ export function DistribuicaoView() {
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
+              {/* v0.30 — divisão proporcional ao vivo: a fatia de cada fornecedor
+                  acompanha o slider em tempo real (o servidor refaz o mesmo
+                  cálculo no confirmar) */}
+              <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-muted" role="presentation">
+                {p.suppliers.map((s, i) => (
+                  <div
+                    key={s.licitId}
+                    className={cn("h-full transition-all duration-200", SPLIT_TONES[i % SPLIT_TONES.length])}
+                    style={{ width: `${Math.max(0, Math.min(100, ps[i]))}%` }}
+                  />
+                ))}
+              </div>
+
               {/* por fornecedor: saldo, kg reais do encaixe e % do slider */}
               {p.suppliers.map((s, i) => {
                 const beyond = fit?.over[i] ? Math.max(0, (fit.used[i] ?? 0) - s.balance) : 0;
                 return (
                   <div key={s.licitId} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", SPLIT_TONES[i % SPLIT_TONES.length])} aria-hidden />
                     <span
                       className="font-medium text-sm truncate max-w-[16rem]"
                       title={`${s.supplierName}${s.licitName ? ` — ${s.licitName}` : ""}`}
@@ -403,8 +427,8 @@ export function DistribuicaoView() {
           <DialogHeader>
             <DialogTitle>Confirmar distribuição?</DialogTitle>
             <DialogDescription>
-              Gera os pedidos por fornecedor{data.jaDistribuido ? " como REV" : ""} e as guias do CD.
-              A semana passa para <b>enviada</b>.
+              {data.jaDistribuido ? "Substitui os pedidos anteriores e gera" : "Gera"} os pedidos por
+              fornecedor e as guias do CD. A semana passa para <b>enviada</b>.
             </DialogDescription>
           </DialogHeader>
           <div className="text-sm space-y-1.5 max-h-52 overflow-y-auto thin-scroll">

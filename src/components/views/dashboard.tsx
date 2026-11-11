@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -16,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
 import {
   ArrowRight, ArrowLeft, AlertTriangle, Boxes, Truck, PencilLine, Split, Printer,
-  CheckCircle2, Clock, LoaderCircle, Leaf, School, CalendarDays, CalendarClock,
+  CheckCircle2, Clock, School, CalendarDays, CalendarClock, ChevronRight,
   ChevronDown, Lock, Search, X, Package, Warehouse,
 } from "lucide-react";
 
@@ -160,6 +161,58 @@ function EmptyHint({ q }: { q: string }) {
   );
 }
 
+// ─── v0.30 — pipeline da semana: as 4 etapas do fluxo em tile clicável ──────
+interface PStep {
+  key: string; n: number; label: string; icon: React.ElementType;
+  state: "done" | "active" | "todo";
+  meta: React.ReactNode;
+  onClick?: () => void;
+  bar?: number; // 0-100 (mini barra de progresso dentro da etapa)
+}
+
+function PipelineStep({ s }: { s: PStep }) {
+  const clickable = !!s.onClick;
+  const inner = (
+    <>
+      <div className="flex items-center gap-2.5">
+        <span className={cn(
+          "w-7 h-7 rounded-lg grid place-items-center shrink-0 transition-colors",
+          s.state === "done" && "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
+          s.state === "active" && "bg-primary text-primary-foreground",
+          s.state === "todo" && "bg-muted text-muted-foreground",
+        )}>
+          <s.icon className="w-4 h-4" />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground leading-none">
+            {s.n} · {s.label}
+          </span>
+          <span className="block text-xs font-semibold mt-1 truncate">{s.meta}</span>
+        </span>
+        <span className="ml-auto shrink-0">
+          {s.state === "done" && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+          {s.state === "active" && (
+            <span className="relative flex w-2.5 h-2.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-50" />
+              <span className="relative inline-flex rounded-full w-2.5 h-2.5 bg-primary" />
+            </span>
+          )}
+          {s.state === "todo" && clickable && <ChevronRight className="w-4 h-4 text-muted-foreground" />}
+        </span>
+      </div>
+      {s.bar !== undefined && <Progress value={s.bar} className="h-1.5 mt-2.5" />}
+    </>
+  );
+  const cls = cn(
+    "relative rounded-xl border p-3 text-left transition-all block w-full",
+    s.state === "done" && "border-emerald-600/25 bg-emerald-600/[0.05]",
+    s.state === "active" && "border-primary/35 bg-primary/[0.05] shadow-soft",
+    s.state === "todo" && "border-dashed border-border/80 opacity-70",
+    clickable && "hover:-translate-y-0.5 hover:shadow-soft cursor-pointer",
+  );
+  return clickable ? <button className={cls} onClick={s.onClick}>{inner}</button> : <div className={cls}>{inner}</div>;
+}
+
 export function DashboardView() {
   const me = useApp((s) => s.me);
   const setView = useApp((s) => s.setView);
@@ -243,7 +296,19 @@ export function DashboardView() {
   };
 
   if (!data) {
-    return <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>;
+    // v0.30 — skeleton no lugar do spinner: o desenho da tela já aparece
+    return (
+      <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
+        <Skeleton className="h-9 w-64" />
+        <Skeleton className="h-28 rounded-xl border-l-4" />
+        <Skeleton className="h-96 rounded-xl" />
+        <div className="grid gap-4 md:grid-cols-3">
+          <Skeleton className="h-40 rounded-xl" />
+          <Skeleton className="h-40 rounded-xl" />
+          <Skeleton className="h-40 rounded-xl" />
+        </div>
+      </div>
+    );
   }
 
   const w = detail?.week;
@@ -252,6 +317,43 @@ export function DashboardView() {
   // v0.18 — semana em andamento (card de abertura)
   const hero = data.atual;
   const heroSt = hero ? STATUS[hero.status] ?? STATUS.ABERTA : null;
+
+  // v0.30 — etapas da pipeline: o fluxo da semana em 4 tiles clicáveis
+  // (lançamento → fechamento → distribuição → despacho do CD)
+  const cd = hero && hero.status === "ABERTA" ? countdown(hero.closeDue) : null;
+  const steps: PStep[] = hero ? [
+    {
+      key: "lancamento", n: 1, label: "Lançamento", icon: PencilLine,
+      state: hero.status === "ABERTA" ? "active" : "done",
+      meta: hero.progresso ? `${hero.progresso.escolasCom}/${hero.progresso.totalEscolas} escolas` : "grade da semana",
+      bar: hero.status === "ABERTA" && hero.progresso && hero.progresso.totalEscolas
+        ? (hero.progresso.escolasCom / hero.progresso.totalEscolas) * 100
+        : undefined,
+      onClick: () => goWeek(hero, "lancamento"),
+    },
+    {
+      key: "fechamento", n: 2, label: "Fechamento", icon: Lock,
+      state: hero.status === "ABERTA" ? "todo" : "done",
+      meta: cd ? cd.txt : `fechada · fecha ${fmtBR(dateOnly(hero.closeDue))}`,
+      onClick: hero.status === "ABERTA" && me?.role === "ADMIN" ? () => setHeroCloseOpen(true) : undefined,
+    },
+    {
+      key: "distribuicao", n: 3, label: "Distribuição", icon: Split,
+      state: hero.status === "FECHADA" ? "active" : hero.status === "ENVIADA" ? "done" : "todo",
+      meta: hero.status === "FECHADA"
+        ? (me?.role === "ADMIN" ? "definir a divisão" : "com o Adm")
+        : hero.status === "ENVIADA" ? "divisão enviada" : "após o fechamento",
+      onClick: hero.status === "FECHADA" && me?.role === "ADMIN" ? () => goWeek(hero, "distribuicao") : undefined,
+    },
+    {
+      key: "despacho", n: 4, label: "Despacho CD", icon: Truck,
+      state: hero.status === "ENVIADA" ? (hero.guiasPend && hero.guiasPend > 0 ? "active" : "done") : "todo",
+      meta: hero.status === "ENVIADA"
+        ? (hero.guiasPend && hero.guiasPend > 0 ? `${hero.guiasPend} guias a confirmar` : "guias confirmadas")
+        : "guias do CD",
+      onClick: hero.status === "ENVIADA" ? () => goWeek(hero, "impressos") : undefined,
+    },
+  ] : [];
 
   // filtro de busca (sem acento) — alimenta as três abas do detalhe
   const nq = norm(q.trim());
@@ -286,85 +388,38 @@ export function DashboardView() {
         <h1 className="text-2xl font-bold tracking-tight">Iniciar</h1>
         <p className="text-sm text-muted-foreground mt-0.5">
           {hero
-            ? `${me?.name?.split(" ")[0] ?? "Olá"}, a semana em andamento está no card abaixo — o calendário completo vem logo em seguida.`
+            ? `${me?.name?.split(" ")[0] ?? "Olá"}, o fluxo da semana está na pipeline abaixo — o calendário é a referência completa.`
             : `${me?.name?.split(" ")[0] ?? "Olá"}, clique numa semana para conferir o pedido — item por item, quem entrega e o que ainda falta chegar.`}
         </p>
       </div>
 
-      {/* ── SEMANA EM ANDAMENTO (v0.18) ───────────────────────────── */}
+      {/* ── PIPELINE DA SEMANA (v0.30 — compacta, o fluxo em 4 etapas) ── */}
       {hero && heroSt ? (
         <Card className={cn("border-l-4", heroSt.line)}>
-          <CardContent className="p-4 sm:p-5 space-y-4">
+          <CardContent className="p-4 sm:p-5 space-y-3.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", heroSt.dot)} />
-              <h2 className="text-lg font-bold tracking-tight leading-none">{hero.label}</h2>
+              <h2 className="text-base font-bold tracking-tight leading-none">{hero.label}</h2>
               <Badge variant="secondary" className={heroSt.badge}>{heroSt.txt}</Badge>
-              {hero.status === "ABERTA" && (() => {
-                const c = countdown(hero.closeDue);
-                return (
-                  <span className={cn("ml-auto text-[11px] font-bold px-2 py-1 rounded-md tabular-nums shrink-0", c.cls)}>
-                    {c.txt}
-                  </span>
-                );
-              })()}
-            </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> fecha {fmtBR(dateOnly(hero.closeDue))}</span>
-              <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> vans {hero.dispatchFrom ? `${fmtBR(dateOnly(hero.dispatchFrom))} e ${fmtBR(dateOnly(hero.dispatchTo ?? hero.dispatchFrom))}` : "—"}</span>
-              <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {hero.deliveryDate ? fmtBR(dateOnly(hero.deliveryDate)) : "—"}</span>
+              {hero.status === "ABERTA" && cd && (
+                <span className={cn("text-[11px] font-bold px-2 py-1 rounded-md tabular-nums shrink-0", cd.cls)}>
+                  {cd.txt}
+                </span>
+              )}
+              <span className="ml-auto flex items-center gap-3">
+                <span className="hidden md:flex items-center gap-3 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> fecha {fmtBR(dateOnly(hero.closeDue))}</span>
+                  <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> vans {hero.dispatchFrom ? `${fmtBR(dateOnly(hero.dispatchFrom))} e ${fmtBR(dateOnly(hero.dispatchTo ?? hero.dispatchFrom))}` : "—"}</span>
+                  <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {hero.deliveryDate ? fmtBR(dateOnly(hero.deliveryDate)) : "—"}</span>
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => openWeek(hero)}>
+                  Detalhes <ArrowRight className="w-3.5 h-3.5" />
+                </Button>
+              </span>
             </div>
             {hero.note && <p className="text-xs text-amber-600 dark:text-amber-400">📍 {hero.note}</p>}
-            {hero.status === "ABERTA" && hero.progresso && (
-              <div className="space-y-1.5">
-                <div className="flex items-baseline justify-between text-sm">
-                  <span className="font-semibold">Lançamento da semana</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {hero.progresso.escolasCom}/{hero.progresso.totalEscolas} escolas lançaram
-                  </span>
-                </div>
-                <Progress value={hero.progresso.totalEscolas ? (hero.progresso.escolasCom / hero.progresso.totalEscolas) * 100 : 0} className="h-2" />
-              </div>
-            )}
-            {hero.status === "FECHADA" && (
-              <p className="text-sm text-muted-foreground">
-                Fechada — aguardando distribuição e envio{me?.role === "ADMIN" ? "." : " (quem distribui é o Adm)."}
-              </p>
-            )}
-            {hero.status === "ENVIADA" && (
-              hero.guiasPend && hero.guiasPend > 0 ? (
-                <p className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
-                  <AlertTriangle className="w-4 h-4 shrink-0" /> {hero.guiasPend} guias do CD a confirmar despacho
-                </p>
-              ) : (
-                <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> Guias do CD despachadas
-                </p>
-              )
-            )}
-            <div className="flex flex-wrap gap-2">
-              {hero.status === "ABERTA" && (
-                <Button size="sm" onClick={() => goWeek(hero, "lancamento")}>
-                  <PencilLine className="w-3.5 h-3.5" /> Lançar / conferir
-                </Button>
-              )}
-              {hero.status === "ABERTA" && me?.role === "ADMIN" && (
-                <Button size="sm" variant="outline" onClick={() => setHeroCloseOpen(true)}>
-                  <Lock className="w-3.5 h-3.5" /> Fechar semana
-                </Button>
-              )}
-              {hero.status === "FECHADA" && me?.role === "ADMIN" && (
-                <Button size="sm" onClick={() => goWeek(hero, "distribuicao")}>
-                  <Split className="w-3.5 h-3.5" /> Distribuir e enviar
-                </Button>
-              )}
-              {hero.status === "ENVIADA" && (
-                <Button size="sm" variant="outline" onClick={() => goWeek(hero, "impressos")}>
-                  <Printer className="w-3.5 h-3.5" /> Guias e pedidos
-                </Button>
-              )}
-              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => openWeek(hero)}>
-                Detalhes <ArrowRight className="w-3.5 h-3.5" />
-              </Button>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              {steps.map((s) => <PipelineStep key={s.key} s={s} />)}
             </div>
           </CardContent>
         </Card>
@@ -376,9 +431,8 @@ export function DashboardView() {
         </Card>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        {/* ── CALENDÁRIO INTERATIVO ─────────────────────────────────── */}
-        <Card className="xl:col-span-2 overflow-hidden">
+      {/* ── CALENDÁRIO INTERATIVO — evidência principal (v0.30: largura total) ── */}
+        <Card className="overflow-hidden shadow-soft">
           <CardHeader className="pb-3">
             <div className="flex items-center gap-2">
               <CalendarDays className="w-5 h-5 text-primary" />
@@ -479,7 +533,7 @@ export function DashboardView() {
                           <div
                             key={i}
                             className={cn(
-                              "min-h-14 px-1.5 py-1.5 border-l text-xs",
+                              "min-h-[4.25rem] px-1.5 py-1.5 border-l text-xs",
                               weekend && "bg-muted/20",
                               week && !weekend && ws?.dot === "bg-amber-500" && "bg-amber-500/[0.04]",
                               week && !weekend && ws?.dot === "bg-primary" && "bg-primary/[0.04]",
@@ -488,7 +542,7 @@ export function DashboardView() {
                             )}
                           >
                             <span className={cn(
-                              "inline-grid place-items-center w-6 h-6 rounded-full tabular-nums",
+                              "inline-grid place-items-center w-7 h-7 rounded-full tabular-nums text-[13px]",
                               isToday && "bg-primary text-primary-foreground font-bold",
                               isStart && "ring-1 ring-amber-500/70 font-bold text-amber-700 dark:text-amber-400"
                             )}>
@@ -512,8 +566,8 @@ export function DashboardView() {
           </CardContent>
         </Card>
 
-        {/* ── LATERAL: pendências + contratos + estoque ──────────────── */}
-        <div className="space-y-4">
+        {/* ── LATERAL EM LINHA: pendências · próximas semanas · estoque ── */}
+        <div className="grid gap-4 md:grid-cols-3 items-start mt-4">
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-base">Pendências</CardTitle></CardHeader>
             <CardContent className="space-y-2">
@@ -590,7 +644,6 @@ export function DashboardView() {
               )}
             </CardContent>
           </Card>
-        </div>
       </div>
 
       {/* ── SHEET: detalhe da semana ─────────────────────────────── */}
@@ -751,14 +804,16 @@ export function DashboardView() {
                     )}
                     {pedidosVis.length > 0 && (
                       <div className="space-y-2">
-                        <div className="text-sm font-semibold">Pedidos aos fornecedores (REV)</div>
+                        <div className="text-sm font-semibold">Pedidos aos fornecedores</div>
                         {pedidosVis.map((o) => (
                           <Collapsible key={`${o.supplier}-${o.version}`}>
                             <div className="rounded-lg border px-3 py-2">
                               <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
                                 <Truck className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                                 <span className="font-medium text-sm truncate">{o.supplier}</span>
-                                <Badge variant="secondary" className="text-[10px] h-5 shrink-0">REV {o.version}</Badge>
+                                {o.version > 1 && (
+                                  <Badge variant="secondary" className="text-[10px] h-5 shrink-0">REV {o.version}</Badge>
+                                )}
                                 <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
                                   {o.items.length} itens · {fmtBR(o.generatedAt)}
                                 </span>

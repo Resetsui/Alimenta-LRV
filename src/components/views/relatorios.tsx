@@ -561,8 +561,9 @@ export function RelatoriosView() {
         </div>
 
         {loading && (
-          <div className="p-8 grid place-items-center text-muted-foreground">
-            <LoaderCircle className="w-6 h-6 animate-spin" />
+          // v0.30 — linhas pulsando no lugar do spinner
+          <div className="space-y-2">
+            {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-9 rounded-lg bg-accent animate-pulse" />)}
           </div>
         )}
 

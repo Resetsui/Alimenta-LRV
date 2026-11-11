@@ -114,7 +114,16 @@ export function EstoqueView() {
     });
 
   if (!data) {
-    return <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>;
+    // v0.30 — skeleton no lugar do spinner
+    return (
+      <div className="p-4 sm:p-6 space-y-4">
+        <div className="h-8 w-56 rounded-md bg-accent animate-pulse" />
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[0, 1, 2].map((i) => <div key={i} className="h-20 rounded-xl bg-accent animate-pulse" />)}
+        </div>
+        <div className="h-80 rounded-xl bg-accent animate-pulse" />
+      </div>
+    );
   }
 
   // contagens que dizem algo ao gestor — SOMAR quantidades de produtos

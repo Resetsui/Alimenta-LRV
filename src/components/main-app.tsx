@@ -228,7 +228,7 @@ export function MainApp() {
       {/* ─── Conteúdo ────────────────────────────────────────────────────── */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Topbar */}
-        <header className="no-print h-14 shrink-0 border-b bg-card flex items-center gap-2 px-3 sm:px-4 sticky top-0 z-20">
+        <header className="no-print h-14 shrink-0 border-b bg-card/85 backdrop-blur-md supports-[backdrop-filter]:bg-card/70 flex items-center gap-2 px-3 sm:px-4 sticky top-0 z-20">
           <button className="lg:hidden" onClick={() => setMenuOpen(true)}>
             <Menu className="w-5 h-5" />
           </button>

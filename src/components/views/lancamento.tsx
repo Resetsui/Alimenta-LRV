@@ -491,7 +491,16 @@ export function LancamentoView() {
     return <Empty hint="Escolha uma semana no topo para lançar pedidos." />;
   }
   if (!data) {
-    return <div className="p-8 grid place-items-center text-muted-foreground"><LoaderCircle className="w-6 h-6 animate-spin" /></div>;
+    // v0.30 — skeleton em forma de página no lugar do spinner
+    return (
+      <div className="p-4 sm:p-6 space-y-4">
+        <div className="h-8 w-56 rounded-md bg-accent animate-pulse" />
+        <div className="grid gap-3 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="h-20 rounded-xl bg-accent animate-pulse" />)}
+        </div>
+        <div className="h-80 rounded-xl bg-accent animate-pulse" />
+      </div>
+    );
   }
 
   const isAdmin = me?.role === "ADMIN";
