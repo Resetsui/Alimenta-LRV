@@ -408,6 +408,16 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
   const nq = norm(q.trim());
   const hasQ = nq.length > 0;
 
+  // v0.34 — fornecedores distintos envolvidos na semana (CD conta como um).
+  // Aparece no resumo: número com significado, no lugar da velha soma de
+  // quantidades que misturava kg com unidade
+  const fornecedores = new Set<string>();
+  for (const s of detail.escolas) for (const it of s.items) {
+    if (it.cd) fornecedores.add("CD");
+    else if (it.supplier) fornecedores.add(it.supplier);
+  }
+  const nForn = fornecedores.size;
+
   const escolasVis = detail.escolas.filter((s) =>
     !hasQ ||
     norm(s.name).includes(nq) ||
@@ -464,15 +474,31 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
 
         {/* progresso + busca */}
         <div className="px-4 sm:px-5 pt-3 pb-3 border-b space-y-2.5 shrink-0">
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-sm">
-              <span className="font-semibold">Lançamento</span>
-              <span className="text-muted-foreground tabular-nums text-xs">
-                {detail.progresso.escolasCom}/{detail.progresso.totalEscolas} escolas lançaram · {detail.progresso.totalItens} itens
+        {/* v0.34 — resumo da semana em chips com números que significam algo:
+            quantas escolas lançaram, quantos itens, quantos fornecedores e
+            como estão as guias (quando houver). A antiga "soma total" de
+            quantidade saiu — somar kg com unidade não significa nada. */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+              <School className="w-3.5 h-3.5 text-muted-foreground" />
+              {detail.progresso.escolasCom}/{detail.progresso.totalEscolas} escolas lançaram
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+              <Package className="w-3.5 h-3.5 text-muted-foreground" />
+              {detail.progresso.totalItens} {detail.progresso.totalItens === 1 ? "item" : "itens"}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+              <Truck className="w-3.5 h-3.5 text-muted-foreground" />
+              {nForn} {nForn === 1 ? "fornecedor" : "fornecedores"}
+            </span>
+            {detail.guias.total > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+                <CheckCircle2 className={cn("w-3.5 h-3.5", detail.guias.confirmadas === detail.guias.total ? "text-emerald-600" : "text-amber-600")} />
+                {detail.guias.confirmadas}/{detail.guias.total} guias confirmadas
               </span>
-            </div>
-            <Progress value={detail.progresso.totalEscolas ? (detail.progresso.escolasCom / detail.progresso.totalEscolas) * 100 : 0} className="h-2" />
+            )}
           </div>
+          <Progress value={detail.progresso.totalEscolas ? (detail.progresso.escolasCom / detail.progresso.totalEscolas) * 100 : 0} className="h-1.5" />
           <div className="relative">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input
@@ -518,10 +544,16 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                       <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
                         <School className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                         <span className="font-medium text-sm truncate">{s.name}</span>
+                        {/* v0.34 — fase da escola ajuda a identificar; a soma de
+                            quantidades saiu do cabeçalho (kg + unidade não somam) */}
+                        {s.phase && (
+                          <span className="hidden sm:inline text-[10px] font-semibold uppercase tracking-wide text-muted-foreground bg-muted rounded px-1.5 py-0.5 shrink-0">
+                            {s.phase}
+                          </span>
+                        )}
                         <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
                           {s.itens > 0 ? `${s.items.length} itens` : "sem lançamento"}
                         </span>
-                        {s.qty > 0 && <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(s.qty)}</span>}
                         <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
                       </CollapsibleTrigger>
                       <CollapsibleContent>
@@ -530,8 +562,15 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                         ) : (
                           /* v0.18 — mesma organização da grade de lançamento:
                              faixa de categoria (ordem do Cadastros) e, por
-                             baixo, os itens na ordem que a escola digitou */
+                             baixo, os itens na ordem que a escola digitou.
+                             v0.34 — leitura de tabela: cabeçalho item/qtd e
+                             quantidade em coluna fixa à direita, para varrer
+                             "o que, de quem e quanto" de cima a baixo */
                           <div className="pt-2 mt-2 border-t">
+                            <div className="flex items-center gap-2 pb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+                              <span className="flex-1">item</span>
+                              <span className="w-[84px] shrink-0 text-right">qtd</span>
+                            </div>
                             {groupByCat(items).map(([cat, its]) => (
                               <Fragment key={cat}>
                                 <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -540,9 +579,9 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                                 <div className="divide-y">
                                   {its.map((it) => (
                                     <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs">
-                                      <span className="flex-1 truncate">{it.product}</span>
+                                      <span className="flex-1 min-w-0 truncate" title={it.product}>{it.product}</span>
                                       <SupplierTag supplier={it.supplier} cd={it.cd} />
-                                      <span className="tabular-nums shrink-0 font-medium">{fmtQty(it.qty)} {it.unit}</span>
+                                      <span className="w-[84px] shrink-0 text-right tabular-nums font-medium whitespace-nowrap">{fmtQty(it.qty)} {it.unit}</span>
                                     </div>
                                   ))}
                                 </div>
@@ -576,6 +615,11 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                             <Package className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                             <span className="font-medium text-sm truncate">{it.name}</span>
                             <span className="ml-auto shrink-0"><ItemOriginTag it={it} /></span>
+                            {/* v0.34 — quantas escolas pedem este item (o total
+                                aqui é válido: mesmo produto, mesma unidade) */}
+                            <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                              {it.escolas.length} {it.escolas.length === 1 ? "escola" : "escolas"}
+                            </span>
                             <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(it.qty)} {it.unit}</span>
                             <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
                           </CollapsibleTrigger>
@@ -609,7 +653,10 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
               )}
               {pedidosVis.length > 0 && (
                 <div className="space-y-2">
-                  <div className="text-sm font-semibold">Pedidos aos fornecedores</div>
+                  <div className="text-sm font-semibold">
+                    Pedidos aos fornecedores
+                    <span className="ml-1.5 text-xs font-normal text-muted-foreground tabular-nums">({pedidosVis.length})</span>
+                  </div>
                   {pedidosVis.map((o) => (
                     <Collapsible key={`${o.supplier}-${o.version}`}>
                       <div className="rounded-lg border px-3 py-2">
@@ -628,7 +675,7 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                           <div className="pt-2 mt-2 border-t divide-y">
                             {o.items.map((i) => (
                               <div key={i.product} className="flex justify-between gap-2 py-1.5 text-xs">
-                                <span className="truncate">{i.product}</span>
+                                <span className="flex-1 min-w-0 truncate">{i.product}</span>
                                 <span className="tabular-nums font-medium shrink-0">{fmtQty(i.qty)} {i.unit}</span>
                               </div>
                             ))}
@@ -641,7 +688,14 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
               )}
               {guiasVis.length > 0 && (
                 <div className="space-y-2">
-                  <div className="text-sm font-semibold">Guias do CD → escolas (estocáveis)</div>
+                  <div className="text-sm font-semibold">
+                    Guias do CD → escolas (estocáveis)
+                    <span className="ml-1.5 text-xs font-normal tabular-nums">
+                      {guiasVis.filter((g) => !g.confirmed).length > 0
+                        ? <span className="text-amber-700 dark:text-amber-400">{guiasVis.filter((g) => !g.confirmed).length} a confirmar</span>
+                        : <span className="text-emerald-700 dark:text-emerald-400">todas confirmadas</span>}
+                    </span>
+                  </div>
                   {guiasVis.map((g) => (
                     <Collapsible key={`${g.school}-${g.number}`}>
                       <div className={cn("rounded-lg border px-3 py-2", g.confirmed ? "opacity-70" : "border-amber-500/40")}>
@@ -663,7 +717,7 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
                           <div className="pt-2 mt-2 border-t divide-y">
                             {g.items.map((i) => (
                               <div key={i.product} className="flex justify-between gap-2 py-1.5 text-xs">
-                                <span className="truncate">{i.product}</span>
+                                <span className="flex-1 min-w-0 truncate">{i.product}</span>
                                 <span className="tabular-nums font-medium shrink-0">{fmtQty(i.qty)} {i.unit}</span>
                               </div>
                             ))}
