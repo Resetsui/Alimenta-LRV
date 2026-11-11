@@ -11,13 +11,11 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
 import {
   ArrowRight, ArrowLeft, AlertTriangle, Boxes, Truck, PencilLine, Split, Printer,
   CheckCircle2, Clock, LoaderCircle, School, CalendarDays, CalendarClock, ChevronRight,
-  ChevronDown, Lock, Search, X, Package, Warehouse,
+  Lock, Search, X, Package, Warehouse,
 } from "lucide-react";
 
 interface LiveWeek {
@@ -144,21 +142,211 @@ function SupplierTag({ supplier, cd }: { supplier: string | null; cd: boolean })
   return <Tag tone="wait" icon={Clock}>a distribuir</Tag>;
 }
 
-// origem de um item no resumo (aba Por item)
-function ItemOriginTag({ it }: { it: DetailPorItem }) {
-  if (it.cd) return <Tag tone="cd" icon={Warehouse}>CD</Tag>;
-  const sups = new Set(it.escolas.map((e) => e.supplier).filter((s): s is string => !!s));
-  if (sups.size === 0) return <Tag tone="wait" icon={Clock}>aguardando distribuição</Tag>;
-  if (sups.size === 1) return <Tag tone="ok" icon={Truck}>{[...sups][0]}</Tag>;
-  return <Tag tone="ok" icon={Truck}>{sups.size} fornecedores</Tag>;
+// ─── v0.35 — visão "Quem entrega" ───────────────────────────────────────────
+// Consolida os itens lançados das escolas por entregador: fornecedores, CD
+// (estocáveis) e "A distribuir" (itens ainda sem destino). Somar quantidade
+// aqui é válido: mesmo produto, mesma unidade.
+interface FornItem { product: string; unit: string; qty: number; escolas: string[]; category: string }
+interface FornGroup { key: string; name: string; isCd: boolean; itens: FornItem[]; entregas: number }
+
+function buildFornGroups(detail: WeekDetail): FornGroup[] {
+  const map = new Map<string, FornGroup>();
+  for (const s of detail.escolas) {
+    for (const it of s.items) {
+      const key = it.cd ? "CD" : it.supplier || "__adistribuir";
+      let g = map.get(key);
+      if (!g) {
+        g = {
+          key,
+          name: it.cd ? "CD (estocáveis)" : it.supplier || "A distribuir",
+          isCd: it.cd,
+          itens: [],
+          entregas: 0,
+        };
+        map.set(key, g);
+      }
+      let p = g.itens.find((x) => x.product === it.product);
+      if (!p) {
+        p = { product: it.product, unit: it.unit, qty: 0, escolas: [], category: it.category };
+        g.itens.push(p);
+      }
+      p.qty += it.qty;
+      p.escolas.push(s.name);
+      g.entregas++;
+    }
+  }
+  // CD primeiro, fornecedores em ordem alfabética, "A distribuir" por último
+  return [...map.values()].sort((a, b) => {
+    if (a.isCd !== b.isCd) return a.isCd ? -1 : 1;
+    if (a.key === "__adistribuir") return 1;
+    if (b.key === "__adistribuir") return -1;
+    return a.name.localeCompare(b.name, "pt-BR");
+  });
 }
 
-function EmptyHint({ q }: { q: string }) {
+// detalhe de uma escola no master-detalhe: mantém o formato de tabela
+// aprovado na v0.34 (item × quem entrega × qtd em coluna fixa à direita)
+function SchoolDetailPanel({ s, hasQ, nq }: { s: DetailSchool | null; hasQ: boolean; nq: string }) {
+  if (!s) {
+    return <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">Nenhuma escola nesta semana.</div>;
+  }
+  const nameHit = hasQ && norm(s.name).includes(nq);
+  const items = !hasQ || nameHit
+    ? s.items
+    : s.items.filter((it) => norm(it.product).includes(nq) || (it.supplier && norm(it.supplier).includes(nq)));
   return (
-    <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-      {q ? (
-        <span>Nada encontrado para <span className="font-medium text-foreground">“{q}”</span> nesta semana.</span>
-      ) : "Nenhum registro nesta semana."}
+    <div className="rounded-lg border bg-card overflow-hidden">
+      <div className="px-3 py-2.5 border-b flex items-center gap-2 flex-wrap">
+        <School className="w-4 h-4 text-muted-foreground shrink-0" />
+        <span className="font-semibold text-sm">{s.name}</span>
+        {s.phase && (
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground bg-muted rounded px-1.5 py-0.5">
+            {s.phase}
+          </span>
+        )}
+        <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
+          {s.itens > 0 ? `${s.items.length} itens` : "sem lançamento"}
+        </span>
+      </div>
+      {s.itens === 0 ? (
+        <p className="p-4 text-sm text-muted-foreground">Nenhum pedido lançado para esta escola nesta semana.</p>
+      ) : items.length === 0 ? (
+        <p className="p-4 text-sm text-muted-foreground">Nenhum item desta escola casa com a busca.</p>
+      ) : (
+        <div className="px-3 py-2">
+          <div className="flex items-center gap-2 pb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+            <span className="flex-1">item</span>
+            <span className="w-[84px] shrink-0 text-right">qtd</span>
+          </div>
+          {groupByCat(items).map(([cat, its]) => (
+            <Fragment key={cat}>
+              <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
+              <div className="divide-y">
+                {its.map((it) => (
+                  <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs">
+                    <span className="flex-1 min-w-0 truncate" title={it.product}>{it.product}</span>
+                    <SupplierTag supplier={it.supplier} cd={it.cd} />
+                    <span className="w-[84px] shrink-0 text-right tabular-nums font-medium whitespace-nowrap">{fmtQty(it.qty)} {it.unit}</span>
+                  </div>
+                ))}
+              </div>
+            </Fragment>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// detalhe de quem entrega: o que o fornecedor entrega consolidado (produto ×
+// qtd total × escolas atendidas) e, no CD, as guias de entrega com status
+function FornDetailPanel({ g, pedido, guias, hasQ, nq }: {
+  g: FornGroup | null;
+  pedido: DetailOrder | null;
+  guias: DetailGuide[];
+  hasQ: boolean;
+  nq: string;
+}) {
+  if (!g) {
+    return <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">Nada para mostrar nesta semana.</div>;
+  }
+  const nameHit = hasQ && norm(g.name).includes(nq);
+  const its = !hasQ || nameHit
+    ? g.itens
+    : g.itens.filter((p) => norm(p.product).includes(nq) || p.escolas.some((e) => norm(e).includes(nq)));
+  const pendGuias = guias.filter((x) => !x.confirmed).length;
+  return (
+    <div className="rounded-lg border bg-card overflow-hidden">
+      <div className="px-3 py-2.5 border-b flex items-center gap-2 flex-wrap">
+        {g.isCd
+          ? <Warehouse className="w-4 h-4 text-muted-foreground shrink-0" />
+          : g.key === "__adistribuir"
+            ? <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+            : <Truck className="w-4 h-4 text-muted-foreground shrink-0" />}
+        <span className="font-semibold text-sm">{g.name}</span>
+        {pedido && (
+          <Badge variant="secondary" className="text-[10px] h-5 shrink-0">
+            pedido gerado{pedido.version > 1 ? ` · REV ${pedido.version}` : ""}
+          </Badge>
+        )}
+        <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
+          {g.itens.length} {g.itens.length === 1 ? "item" : "itens"} · {g.entregas} entregas
+        </span>
+      </div>
+      {pedido && (
+        <p className="px-3 pt-2 text-[11px] text-muted-foreground">
+          Pedido formal gerado em {fmtBR(pedido.generatedAt)} · {pedido.items.length} {pedido.items.length === 1 ? "linha" : "linhas"}.
+        </p>
+      )}
+      {its.length === 0 ? (
+        <p className="p-4 text-sm text-muted-foreground">Nada casa com a busca neste entregador.</p>
+      ) : (
+        <div className="px-3 py-2">
+          <div className="flex items-center gap-2 pb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+            <span className="flex-1">item</span>
+            <span className="w-[84px] shrink-0 text-right">qtd</span>
+            <span className="w-[38%] shrink-0 pl-2">escolas atendidas</span>
+          </div>
+          {groupByCat(its).map(([cat, list]) => (
+            <Fragment key={cat}>
+              <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
+              <div className="divide-y">
+                {list.map((p) => (
+                  <div key={p.product} className="flex items-center gap-2 py-1.5 text-xs">
+                    <span className="flex-1 min-w-0 truncate" title={p.product}>{p.product}</span>
+                    <span className="w-[84px] shrink-0 text-right tabular-nums font-medium whitespace-nowrap">{fmtQty(p.qty)} {p.unit}</span>
+                    <span className="w-[38%] shrink-0 pl-2 min-w-0 truncate text-muted-foreground" title={p.escolas.join(", ")}>
+                      {p.escolas.join(", ")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Fragment>
+          ))}
+        </div>
+      )}
+      {g.isCd && (
+        <div className="border-t px-3 py-2">
+          <div className="flex items-center gap-1.5 pb-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">guias de entrega (documento)</span>
+            {guias.length > 0 && (
+              <span className="ml-auto text-[11px] tabular-nums">
+                {pendGuias > 0
+                  ? <span className="text-amber-700 dark:text-amber-400">{pendGuias} a confirmar</span>
+                  : <span className="text-emerald-700 dark:text-emerald-400">todas confirmadas</span>}
+              </span>
+            )}
+          </div>
+          {guias.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Guias são geradas quando a semana é enviada (fechamento → distribuição → envio).</p>
+          ) : (
+            <div className="divide-y">
+              {guias.map((gd) => (
+                <div key={`${gd.school}-${gd.number}`} className="flex items-center gap-2 py-1.5 text-xs">
+                  {gd.confirmed
+                    ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    : <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
+                  <span className="flex-1 min-w-0 truncate font-medium" title={gd.reason ?? undefined}>{gd.school}</span>
+                  {gd.isSupplement && (
+                    <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] h-5 shrink-0">suplementar</Badge>
+                  )}
+                  <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                    guia {gd.number} · {gd.items.length} {gd.items.length === 1 ? "item" : "itens"}
+                  </span>
+                  <span className={cn("w-[84px] shrink-0 text-right text-[11px] tabular-nums", gd.confirmed ? "text-muted-foreground" : "font-semibold text-amber-700 dark:text-amber-400")}>
+                    {gd.confirmed ? "entregue" : "a confirmar"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {g.key === "__adistribuir" && (
+        <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+          Estes itens ainda não têm fornecedor definido — dependem da distribuição do CD.
+        </p>
+      )}
     </div>
   );
 }
@@ -404,6 +592,16 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
   const st = STATUS[w.status] ?? STATUS.ABERTA;
   const cd = w.status === "ABERTA" ? countdown(w.closeDue) : null;
 
+  // v0.35 — visão ativa e seleção do master-detalhe; ao trocar de semana a
+  // seleção volta ao primeiro da lista
+  const [tab, setTab] = useState<"escolas" | "forn">("escolas");
+  const [selSchool, setSelSchool] = useState<string | null>(null);
+  const [selForn, setSelForn] = useState<string | null>(null);
+  useEffect(() => {
+    setSelSchool(null);
+    setSelForn(null);
+  }, [detail.week.id]);
+
   // filtro de busca (sem acento) — alimenta as três abas
   const nq = norm(q.trim());
   const hasQ = nq.length > 0;
@@ -422,15 +620,30 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
     !hasQ ||
     norm(s.name).includes(nq) ||
     s.items.some((it) => norm(it.product).includes(nq) || (it.supplier && norm(it.supplier).includes(nq))));
-  const itensVis = detail.porItem.filter((it) =>
+  // v0.35 — "quem entrega" consolidado a partir dos itens lançados (a antiga
+  // aba Por item virou esta visão). Busca casa no nome do entregador, no
+  // produto ou na escola
+  const fornGroups = buildFornGroups(detail);
+  const fornsVis = fornGroups.filter((g) =>
     !hasQ ||
-    norm(it.name).includes(nq) ||
-    it.escolas.some((e) => norm(e.school).includes(nq) || (e.supplier && norm(e.supplier).includes(nq))));
+    norm(g.name).includes(nq) ||
+    g.itens.some((p) => norm(p.product).includes(nq) || p.escolas.some((e) => norm(e).includes(nq))));
+
+  // seleção do master-detalhe — sem seleção (ou seleção filtrada fora), cai
+  // no primeiro da lista e o painel nunca fica vazio
+  const schoolSel = escolasVis.find((s) => s.schoolId === selSchool) ?? escolasVis[0] ?? null;
+  const fornSel = fornsVis.find((g) => g.key === selForn) ?? fornsVis[0] ?? null;
   const pedidosVis = detail.pedidos.filter((o) =>
     !hasQ || norm(o.supplier).includes(nq) || o.items.some((i) => norm(i.product).includes(nq)));
   const guiasVis = [...detail.guias.porEscola]
     .sort((a, b) => Number(a.confirmed) - Number(b.confirmed)) // pendentes primeiro
     .filter((g) => !hasQ || norm(g.school).includes(nq) || g.items.some((i) => norm(i.product).includes(nq)));
+
+  // pedido formal (semanas enviadas) do entregador selecionado — CD e itens
+  // "a distribuir" não têm pedido próprio
+  const fornPedido = fornSel && !fornSel.isCd && fornSel.key !== "__adistribuir"
+    ? pedidosVis.find((o) => o.supplier === fornSel.name) ?? null
+    : null;
 
   return (
     <motion.div
@@ -519,218 +732,112 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onSelect, onCl
           </div>
         </div>
 
-        {/* abas */}
+        {/* v0.35 — consulta em MASTER-DETALHE: lista fixa à esquerda, painel
+            grande à direita que nunca fica vazio. "Escolas" mostra o que cada
+            escola recebe (item × quem entrega × qtd); "Quem entrega" consolida
+            por fornecedor/CD — o que entrega, para quais escolas e quanto —
+            com as guias do CD. As antigas abas Por item/Entregas viraram isso. */}
         <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 sm:px-5 pt-3 pb-4">
-          <Tabs defaultValue="escola">
-            <TabsList className="w-full mb-3">
-              <TabsTrigger value="escola" className="flex-1">Por escola</TabsTrigger>
-              <TabsTrigger value="item" className="flex-1">Por item</TabsTrigger>
-              <TabsTrigger value="entregas" className="flex-1">Entregas</TabsTrigger>
-            </TabsList>
+          <div className="mb-3 flex items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-1">
+              <button
+                onClick={() => setTab("escolas")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                  tab === "escolas" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <School className="w-3.5 h-3.5" /> Escolas
+              </button>
+              <button
+                onClick={() => setTab("forn")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+                  tab === "forn" ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Truck className="w-3.5 h-3.5" /> Quem entrega
+              </button>
+            </div>
+            <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+              {tab === "escolas"
+                ? `${escolasVis.length} ${escolasVis.length === 1 ? "escola" : "escolas"}`
+                : `${fornsVis.length} ${fornsVis.length === 1 ? "entregador" : "entregadores"}`}
+            </span>
+          </div>
 
-            {/* ── Por escola ─────────────────────────────── */}
-            {/* v0.33 — 2 colunas no preview largo: aproveita o espaço
-                horizontal que sobrava ao lado do mini calendário */}
-            <TabsContent value="escola" className="mt-1">
-              <div className="grid gap-2 xl:grid-cols-2 items-start">
-              {escolasVis.length === 0 ? <EmptyHint q={q} /> : escolasVis.map((s) => {
-                const nameHit = hasQ && norm(s.name).includes(nq);
-                const items = !hasQ || nameHit
-                  ? s.items
-                  : s.items.filter((it) => norm(it.product).includes(nq) || (it.supplier && norm(it.supplier).includes(nq)));
-                return (
-                  <Collapsible key={s.schoolId}>
-                    <div className={cn("rounded-lg border px-3 py-2", s.itens === 0 && "opacity-60")}>
-                      <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                        <School className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                        <span className="font-medium text-sm truncate">{s.name}</span>
-                        {/* v0.34 — fase da escola ajuda a identificar; a soma de
-                            quantidades saiu do cabeçalho (kg + unidade não somam) */}
-                        {s.phase && (
-                          <span className="hidden sm:inline text-[10px] font-semibold uppercase tracking-wide text-muted-foreground bg-muted rounded px-1.5 py-0.5 shrink-0">
-                            {s.phase}
-                          </span>
-                        )}
-                        <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
-                          {s.itens > 0 ? `${s.items.length} itens` : "sem lançamento"}
-                        </span>
-                        <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                      </CollapsibleTrigger>
-                      <CollapsibleContent>
-                        {s.itens === 0 ? (
-                          <p className="pt-2 text-xs text-muted-foreground">Nenhum pedido lançado para esta escola nesta semana.</p>
-                        ) : (
-                          /* v0.18 — mesma organização da grade de lançamento:
-                             faixa de categoria (ordem do Cadastros) e, por
-                             baixo, os itens na ordem que a escola digitou.
-                             v0.34 — leitura de tabela: cabeçalho item/qtd e
-                             quantidade em coluna fixa à direita, para varrer
-                             "o que, de quem e quanto" de cima a baixo */
-                          <div className="pt-2 mt-2 border-t">
-                            <div className="flex items-center gap-2 pb-1 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-                              <span className="flex-1">item</span>
-                              <span className="w-[84px] shrink-0 text-right">qtd</span>
-                            </div>
-                            {groupByCat(items).map(([cat, its]) => (
-                              <Fragment key={cat}>
-                                <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                                  {cat}
-                                </div>
-                                <div className="divide-y">
-                                  {its.map((it) => (
-                                    <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs">
-                                      <span className="flex-1 min-w-0 truncate" title={it.product}>{it.product}</span>
-                                      <SupplierTag supplier={it.supplier} cd={it.cd} />
-                                      <span className="w-[84px] shrink-0 text-right tabular-nums font-medium whitespace-nowrap">{fmtQty(it.qty)} {it.unit}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </Fragment>
-                            ))}
-                          </div>
-                        )}
-                      </CollapsibleContent>
-                    </div>
-                  </Collapsible>
-                );
-              })}
+          {tab === "escolas" ? (
+            <div className="grid gap-3 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
+              {/* lista de escolas — desktop (presa no topo enquanto o detalhe rola) */}
+              <div className="hidden lg:block rounded-lg border bg-card overflow-y-auto thin-scroll lg:sticky lg:top-0 lg:max-h-[calc(100vh-20rem)]">
+                {escolasVis.map((s) => (
+                  <button
+                    key={s.schoolId}
+                    onClick={() => setSelSchool(s.schoolId)}
+                    title={s.name}
+                    className={cn(
+                      "w-full flex items-center gap-2 px-2.5 py-2 text-left border-b last:border-b-0 transition-colors",
+                      (schoolSel?.schoolId ?? null) === s.schoolId ? "bg-primary/10" : "hover:bg-muted/60"
+                    )}
+                  >
+                    <span
+                      className={cn("w-1.5 h-1.5 rounded-full shrink-0", s.itens > 0 ? "bg-emerald-500" : "bg-muted-foreground/30")}
+                      title={s.itens > 0 ? "com lançamento" : "sem lançamento"}
+                    />
+                    <span className="flex-1 min-w-0 truncate text-sm">{s.name}</span>
+                    <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">{s.items.length}</span>
+                  </button>
+                ))}
               </div>
-            </TabsContent>
-
-            {/* ── Por item ────────────────────────────────── */}
-            <TabsContent value="item" className="mt-1">
-              <div className="grid gap-x-3 gap-y-4 xl:grid-cols-2 items-start">
-              {itensVis.length === 0 ? <EmptyHint q={q} /> : groupByCat(itensVis).map(([cat, its]) => (
-                <div key={cat} className="space-y-2 min-w-0">
-                  <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
-                  {its.map((it) => {
-                    const nameHit = hasQ && norm(it.name).includes(nq);
-                    const schs = !hasQ || nameHit
-                      ? it.escolas
-                      : it.escolas.filter((e) => norm(e.school).includes(nq) || (e.supplier && norm(e.supplier).includes(nq)));
-                    return (
-                      <Collapsible key={it.productId}>
-                        <div className="rounded-lg border px-3 py-2">
-                          <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                            <Package className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                            <span className="font-medium text-sm truncate">{it.name}</span>
-                            <span className="ml-auto shrink-0"><ItemOriginTag it={it} /></span>
-                            {/* v0.34 — quantas escolas pedem este item (o total
-                                aqui é válido: mesmo produto, mesma unidade) */}
-                            <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
-                              {it.escolas.length} {it.escolas.length === 1 ? "escola" : "escolas"}
-                            </span>
-                            <span className="text-xs tabular-nums font-semibold shrink-0">{fmtQty(it.qty)} {it.unit}</span>
-                            <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                          </CollapsibleTrigger>
-                          <CollapsibleContent>
-                            <div className="pt-2 mt-2 border-t divide-y">
-                              {schs.map((e) => (
-                                <div key={e.school} className="flex items-center gap-2 py-1.5 text-xs">
-                                  <span className="flex-1 truncate">{e.school}</span>
-                                  {!it.cd && <SupplierTag supplier={e.supplier} cd={false} />}
-                                  <span className="tabular-nums shrink-0 font-medium">{fmtQty(e.qty)} {it.unit}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </CollapsibleContent>
-                        </div>
-                      </Collapsible>
-                    );
-                  })}
-                </div>
-              ))}
+              {/* troca de escola no mobile — select nativo no lugar da lista */}
+              <select
+                className="lg:hidden w-full rounded-md border bg-background px-2 py-2 text-sm"
+                value={schoolSel?.schoolId ?? ""}
+                onChange={(e) => setSelSchool(e.target.value)}
+              >
+                {escolasVis.map((s) => (
+                  <option key={s.schoolId} value={s.schoolId}>{s.name} · {s.items.length} itens</option>
+                ))}
+              </select>
+              <SchoolDetailPanel s={schoolSel} hasQ={hasQ} nq={nq} />
+            </div>
+          ) : (
+            <div className="grid gap-3 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
+              {/* lista de quem entrega — desktop */}
+              <div className="hidden lg:block rounded-lg border bg-card overflow-y-auto thin-scroll lg:sticky lg:top-0 lg:max-h-[calc(100vh-20rem)]">
+                {fornsVis.map((g) => (
+                  <button
+                    key={g.key}
+                    onClick={() => setSelForn(g.key)}
+                    title={g.name}
+                    className={cn(
+                      "w-full flex items-center gap-2 px-2.5 py-2 text-left border-b last:border-b-0 transition-colors",
+                      (fornSel?.key ?? null) === g.key ? "bg-primary/10" : "hover:bg-muted/60"
+                    )}
+                  >
+                    {g.isCd
+                      ? <Warehouse className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      : g.key === "__adistribuir"
+                        ? <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        : <Truck className="w-3.5 h-3.5 text-muted-foreground shrink-0" />}
+                    <span className="flex-1 min-w-0 truncate text-sm">{g.name}</span>
+                    <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">{g.itens.length}</span>
+                  </button>
+                ))}
               </div>
-            </TabsContent>
-
-            {/* ── Entregas ────────────────────────────────── */}
-            <TabsContent value="entregas" className="mt-1">
-              <div className="grid gap-4 xl:grid-cols-2 items-start">
-              {detail.pedidos.length === 0 && detail.guias.total === 0 && (
-                <p className="text-sm text-muted-foreground leading-relaxed xl:col-span-2">
-                  Pedidos aos fornecedores e guias do CD são gerados quando a semana é enviada (fechamento → distribuição → envio).
-                </p>
-              )}
-              {pedidosVis.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-sm font-semibold">
-                    Pedidos aos fornecedores
-                    <span className="ml-1.5 text-xs font-normal text-muted-foreground tabular-nums">({pedidosVis.length})</span>
-                  </div>
-                  {pedidosVis.map((o) => (
-                    <Collapsible key={`${o.supplier}-${o.version}`}>
-                      <div className="rounded-lg border px-3 py-2">
-                        <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                          <Truck className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                          <span className="font-medium text-sm truncate">{o.supplier}</span>
-                          {o.version > 1 && (
-                            <Badge variant="secondary" className="text-[10px] h-5 shrink-0">REV {o.version}</Badge>
-                          )}
-                          <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
-                            {o.items.length} itens · {fmtBR(o.generatedAt)}
-                          </span>
-                          <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                        </CollapsibleTrigger>
-                        <CollapsibleContent>
-                          <div className="pt-2 mt-2 border-t divide-y">
-                            {o.items.map((i) => (
-                              <div key={i.product} className="flex justify-between gap-2 py-1.5 text-xs">
-                                <span className="flex-1 min-w-0 truncate">{i.product}</span>
-                                <span className="tabular-nums font-medium shrink-0">{fmtQty(i.qty)} {i.unit}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </CollapsibleContent>
-                      </div>
-                    </Collapsible>
-                  ))}
-                </div>
-              )}
-              {guiasVis.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-sm font-semibold">
-                    Guias do CD → escolas (estocáveis)
-                    <span className="ml-1.5 text-xs font-normal tabular-nums">
-                      {guiasVis.filter((g) => !g.confirmed).length > 0
-                        ? <span className="text-amber-700 dark:text-amber-400">{guiasVis.filter((g) => !g.confirmed).length} a confirmar</span>
-                        : <span className="text-emerald-700 dark:text-emerald-400">todas confirmadas</span>}
-                    </span>
-                  </div>
-                  {guiasVis.map((g) => (
-                    <Collapsible key={`${g.school}-${g.number}`}>
-                      <div className={cn("rounded-lg border px-3 py-2", g.confirmed ? "opacity-70" : "border-amber-500/40")}>
-                        <CollapsibleTrigger className="w-full flex items-center gap-2 text-left">
-                          {g.confirmed
-                            ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                            : <Clock className="w-4 h-4 text-amber-600 shrink-0" />}
-                          <span className="font-medium text-sm truncate">{g.school}</span>
-                          {g.isSupplement && (
-                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 text-[10px] h-5 shrink-0">suplementar</Badge>
-                          )}
-                          <span className={cn("ml-auto text-[11px] tabular-nums shrink-0", g.confirmed ? "text-muted-foreground" : "font-semibold text-amber-700 dark:text-amber-400")}>
-                            {g.confirmed ? `entregue ${g.confirmedAt ? fmtBR(g.confirmedAt) : ""}` : "a confirmar"}
-                          </span>
-                          <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-                        </CollapsibleTrigger>
-                        <CollapsibleContent>
-                          {g.reason && <p className="pt-2 text-xs italic text-muted-foreground">motivo: {g.reason}</p>}
-                          <div className="pt-2 mt-2 border-t divide-y">
-                            {g.items.map((i) => (
-                              <div key={i.product} className="flex justify-between gap-2 py-1.5 text-xs">
-                                <span className="flex-1 min-w-0 truncate">{i.product}</span>
-                                <span className="tabular-nums font-medium shrink-0">{fmtQty(i.qty)} {i.unit}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </CollapsibleContent>
-                      </div>
-                    </Collapsible>
-                  ))}
-                </div>
-              )}
-              </div>
-            </TabsContent>
-          </Tabs>
+              {/* troca de entregador no mobile */}
+              <select
+                className="lg:hidden w-full rounded-md border bg-background px-2 py-2 text-sm"
+                value={fornSel?.key ?? ""}
+                onChange={(e) => setSelForn(e.target.value)}
+              >
+                {fornsVis.map((g) => (
+                  <option key={g.key} value={g.key}>{g.name} · {g.itens.length} itens</option>
+                ))}
+              </select>
+              <FornDetailPanel g={fornSel} pedido={fornPedido} guias={fornSel?.isCd ? guiasVis : []} hasQ={hasQ} nq={nq} />
+            </div>
+          )}
         </div>
 
         {/* ações */}
