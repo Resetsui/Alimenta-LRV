@@ -15,7 +15,7 @@ import { CloseWeekDialog } from "@/components/close-week-dialog";
 import {
   ArrowRight, ArrowLeft, AlertTriangle, Boxes, Truck, PencilLine, Split, Printer,
   CheckCircle2, Check, Clock, LoaderCircle, School, CalendarDays, CalendarClock, ChevronRight,
-  Lock, Search, X, Package, Warehouse,
+  Lock, Search, X, Warehouse,
 } from "lucide-react";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
 
@@ -572,9 +572,9 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
 }
 
 // ─── v0.31 — preview da semana em PAINEL GRANDE (no lugar do Sheet lateral) ──
-// Abre ao lado do calendário compacto: cabeçalho do documento e as duas
-// visões (o resumo + busca moram no card ao lado do calendário compacto) —
-// com scroll próprio e ações fixas embaixo.
+// Abre ao lado do calendário compacto: cabeçalho do documento com as ações da
+// semana e as duas visões — sem rodapé (as abas herdaram a altura) e, no
+// desktop, cada coluna das abas rola por si (scrolls independentes).
 function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
   detail: WeekDetail;
   busy: boolean;
@@ -661,7 +661,36 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
                 {cd.txt}
               </span>
             )}
-            <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 ml-auto" onClick={onClose} title="Fechar preview (Esc)">
+            {/* v0.38 — ações da semana subiram para o cabeçalho; o rodapé saiu
+                e a altura foi herdada pelas abas. "Ver grade" virou "Conferir" */}
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              {w.status === "ABERTA" && (
+                <Button size="sm" onClick={() => onGo(w, "lancamento")}>
+                  <PencilLine className="w-3.5 h-3.5" /> Lançar / conferir
+                </Button>
+              )}
+              {w.status === "ABERTA" && me?.role === "ADMIN" && (
+                <Button size="sm" variant="outline" onClick={onFechar}>
+                  <Lock className="w-3.5 h-3.5" /> Fechar semana
+                </Button>
+              )}
+              {w.status === "FECHADA" && me?.role === "ADMIN" && (
+                <Button size="sm" onClick={() => onGo(w, "distribuicao")}>
+                  <Split className="w-3.5 h-3.5" /> Distribuir
+                </Button>
+              )}
+              {w.status === "ENVIADA" && (
+                <Button size="sm" variant="outline" onClick={() => onGo(w, "impressos")}>
+                  <Printer className="w-3.5 h-3.5" /> Guias e pedidos
+                </Button>
+              )}
+              {(w.status === "FECHADA" || w.status === "ENVIADA") && (
+                <Button size="sm" variant="outline" onClick={() => onGo(w, "lancamento")}>
+                  <PencilLine className="w-3.5 h-3.5" /> Conferir
+                </Button>
+              )}
+            </div>
+            <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={onClose} title="Fechar preview (Esc)">
               <X className="w-4 h-4" />
             </Button>
           </div>
@@ -678,8 +707,11 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
             escola recebe (item × quem entrega × qtd); "Fornecedores" mostra o
             que cada fornecedor/CD deve entregar (quantidade total por produto),
             com as guias do CD. As antigas abas Por item/Entregas viraram isso. */}
-        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 sm:px-5 pt-2 pb-3">
-          <div className="mb-2 flex items-center gap-2">
+        {/* v0.38 — o container não rola mais no desktop: vira coluna flex e
+            cada coluna das abas tem scroll PRÓPRIO — arrastar a lista de
+            escolas não move o detalhe, e vice-versa */}
+        <div className="flex-1 min-h-0 flex flex-col lg:overflow-hidden overflow-y-auto thin-scroll px-4 sm:px-5 pt-1.5 pb-3">
+          <div className="mb-1.5 flex items-center gap-2 shrink-0">
             <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-1">
               <button
                 onClick={() => setTab("escolas")}
@@ -708,24 +740,26 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
           </div>
 
           {tab === "escolas" ? (
-            <div className="grid gap-3 lg:grid-cols-[320px_minmax(0,1fr)] items-start">
+            <div className="grid gap-3 lg:grid-cols-[320px_minmax(0,1fr)] items-start lg:items-stretch lg:flex-1 lg:min-h-0">
               {/* v0.36 — seletor de escola no MESMO idioma visual do lançamento:
                   chips pill coloridos por fase (PHASES), agrupados com bolinha +
-                  contador, separação gap-1.5; a selecionada fica cheia (chipOn)
-                  com check — funciona igual no desktop e no mobile */}
-              <div className="rounded-lg border bg-card px-2 py-2 overflow-y-auto thin-scroll lg:sticky lg:top-0 lg:max-h-[calc(100vh-17rem)]">
+                  contador, separação compacta; a selecionada fica cheia (chipOn)
+                  com check — funciona igual no desktop e no mobile. v0.38: ocupa
+                  TODA a altura das abas (tentando caber sem scroll) e, se não
+                  couber, rola SOZINHA — sem arrastar o detalhe da direita */}
+              <div className="rounded-lg border bg-card px-2 py-1.5 lg:overflow-y-auto thin-scroll lg:h-full lg:min-h-0">
                 {PHASE_ORDER.map((phKey) => {
                   const list = escolasVis.filter((s) => phaseOf(s.phase).key === phKey);
                   if (list.length === 0) return null;
                   const ph = PHASES[phKey];
                   return (
-                    <div key={phKey} className="mb-1.5 last:mb-0">
-                      <div className="flex items-center gap-1.5 py-1">
+                    <div key={phKey} className="mb-1 last:mb-0">
+                      <div className="flex items-center gap-1.5 py-0.5">
                         <span className={cn("w-2 h-2 rounded-full", ph.dot)} />
                         <span className={cn("text-[11px] font-bold uppercase tracking-wide", ph.text)}>{ph.label}</span>
                         <span className="text-[10px] text-muted-foreground">{list.length}</span>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1">
                         {list.map((s) => {
                           const active = (schoolSel?.schoolId ?? null) === s.schoolId;
                           return (
@@ -734,7 +768,7 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
                               onClick={() => setSelSchool(s.schoolId)}
                               title={`${s.name}${s.items.length > 0 ? ` · ${s.items.length} itens` : " — sem lançamento"}`}
                               className={cn(
-                                "h-8 pl-2.5 pr-2 rounded-full border flex items-center gap-1.5 text-xs transition-colors",
+                                "h-7 pl-2 pr-1.5 rounded-full border flex items-center gap-1 text-xs transition-colors",
                                 active ? cn(ph.chipOn, "font-semibold") : cn(ph.chip, "hover:brightness-95 dark:hover:brightness-125")
                               )}
                             >
@@ -757,12 +791,15 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
                   <p className="p-2 text-sm text-muted-foreground">Nada com essa busca.</p>
                 )}
               </div>
-              <SchoolDetailPanel s={schoolSel} hasQ={hasQ} nq={nq} />
+              {/* v0.38 — o detalhe tem scroll PRÓPRIO no desktop */}
+              <div className="lg:h-full lg:min-h-0 lg:overflow-y-auto thin-scroll">
+                <SchoolDetailPanel s={schoolSel} hasQ={hasQ} nq={nq} />
+              </div>
             </div>
           ) : (
-            <div className="grid gap-3 lg:grid-cols-[250px_minmax(0,1fr)] items-start">
-              {/* lista de fornecedores — desktop */}
-              <div className="hidden lg:block rounded-lg border bg-card overflow-y-auto thin-scroll lg:sticky lg:top-0 lg:max-h-[calc(100vh-17rem)]">
+            <div className="grid gap-3 lg:grid-cols-[250px_minmax(0,1fr)] items-start lg:items-stretch lg:flex-1 lg:min-h-0">
+              {/* lista de fornecedores — desktop (scroll próprio) */}
+              <div className="hidden lg:block rounded-lg border bg-card lg:overflow-y-auto thin-scroll lg:h-full lg:min-h-0">
                 {fornsVis.map((g, i) => (
                   <button
                     key={g.key}
@@ -794,40 +831,11 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
                 ))}
               </select>
               {/* v0.36 — key por fornecedor: o painel REMONTA a cada troca; nada
-                  do fornecedor anterior sobra no detalhe */}
-              <FornDetailPanel key={fornSel?.key ?? "none"} g={fornSel} pedido={fornPedido} guias={fornSel?.isCd ? guiasVis : []} hasQ={hasQ} nq={nq} />
+                  do fornecedor anterior sobra no detalhe. v0.38 — scroll próprio */}
+              <div className="lg:h-full lg:min-h-0 lg:overflow-y-auto thin-scroll">
+                <FornDetailPanel key={fornSel?.key ?? "none"} g={fornSel} pedido={fornPedido} guias={fornSel?.isCd ? guiasVis : []} hasQ={hasQ} nq={nq} />
+              </div>
             </div>
-          )}
-        </div>
-
-        {/* ações */}
-        <div className="border-t px-4 sm:px-5 py-3 flex flex-wrap gap-2 bg-muted/30 shrink-0">
-          {w.status === "ABERTA" && (
-            <Button size="sm" onClick={() => onGo(w, "lancamento")}>
-              <PencilLine className="w-3.5 h-3.5" /> Lançar / conferir
-            </Button>
-          )}
-          {w.status === "ABERTA" && me?.role === "ADMIN" && (
-            <Button size="sm" variant="outline" onClick={onFechar}>
-              <Lock className="w-3.5 h-3.5" /> Fechar semana
-            </Button>
-          )}
-          {w.status === "FECHADA" && me?.role === "ADMIN" && (
-            <Button size="sm" onClick={() => onGo(w, "distribuicao")}>
-              <Split className="w-3.5 h-3.5" /> Distribuir
-            </Button>
-          )}
-          {w.status === "ENVIADA" && (
-            <Button size="sm" variant="outline" onClick={() => onGo(w, "impressos")}>
-              <Printer className="w-3.5 h-3.5" /> Guias e pedidos
-            </Button>
-          )}
-          {/* v0.18 — a grade completa (produtos × escolas, mesma tela que a
-              escola digitou, agora em modo leitura) a um clique da conferência */}
-          {(w.status === "FECHADA" || w.status === "ENVIADA") && (
-            <Button size="sm" variant="outline" onClick={() => onGo(w, "lancamento")}>
-              <PencilLine className="w-3.5 h-3.5" /> Ver grade
-            </Button>
           )}
         </div>
       </Card>
@@ -1005,19 +1013,6 @@ export function DashboardView() {
     setMonthCursor(new Date(d.getFullYear(), d.getMonth(), 1));
   };
 
-  // v0.37 — fornecedores distintos envolvidos na semana (CD conta como um),
-  // calculado no DashboardView: alimenta o card de resumo ao lado do
-  // calendário compacto (a faixa saiu de dentro do preview)
-  let nForn = 0;
-  if (detail) {
-    const forns = new Set<string>();
-    for (const s of detail.escolas) for (const it of s.items) {
-      if (it.cd) forns.add("CD");
-      else if (it.supplier) forns.add(it.supplier);
-    }
-    nForn = forns.size;
-  }
-
   return (
     <div className={cn("p-4 sm:p-6 mx-auto space-y-4", detail ? "max-w-[1600px]" : "max-w-7xl")}>
       {/* ── MODO VISÃO GERAL: pipeline + calendário inteiro + lateral ────── */}
@@ -1181,46 +1176,23 @@ export function DashboardView() {
               focusId={detail.week.id}
               compact
             />
-            {/* v0.37 — resumo + busca em card próprio, aproveitando o espaço
-                livre sob o calendário compacto (a faixa consumia altura das
-                abas do preview). O motion.div anima SÓ na abertura do preview
-                — o bloco remonta quando detail passa de null para a semana;
-                na troca de semana o card permanece montado e os números
-                atualizam por baixo do véu de loading, sem reanimar nada */}
+            {/* v0.38 — o card sob o calendário compacto ficou SÓ com a busca:
+                os chips de contagem e a barra de progresso saíram — informação
+                que ninguém usava; placeholder em linguagem de usuário (sem
+                "preview") */}
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.24, ease: "easeOut" }}
             >
               <Card className="shadow-soft">
-                <CardContent className="px-3.5 py-3 space-y-2.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-                      <School className="w-3.5 h-3.5 text-muted-foreground" />
-                      {detail.progresso.escolasCom}/{detail.progresso.totalEscolas} escolas lançaram
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-                      <Package className="w-3.5 h-3.5 text-muted-foreground" />
-                      {detail.progresso.totalItens} {detail.progresso.totalItens === 1 ? "item" : "itens"}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-                      <Truck className="w-3.5 h-3.5 text-muted-foreground" />
-                      {nForn} {nForn === 1 ? "fornecedor" : "fornecedores"}
-                    </span>
-                    {detail.guias.total > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-                        <CheckCircle2 className={cn("w-3.5 h-3.5", detail.guias.confirmadas === detail.guias.total ? "text-emerald-600" : "text-amber-600")} />
-                        {detail.guias.confirmadas}/{detail.guias.total} guias confirmadas
-                      </span>
-                    )}
-                  </div>
-                  <Progress value={detail.progresso.totalEscolas ? (detail.progresso.escolasCom / detail.progresso.totalEscolas) * 100 : 0} className="h-1.5" />
+                <CardContent className="px-3.5 py-2.5">
                   <div className="relative">
                     <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                     <Input
                       value={q}
                       onChange={(e) => setQ(e.target.value)}
-                      placeholder="Buscar no preview: item, escola ou fornecedor…"
+                      placeholder="Buscar item, escola ou fornecedor…"
                       className="pl-8 pr-8 h-9"
                     />
                     {q && (
