@@ -572,8 +572,9 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
 }
 
 // ─── v0.31 — preview da semana em PAINEL GRANDE (no lugar do Sheet lateral) ──
-// Abre ao lado do calendário compacto: cabeçalho do documento, progresso do
-// lançamento, busca e as duas visões — com scroll próprio e ações fixas embaixo.
+// Abre ao lado do calendário compacto: cabeçalho do documento e as duas
+// visões (o resumo + busca moram no card ao lado do calendário compacto) —
+// com scroll próprio e ações fixas embaixo.
 function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
   detail: WeekDetail;
   busy: boolean;
@@ -604,16 +605,6 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
   // filtro de busca (sem acento) — alimenta as três abas
   const nq = norm(q.trim());
   const hasQ = nq.length > 0;
-
-  // v0.34 — fornecedores distintos envolvidos na semana (CD conta como um).
-  // Aparece no resumo: número com significado, no lugar da velha soma de
-  // quantidades que misturava kg com unidade
-  const fornecedores = new Set<string>();
-  for (const s of detail.escolas) for (const it of s.items) {
-    if (it.cd) fornecedores.add("CD");
-    else if (it.supplier) fornecedores.add(it.supplier);
-  }
-  const nForn = fornecedores.size;
 
   const escolasVis = detail.escolas.filter((s) =>
     !hasQ ||
@@ -682,59 +673,12 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
           {w.note && <p className="text-[11px] text-amber-600 dark:text-amber-400 pl-7">📍 {w.note}</p>}
         </div>
 
-        {/* progresso + busca */}
-        <div className="px-4 sm:px-5 pt-2.5 pb-2.5 border-b space-y-2 shrink-0">
-        {/* v0.34 — resumo da semana em chips com números que significam algo:
-            quantas escolas lançaram, quantos itens, quantos fornecedores e
-            como estão as guias (quando houver). A antiga "soma total" de
-            quantidade saiu — somar kg com unidade não significa nada. */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-              <School className="w-3.5 h-3.5 text-muted-foreground" />
-              {detail.progresso.escolasCom}/{detail.progresso.totalEscolas} escolas lançaram
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-              <Package className="w-3.5 h-3.5 text-muted-foreground" />
-              {detail.progresso.totalItens} {detail.progresso.totalItens === 1 ? "item" : "itens"}
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-              <Truck className="w-3.5 h-3.5 text-muted-foreground" />
-              {nForn} {nForn === 1 ? "fornecedor" : "fornecedores"}
-            </span>
-            {detail.guias.total > 0 && (
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-                <CheckCircle2 className={cn("w-3.5 h-3.5", detail.guias.confirmadas === detail.guias.total ? "text-emerald-600" : "text-amber-600")} />
-                {detail.guias.confirmadas}/{detail.guias.total} guias confirmadas
-              </span>
-            )}
-          </div>
-          <Progress value={detail.progresso.totalEscolas ? (detail.progresso.escolasCom / detail.progresso.totalEscolas) * 100 : 0} className="h-1.5" />
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Buscar por item, escola ou fornecedor…"
-              className="pl-8 pr-8 h-9"
-            />
-            {q && (
-              <button
-                onClick={() => setQ("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                title="Limpar busca"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </div>
-
         {/* v0.36 — consulta em MASTER-DETALHE: seletor à esquerda, painel
             grande à direita que nunca fica vazio. "Escolas" mostra o que cada
             escola recebe (item × quem entrega × qtd); "Fornecedores" mostra o
             que cada fornecedor/CD deve entregar (quantidade total por produto),
             com as guias do CD. As antigas abas Por item/Entregas viraram isso. */}
-        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 sm:px-5 pt-2.5 pb-3">
+        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 sm:px-5 pt-2 pb-3">
           <div className="mb-2 flex items-center gap-2">
             <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-1">
               <button
@@ -1061,6 +1005,19 @@ export function DashboardView() {
     setMonthCursor(new Date(d.getFullYear(), d.getMonth(), 1));
   };
 
+  // v0.37 — fornecedores distintos envolvidos na semana (CD conta como um),
+  // calculado no DashboardView: alimenta o card de resumo ao lado do
+  // calendário compacto (a faixa saiu de dentro do preview)
+  let nForn = 0;
+  if (detail) {
+    const forns = new Set<string>();
+    for (const s of detail.escolas) for (const it of s.items) {
+      if (it.cd) forns.add("CD");
+      else if (it.supplier) forns.add(it.supplier);
+    }
+    nForn = forns.size;
+  }
+
   return (
     <div className={cn("p-4 sm:p-6 mx-auto space-y-4", detail ? "max-w-[1600px]" : "max-w-7xl")}>
       {/* ── MODO VISÃO GERAL: pipeline + calendário inteiro + lateral ────── */}
@@ -1214,7 +1171,7 @@ export function DashboardView() {
           então a "entrega" do layoutId acontece limpa nas duas direções. */}
       {detail && (
         <div className="grid gap-4 lg:grid-cols-[minmax(300px,370px)_minmax(0,1fr)] items-start">
-          <div className="min-w-0 lg:sticky lg:top-[4.75rem]">
+          <div className="min-w-0 lg:sticky lg:top-[4.75rem] space-y-4">
             <CalendarCard
               rows={monthRows}
               month={monthCursor}
@@ -1224,6 +1181,61 @@ export function DashboardView() {
               focusId={detail.week.id}
               compact
             />
+            {/* v0.37 — resumo + busca em card próprio, aproveitando o espaço
+                livre sob o calendário compacto (a faixa consumia altura das
+                abas do preview). O motion.div anima SÓ na abertura do preview
+                — o bloco remonta quando detail passa de null para a semana;
+                na troca de semana o card permanece montado e os números
+                atualizam por baixo do véu de loading, sem reanimar nada */}
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, ease: "easeOut" }}
+            >
+              <Card className="shadow-soft">
+                <CardContent className="px-3.5 py-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+                      <School className="w-3.5 h-3.5 text-muted-foreground" />
+                      {detail.progresso.escolasCom}/{detail.progresso.totalEscolas} escolas lançaram
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+                      <Package className="w-3.5 h-3.5 text-muted-foreground" />
+                      {detail.progresso.totalItens} {detail.progresso.totalItens === 1 ? "item" : "itens"}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+                      <Truck className="w-3.5 h-3.5 text-muted-foreground" />
+                      {nForn} {nForn === 1 ? "fornecedor" : "fornecedores"}
+                    </span>
+                    {detail.guias.total > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+                        <CheckCircle2 className={cn("w-3.5 h-3.5", detail.guias.confirmadas === detail.guias.total ? "text-emerald-600" : "text-amber-600")} />
+                        {detail.guias.confirmadas}/{detail.guias.total} guias confirmadas
+                      </span>
+                    )}
+                  </div>
+                  <Progress value={detail.progresso.totalEscolas ? (detail.progresso.escolasCom / detail.progresso.totalEscolas) * 100 : 0} className="h-1.5" />
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Input
+                      value={q}
+                      onChange={(e) => setQ(e.target.value)}
+                      placeholder="Buscar no preview: item, escola ou fornecedor…"
+                      className="pl-8 pr-8 h-9"
+                    />
+                    {q && (
+                      <button
+                        onClick={() => setQ("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        title="Limpar busca"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            </motion.div>
           </div>
           <DetailPanel
             detail={detail}
