@@ -23,8 +23,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2, FileDown,
-  DatabaseBackup, Power, PowerOff, Tags, RefreshCw,
+  DatabaseBackup, Power, PowerOff, Tags, RefreshCw, Settings,
 } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
 
 // tipos resumidos
 interface School {
@@ -224,11 +225,7 @@ export function CadastrosView() {
 
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-      <div className="flex items-start gap-3 flex-wrap">
-        <div className="flex-1 min-w-56">
-          <h1 className="text-2xl font-bold tracking-tight">Cadastros</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Escolas, produtos, fornecedores, usuários e o calendário do ano.</p>
-        </div>
+      <PageHeader icon={Settings} title="Cadastros" desc="Escolas, produtos, fornecedores, usuários e o calendário do ano." className="w-full">
         <Button size="sm" variant="outline" onClick={backupJson} disabled={backing} data-cad="backup-json" title="Baixa uma cópia COMPLETA do banco em JSON — o plano B do sistema (guarde 1× por semana)">
           {backing ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <DatabaseBackup className="w-3.5 h-3.5" />}
           Backup JSON
@@ -237,7 +234,7 @@ export function CadastrosView() {
           {exporting ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
           Exportar XLSX
         </Button>
-      </div>
+      </PageHeader>
       <Tabs defaultValue="escolas">
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="escolas">Escolas</TabsTrigger>

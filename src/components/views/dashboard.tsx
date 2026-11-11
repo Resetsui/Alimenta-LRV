@@ -18,6 +18,10 @@ import {
   Lock, Search, X, Warehouse,
 } from "lucide-react";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
+// v0.39 — chips de categoria com cor estável (mesma cor em todo o sistema):
+// o usuário reconhece a faixa "FRUTAS" do preview na grade de lançamento e na
+// linha do estoque. Tons pastel discretos — orientação, não poluição.
+import { CatChip } from "@/lib/cat-tone";
 
 interface LiveWeek {
   id: string; label: string; status: string; startDate: string; closeDue: string; closeLate: boolean;
@@ -221,7 +225,9 @@ function SchoolDetailPanel({ s, hasQ, nq }: { s: DetailSchool | null; hasQ: bool
           </div>
           {groupByCat(items).map(([cat, its]) => (
             <Fragment key={cat}>
-              <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
+              <div className="pt-2 pb-1 px-0.5 flex items-center">
+                <CatChip cat={cat} count={its.length} />
+              </div>
               <div className="divide-y">
                 {its.map((it) => (
                   <div key={it.product} className="flex items-center gap-2 py-1.5 text-xs transition-colors hover:bg-muted/60">
@@ -289,7 +295,9 @@ function FornDetailPanel({ g, pedido, guias, hasQ, nq }: {
           </div>
           {groupByCat(its).map(([cat, list]) => (
             <Fragment key={cat}>
-              <div className="pt-2.5 pb-1 px-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cat}</div>
+              <div className="pt-2 pb-1 px-0.5 flex items-center">
+                <CatChip cat={cat} count={list.length} />
+              </div>
               <div className="divide-y">
                 {list.map((p) => (
                   <div key={p.product} className="flex items-center gap-2 py-1.5 text-xs transition-colors hover:bg-muted/60">

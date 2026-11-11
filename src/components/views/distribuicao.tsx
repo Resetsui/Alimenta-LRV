@@ -22,6 +22,7 @@ import {
   LoaderCircle, Split, AlertTriangle, CheckCircle2, Lock, RefreshCw, ChevronRight,
   ChevronDown, Zap,
 } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
 
 interface PlanSupplier {
   licitId: string; supplierId: string; supplierName: string; licitName: string | null;
@@ -207,17 +208,13 @@ export function DistribuicaoView() {
 
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4 pb-24">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex-1 min-w-[200px]">
-          <h1 className="text-2xl font-bold tracking-tight">Distribuição</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">{data.week.label}</p>
-        </div>
+      <PageHeader icon={Split} title="Distribuição" desc={data.week.label} className="w-full">
         {data.jaDistribuido && (
           <Badge variant="outline" className="text-amber-600 border-amber-400/60">
             <RefreshCw className="w-3 h-3" /> re-distribuição — substitui os pedidos anteriores
           </Badge>
         )}
-      </div>
+      </PageHeader>
 
       {/* filtro */}
       <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5">

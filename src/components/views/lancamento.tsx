@@ -15,10 +15,12 @@ import {
   AlertDialogHeader, AlertDialogTitle, AlertDialogCancel, AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
+import { PageHeader } from "@/components/page-header";
+import { CatChip } from "@/lib/cat-tone";
 import { BlindCheckDialog } from "@/components/blind-check-dialog";
 import { PHASES, PHASE_ORDER, phaseOf, checkStateOf, CHECK_META } from "@/lib/phases";
 import {
-  LoaderCircle, Star, AlertTriangle, Search, Package, Lock,
+  LoaderCircle, Star, AlertTriangle, Search, Package, Lock, PencilLine,
   Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw, X, Plus,
 } from "lucide-react";
 
@@ -508,16 +510,15 @@ export function LancamentoView() {
   return (
     <div className="h-full flex flex-col p-4 sm:p-6 max-w-[1600px] mx-auto gap-3 sm:gap-4">
       <div className="flex flex-wrap items-end gap-3 shrink-0">
-        <div className="flex-1 min-w-[220px]">
-          <h1 className="text-2xl font-bold tracking-tight">Lançamento</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
+        <PageHeader icon={PencilLine} title="Lançamento" desc={
+          <>
             {data.week.label} · {isAberta ? "aberta" : data.week.status === "FECHADA" ? "fechada" : "enviada"}
             {!isAberta && " — grade em modo leitura"}
             {!isAberta && (isAdmin
               ? " · para corrigir, reabra em Cadastros › Calendário"
               : " · peça ao Adm para reabrir")}
-          </p>
-        </div>
+          </>
+        } className="flex-1 min-w-[220px]" />
         {isAberta && isAdmin && (
           <Button onClick={() => setCloseOpen(true)}>
             <Lock className="w-4 h-4" /> Fechar semana
@@ -715,10 +716,13 @@ export function LancamentoView() {
                             <td
                               colSpan={selSchools.length + 3}
                               // o thead tem 29px (py-1 = 8 + h-5 = 20 + border-b 1):
-                              // a faixa de categoria congela colada sob ele
-                              className="sticky top-[29px] z-10 bg-muted/90 backdrop-blur px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground border-b"
+                              // a faixa de categoria congela colada sob ele.
+                              // v0.39 — chip com cor estável (a MESMA cor do
+                              // preview no painel): reconhecer a faixa atravessando
+                              // o sistema orienta a digitação
+                              className="sticky top-[29px] z-10 bg-muted/90 backdrop-blur px-3 py-1 border-b"
                             >
-                              {cat}
+                              <CatChip cat={cat} count={prods.length} />
                             </td>
                           </tr>
                           {prods.map((p) => {

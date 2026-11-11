@@ -18,6 +18,8 @@ import {
   Search, X, TrendingUp, Activity, Wallet, CalendarDays, UtensilsCrossed, ChevronDown,
   ArrowUp, ArrowDown, ChevronsUpDown,
 } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { CatDot } from "@/lib/cat-tone";
 
 // Relatórios v0.12 — repaginação v0.11 + ajustes pedidos pelo gestor.
 // O que o gestor pediu, e onde está nesta tela:
@@ -457,20 +459,14 @@ export function RelatoriosView() {
   return (
     <>
       <div className="p-4 sm:p-6 max-w-[1600px] mx-auto space-y-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[220px]">
-            <h1 className="text-2xl font-bold tracking-tight">Relatórios</h1>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              Consumo e custo por item, categoria e escola — mensal, semestral e anual. Valores estimados pelo preço licitado.
-            </p>
-          </div>
+        <PageHeader icon={FileBarChart} title="Relatórios" desc="Consumo e custo por item, categoria e escola — mensal, semestral e anual. Valores estimados pelo preço licitado." className="w-full">
           <Button variant="outline" onClick={exportXlsx} disabled={!data || data.rows.length === 0}>
             <FileSpreadsheet className="w-4 h-4" /> XLSX
           </Button>
           <Button variant="outline" onClick={doPrint} disabled={!data || data.rows.length === 0}>
             <Printer className="w-4 h-4" /> Imprimir
           </Button>
-        </div>
+        </PageHeader>
 
         {/* filtros: período + unidades (1, várias ou todas) */}
         <div className="flex flex-wrap gap-2 items-center">
@@ -654,7 +650,7 @@ export function RelatoriosView() {
                       <div key={c.category} data-rep="catbar">
                         <div className="flex items-baseline justify-between gap-2 text-sm mb-1">
                           <span className="font-medium min-w-0 break-words" title={`${c.category}${c.top ? ` — principal item: ${c.top}` : ""}`}>
-                            {c.category}
+                            <CatDot cat={c.category} className="mr-1.5" />{c.category}
                             <span className="text-muted-foreground font-normal"> · {c.itens} itens</span>
                             {c.top && (
                               <span className="text-muted-foreground font-normal"> · principal: {c.top}</span>

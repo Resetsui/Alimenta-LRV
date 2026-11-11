@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { useApp, api, fmtBR, dateOnly, type ViewKey, type Me } from "@/store/app-store";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -172,7 +172,7 @@ export function MainApp() {
         )}
       >
         <div className={cn("h-14 flex items-center gap-2.5 border-b border-sidebar-border", sidebarMini ? "lg:justify-center lg:px-0" : "px-4")}>
-          <div className="w-8 h-8 rounded-lg bg-primary grid place-items-center text-primary-foreground shrink-0" title={sidebarMini ? "LRV Alimenta" : undefined}>
+          <div className="w-8 h-8 rounded-lg bg-primary grid place-items-center text-primary-foreground shrink-0 shadow-sm" title={sidebarMini ? "LRV Alimenta" : undefined}>
             <Leaf className="w-4 h-4" />
           </div>
           <div className={cn("leading-tight whitespace-nowrap transition-opacity duration-200", sidebarMini && "lg:hidden")}>
@@ -184,52 +184,71 @@ export function MainApp() {
           </button>
         </div>
 
-        <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
+        <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
+          {/* v0.39 — rótulos de seção: FLUXO da semana em cima (o que o usuário
+              faz toda semana), CONSULTA embaixo (estoque/relatórios); orienta
+              sem poluir — só um caps miúdo entre os blocos */}
+          <div className={cn("px-3 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70", sidebarMini && "lg:hidden")}>Fluxo da semana</div>
           {nav.map((n) => {
             const active = view === n.key;
             return (
-              <button
-                key={n.key}
-                title={sidebarMini ? n.label : undefined}
-                onClick={() => { setView(n.key); setMenuOpen(false); }}
-                className={cn(
-                  "w-full flex items-center rounded-lg h-10 text-sm font-medium transition-colors",
-                  sidebarMini ? "lg:justify-center lg:px-0" : "gap-3 px-3",
-                  active
-                    ? "bg-primary text-primary-foreground"
-                    : "text-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+              <React.Fragment key={n.key}>
+                {n.key === "estoque" && (
+                  <div className={cn("px-3 pt-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70", sidebarMini && "lg:hidden")}>Consulta</div>
                 )}
-              >
-                <n.icon className="w-[18px] h-[18px] shrink-0" />
-                <span className={cn("whitespace-nowrap transition-opacity duration-200", sidebarMini && "lg:hidden")}>{n.label}</span>
-              </button>
+                <button
+                  title={sidebarMini ? n.label : undefined}
+                  onClick={() => { setView(n.key); setMenuOpen(false); }}
+                  className={cn(
+                    "w-full flex items-center rounded-lg h-10 text-sm font-medium transition-colors",
+                    sidebarMini ? "lg:justify-center lg:px-0" : "gap-3 px-3",
+                    active
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  )}
+                >
+                  <n.icon className="w-[18px] h-[18px] shrink-0" />
+                  <span className={cn("whitespace-nowrap transition-opacity duration-200", sidebarMini && "lg:hidden")}>{n.label}</span>
+                </button>
+              </React.Fragment>
             );
           })}
         </nav>
 
-        <div className={cn("p-3 border-t border-sidebar-border text-xs text-muted-foreground leading-relaxed", sidebarMini && "lg:px-2")}>
-          <div className={cn("whitespace-nowrap transition-opacity duration-200", sidebarMini && "lg:hidden")}>
-            Semestre {activeWeek?.semester ?? "—"} · {me.role === "ADMIN" ? "Adm" : me.role === "ESTOQUE" ? "Estoquista" : "Nutrição"}
-          </div>
-          <div className={cn("mt-1 font-medium text-foreground truncate transition-opacity duration-200", sidebarMini && "lg:hidden")}>{me.name}</div>
-          <div className={cn("mt-2.5 flex items-center gap-4", sidebarMini && "lg:justify-center")}>
-            <button
-              title={sidebarMini ? "Auditoria" : undefined}
-              onClick={() => { setView("auditoria"); setMenuOpen(false); }}
-              className={cn(
-                "flex items-center gap-1.5 font-medium transition-colors hover:text-primary",
-                view === "auditoria" && "text-primary"
-              )}
-            >
-              <ScrollText className="w-3.5 h-3.5" /><span className={cn("whitespace-nowrap", sidebarMini && "lg:hidden")}>Auditoria</span>
-            </button>
-            <button
-              title={sidebarMini ? me.name : undefined}
-              onClick={() => signOut({ callbackUrl: "/" })}
-              className="flex items-center gap-1.5 font-medium transition-colors hover:text-destructive"
-            >
-              <LogOut className="w-3.5 h-3.5" /><span className={cn("whitespace-nowrap", sidebarMini && "lg:hidden")}>Sair</span>
-            </button>
+        {/* v0.39 — rodapé da sidebar em cartão: usuário, papel e ações de conta
+            agrupadas — mais acabado que o texto solto em cima da borda */}
+        <div className="p-2.5 border-t border-sidebar-border">
+          <div className={cn("rounded-xl bg-muted/50 border border-border/60 p-2.5", sidebarMini && "lg:bg-transparent lg:border-0 lg:p-0")}>
+            <div className={cn("flex items-center gap-2", sidebarMini && "lg:justify-center")}>
+              <div className="w-8 h-8 rounded-full bg-primary/15 text-primary grid place-items-center text-[11px] font-bold shrink-0" title={sidebarMini ? me.name : undefined}>
+                {me.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
+              </div>
+              <div className={cn("min-w-0 leading-tight", sidebarMini && "lg:hidden")}>
+                <div className="text-xs font-semibold truncate">{me.name}</div>
+                <div className="text-[10px] text-muted-foreground truncate">
+                  {me.role === "ADMIN" ? "Administrador" : me.role === "ESTOQUE" ? "Estoquista" : "Nutrição"} · S{activeWeek?.semester ?? "—"}
+                </div>
+              </div>
+            </div>
+            <div className={cn("mt-2.5 flex items-center gap-3 text-xs", sidebarMini && "lg:justify-center")}>
+              <button
+                title={sidebarMini ? "Auditoria" : undefined}
+                onClick={() => { setView("auditoria"); setMenuOpen(false); }}
+                className={cn(
+                  "flex items-center gap-1.5 font-medium transition-colors hover:text-primary",
+                  view === "auditoria" && "text-primary"
+                )}
+              >
+                <ScrollText className="w-3.5 h-3.5" /><span className={cn("whitespace-nowrap", sidebarMini && "lg:hidden")}>Auditoria</span>
+              </button>
+              <button
+                title={sidebarMini ? "Sair" : undefined}
+                onClick={() => signOut({ callbackUrl: "/" })}
+                className="flex items-center gap-1.5 font-medium transition-colors hover:text-destructive"
+              >
+                <LogOut className="w-3.5 h-3.5" /><span className={cn("whitespace-nowrap", sidebarMini && "lg:hidden")}>Sair</span>
+              </button>
+            </div>
           </div>
         </div>
       </aside>

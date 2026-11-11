@@ -16,7 +16,9 @@ import {
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { AlertTriangle, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search, Truck, PackageCheck } from "lucide-react";
+import { AlertTriangle, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search, Truck, PackageCheck, Boxes } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { CatDot } from "@/lib/cat-tone";
 
 interface StockRow {
   id: string; name: string; unit: string; category: string; licitCode: string | null; active: boolean;
@@ -147,20 +149,14 @@ export function EstoqueView() {
 
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex-1 min-w-[220px]">
-          <h1 className="text-2xl font-bold tracking-tight">Estoque CD</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            4 camadas por evento — físico, comprometido (reservas das semanas fechadas), a despachar e disponível. Nunca converge sozinho.
-          </p>
-        </div>
+      <PageHeader icon={Boxes} title="Estoque CD" desc="4 camadas por evento — físico, comprometido (reservas das semanas fechadas), a despachar e disponível. Nunca converge sozinho." className="w-full">
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => openDlg("INVENTARIO")}><ClipboardList className="w-3.5 h-3.5" /> Inventário</Button>
           <Button size="sm" variant="outline" onClick={() => openDlg("DEVOLUCAO")}><ArrowDownUp className="w-3.5 h-3.5" /> Devolução</Button>
           <Button size="sm" variant="outline" onClick={() => openDlg("PERDA")}><PackageMinus className="w-3.5 h-3.5" /> Perda / baixa</Button>
           <Button size="sm" onClick={() => openDlg("ENTRADA")}><PackagePlus className="w-3.5 h-3.5" /> Entrada</Button>
         </div>
-      </div>
+      </PageHeader>
 
       {negativos.length > 0 && (
         <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-sm text-destructive flex items-center gap-2">
@@ -228,7 +224,12 @@ export function EstoqueView() {
                     <td className="px-3 py-1.5 font-medium">
                       {p.name}{" "}<span className="text-xs text-muted-foreground font-normal">{p.unit}</span>
                       {!p.active && <Badge variant="outline" className="ml-1.5 h-4 text-[10px]">inativo</Badge>}
-                      <span className="block text-[10px] text-muted-foreground font-normal">{p.category}</span>
+                      {/* v0.39 — bolinha da cor estável da categoria: no estoque o
+                          nome já ocupa a linha; o ponto liga o item à MESMA cor
+                          usada no preview e na grade */}
+                      <span className="block text-[10px] text-muted-foreground font-normal">
+                        <CatDot cat={p.category} className="mr-1" />{p.category}
+                      </span>
                     </td>
                     <td className="px-2 py-1.5 text-xs text-muted-foreground">{p.licitCode ?? "—"}</td>
                     <td className="px-3 py-1.5 text-right">{fmtQty(p.physical)}</td>

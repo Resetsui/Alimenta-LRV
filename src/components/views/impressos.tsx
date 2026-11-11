@@ -19,6 +19,7 @@ import {
 import {
   Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2, Send,
 } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
 
 // v0.28 — bandeja do contratos: os pedidos perecíveis da semana ENVIADA
 // podem ir, daqui, para a bandeja do sistema de contratos — lá o empenho de
@@ -449,12 +450,11 @@ export function ImpressosView() {
     <>
       <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
         <div className="flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[220px]">
-            <h1 className="text-2xl font-bold tracking-tight">Impressos</h1>
-            <p className="text-sm text-muted-foreground mt-0.5">
-              {weekLabel} · pedidos por fornecedor (A4) e guias de despacho do CD (2 vias lado a lado no A4 paisagem)
-            </p>
-          </div>
+        <PageHeader icon={Printer} title="Impressos" desc={
+          <>
+            {weekLabel} · pedidos por fornecedor (A4) e guias de despacho do CD (2 vias lado a lado no A4 paisagem)
+          </>
+        } className="flex-1 min-w-[220px]" />
           {me?.role === "ADMIN" && (
             <Button variant="outline" onClick={() => { setXSupplier(""); setXItems({}); setXReason(""); setXCd(false); setXDest({}); setXOpen(true); }}>
               <FilePlus2 className="w-4 h-4" /> Pedido Extra Fornecedor

@@ -38,13 +38,16 @@ export function LoginView() {
 
   return (
     <div className="min-h-screen grid lg:grid-cols-2">
-      {/* painel institucional */}
+      {/* painel institucional — v0.39: brasão real da prefeitura no lugar do
+          Leaf genérico; institucional de verdade na primeira impressão */}
       <div className="hidden lg:flex relative overflow-hidden flex-col justify-between p-10 bg-primary text-primary-foreground">
         <div className="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-white/10 blur-2xl" />
         <div className="absolute -bottom-32 -left-20 w-80 h-80 rounded-full bg-black/10 blur-2xl" />
+        <div className="absolute inset-0 opacity-[0.05]" style={{ backgroundImage: "radial-gradient(circle at 1px 1px, white 1px, transparent 0)", backgroundSize: "22px 22px" }} />
         <div className="relative flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-white/10 grid place-items-center">
-            <Leaf className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-xl bg-white/95 grid place-items-center shrink-0 shadow-md">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brasao-lrv.png" alt="Brasão de Lucas do Rio Verde" className="w-8 h-8 object-contain" />
           </div>
           <div>
             <div className="font-bold tracking-tight text-lg leading-tight">LRV Alimenta</div>

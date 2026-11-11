@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollText, LoaderCircle, Search, RotateCcw } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
 
 // Auditoria — minimalista e aberta a TODOS os usuários autenticados
 // (pedido do gestor: transparência para a equipe). A trilha é append-only:
@@ -64,14 +65,11 @@ export function AuditoriaView() {
 
   return (
     <div className="p-4 sm:p-6 max-w-3xl mx-auto">
-      <div className="flex items-center gap-2 flex-wrap">
-        <ScrollText className="w-4 h-4 text-muted-foreground shrink-0" />
-        <h1 className="text-lg font-semibold tracking-tight">Auditoria</h1>
-        <span className="text-xs text-muted-foreground hidden sm:block truncate">cada ação, por quem e por quê — nada pode ser apagado</span>
-        <span className="ml-auto text-xs text-muted-foreground shrink-0">
+      <PageHeader icon={ScrollText} title="Auditoria" desc={<span className="hidden sm:block truncate">cada ação, por quem e por quê — nada pode ser apagado</span>} className="w-full">
+        <span className="text-xs text-muted-foreground shrink-0">
           {logs === null ? "…" : `${logs.length} registro${logs.length === 1 ? "" : "s"}${filtering ? " (filtrados)" : ""}`}
         </span>
-      </div>
+      </PageHeader>
 
       {/* v0.16 — filtros no servidor: ação, usuário, entidade + busca livre */}
       <div className="mt-3 flex flex-wrap items-center gap-2">

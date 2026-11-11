@@ -151,6 +151,18 @@
 .thin-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px; }
 .thin-scroll::-webkit-scrollbar-track { background: transparent; }
 
+/* ─── v0.39 — acabamentos globais ──────────────────────────────────────────── */
+/* foco de teclado sempre visível (Tab) sem atrapalhar o clique: anel primário
+   discreto em qualquer elemento focável que não define o seu próprio foco */
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 55%, transparent); outline-offset: 2px; }
+
+/* seleção de texto com o tom do tema — detalhe de identidade */
+::selection { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+
+/* ponto de entrada das views: leve degrau de saturação no fundo — separa o
+   palco do conteúdo (sidebar/topbar são card) sem inventar cor nova */
+main { background: linear-gradient(180deg, color-mix(in srgb, var(--muted) 45%, var(--background)) 0%, var(--background) 220px); }
+
 /* ─────────────────────────────────────────────────────────────────────────────
    IMPRESSÃO A4 — pedidos por fornecedor e guias de despacho (2 vias)
    Identidade: barra verde (#177245), cabeçalho institucional, zebra sutil
