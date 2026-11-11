@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.26
+# LRV Alimenta · v0.42
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,72 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.42 (patch — no Codespace, ~3 min + deploy)
+
+> **4 correções críticas da auditoria completa + pedido extra direto do
+> Lançamento.** A auditoria da versão atual encontrou quatro problemas que
+> perdiam dado ou mostravam coisa errada — todos no que há de mais novo
+> (bandeja do contratos, redistribuição, backup, dashboard). Este patch
+> corrige os quatro e ainda traz o atalho pedido: os botões **"Extra
+> fornecedor"** e **"Extra estocável"** na tela de Lançamento — o mesmo
+> diálogo do Impressos (agora um componente só, compartilhado), sem trocar
+> de tela na hora de gerar uma reposição.
+
+**O que mudou, em resumo:**
+
+- **Redistribuição volta a gerar REV de verdade (crítico).** A v0.29
+  reconstruía os pedidos da semana sempre com `versão 1` — e como a chave da
+  bandeja do contratos é `semana : fornecedor : versão`, um pedido
+  redistribuído (itens DIFERENTES, chave IGUAL) era ignorado para sempre
+  quando a v1 já tinha sido confirmada lá. Agora a versão é **incremental**
+  (v2, v3…): redistribuir gera chave nova, entra na bandeja como PENDENTE e
+  supera as antigas — como o desenho sempre prometeu.
+- **Bandeja coerente com a redistribuição (crítico).** Linha `SUPERADO`
+  reenviada volta a `PENDENTE` (antes o envio dizia "reativada" mas a linha
+  continuava SUPERADA e sumia do chip); e fornecedor que **sai** da
+  redistribuição não deixa pedido fantasma PENDENTE esperando confirmação —
+  vira SUPERADO na hora do envio.
+- **Backup completo de verdade (crítico).** A tabela `Recebimento` (espelho
+  dos recebimentos do contratos, v0.24) ficou de fora do JSON até aqui:
+  restaurar um backup e rodar a sincronização reprocessava o histórico todo
+  e **duplicava as ENTRADAS de estoque do CD**. Agora ela entra no arquivo
+  (e no `counts`).
+- **Dashboard sem "extra fantasma" (crítico).** O painel da semana buscava
+  todos os pedidos sem separar semanal de extra — um extra (versão mais
+  alta) tomava o lugar do pedido semanal vigente na disputa de "versão
+  maior". Agora o painel mostra o pedido semanal; os extras continuam onde
+  sempre estiveram (Impressos › Pedidos extras).
+- **Pedido extra direto do Lançamento (novo).** Dois botões para o Adm no
+  cabeçalho do Lançamento: **Extra fornecedor** (perecível, destino
+  CD e/ou unidades — o diálogo de sempre) e **Extra estocável**
+  (reposição do CD: destino fixo, só itens estocáveis licitados do
+  fornecedor). O diálogo virou componente compartilhado
+  (`extra-order-dialog.tsx`) usado pelas duas telas — uma implementação só,
+  nada de cópia divergindo. A API de fornecedores passa a informar
+  `isStockable` por item licitado (campo novo, aditivo).
+
+1. Faça upload do `lrv-alimenta-patch-v0.42.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.42.zip
+   ```
+2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.42: 4 correções críticas (bandeja×redistribuição, backup com Recebimento, dashboard) + pedido extra no Lançamento" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+4. Conferência rápida:
+   - **Lançamento** → os botões **Extra fornecedor** e **Extra estocável**
+     aparecem no cabeçalho (Adm) — o estocável abre com destino fixo no CD.
+   - Numa semana **ENVIADA**, redistribute e reenvie à bandeja: o pedido sai
+     como **REV 2** no Impressos e a bandeja recebe a versão nova (antes: a
+     v1 confirmada lá "trancava" o pedido novo para sempre).
+   - **Cadastros › Backup** → baixe o JSON: o `counts` agora traz
+     `recebimentos`.
 
 ---
 

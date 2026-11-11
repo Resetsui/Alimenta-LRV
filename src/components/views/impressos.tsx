@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, useApp, fmtBR, fmtQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
-import { PHASE_ORDER } from "@/lib/phases";
+import { phaseSeqOf, shortSchool } from "@/lib/school-format";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +20,7 @@ import {
   Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2, Send,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+import { ExtraOrderDialog } from "@/components/extra-order-dialog";
 
 // v0.28 — bandeja do contratos: os pedidos perecíveis da semana ENVIADA
 // podem ir, daqui, para a bandeja do sistema de contratos — lá o empenho de
@@ -57,21 +58,6 @@ interface Guide {
 interface GuideData { week: { id: string; label: string; status: string; dispatchFrom: string | null; dispatchTo: string | null }; guides: Guide[] }
 
 // ─── Helpers puros (pedido por fornecedor) ─────────────────────────────────
-
-// Ordem das escolas nos documentos da rede: Creches → Infantil → Regular →
-// Integral → Interior → Produção (a ordem que o gestor pediu). O NOME manda
-// quando o padrão é inequívoco (mesma regra do seed) — protege contra fase
-// desatualizada no cadastro; se o nome não diz nada, usa a fase do cadastro.
-function phaseSeqOf(school: string, phase: string | null | undefined): number {
-  const n = school.trim();
-  if (/^padaria/i.test(n)) return 5;
-  if (/^creche/i.test(n)) return 0;
-  if (/^(cei|pr[eé]|apae)/i.test(n)) return 1;
-  if (/integral/i.test(n)) return 3;
-  if (/interior/i.test(n)) return 4;
-  const i = PHASE_ORDER.indexOf((phase ?? "").toUpperCase());
-  return i >= 0 ? i : 2; // legado FUNDAMENTAL entra como Regular
-}
 
 // TODAS as escolas do pedido = união das escolas de todos os produtos
 // (nem toda escola pede todos os produtos — o cabeçalho antigo usava só o
@@ -143,21 +129,6 @@ function splitOrderBlocks(o: OrderData["orders"][number]): OrderBlock[] {
     });
   }
   return blocks;
-}
-
-// nome curto p/ coluna vertical e grade de assinatura (prefixos abreviados)
-const SCHOOL_ABBR: [RegExp, string][] = [
-  [/^Fund\. Integral /i, "F.Int. "],
-  [/^Fund\. Regular /i, "F.Reg. "],
-  [/^Pré[- ]Escola /i, "Pré-Esc. "],
-  [/^Creche /i, "Cr. "],
-  [/^Interior /i, "Int. "],
-];
-function shortSchool(name: string, max: number): string {
-  let n = name.replace(/\s+/g, " ").trim();
-  for (const [re, rep] of SCHOOL_ABBR) n = n.replace(re, rep);
-  if (n.length <= max) return n;
-  return n.slice(0, max - 1).trimEnd() + "…";
 }
 
 type PrintMode =
@@ -233,16 +204,12 @@ export function ImpressosView() {
   const [suppliers, setSuppliers] = useState<SupplierWithLicits[]>([]);
   // v0.27 — configuração de rotas de impressão (fornecedor em edição)
   const [rtSupplier, setRtSupplier] = useState<SupplierWithLicits | null>(null);
+  // v0.42 — o diálogo de pedido extra virou COMPONENTE COMPARTILHADO
+  // (src/components/extra-order-dialog.tsx): abre aqui (modo fornecedor) e
+  // também no Lançamento (fornecedor + estocável) — uma implementação só
   const [xOpen, setXOpen] = useState(false);
-  const [xSupplier, setXSupplier] = useState("");
-  // v0.25 — quantidade POR DESTINO: productId → (chave do destino → qtd).
-  // A chave "CD" é o estoque; o demais é o id da escola/unidade marcada.
-  const [xItems, setXItems] = useState<Record<string, Record<string, number>>>({});
-  const [xReason, setXReason] = useState("");
   // destino do pedido extra: CD e/ou escolas/unidades que vão receber
   const [allSchools, setAllSchools] = useState<{ id: string; name: string; phase: string | null }[]>([]);
-  const [xCd, setXCd] = useState(false);
-  const [xDest, setXDest] = useState<Record<string, boolean>>({});
 
   // fornecedores + itens licitados (para o pedido extra) — carrega 1x
   useEffect(() => {
@@ -375,49 +342,6 @@ export function ImpressosView() {
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
   };
 
-  // Pedido extra de fornecedor — o gêmeo do "lançamento extra" do estoque,
-  // do lado dos pedidos: acréscimo/reposição fora do ciclo semanal, com motivo
-  // e DESTINO obrigatórios, impresso no MESMO FORMATO do pedido semanal do
-  // fornecedor (matriz produto × destino). v0.25: cada unidade marcada pode
-  // receber uma QUANTIDADE DIFERENTE de cada produto (não vai a mesma qtd
-  // para todos — o pedido de 09/11).
-  const submitExtraOrder = async () => {
-    if (!xSupplier) return toast.error("Escolha o fornecedor");
-    // achata a matriz produto × destino em 1 linha por célula preenchida
-    const items = Object.entries(xItems).flatMap(([productId, byDest]) =>
-      xDests
-        .filter((d) => (byDest[d.key] ?? 0) > 0)
-        .map((d) => ({ productId, schoolId: d.key === "CD" ? null : d.key, quantity: byDest[d.key] })),
-    );
-    if (items.length === 0) return toast.error("Acrescente pelo menos 1 item — digite a quantidade nas células da matriz");
-    if (xReason.trim().length < 3) return toast.error("Descreva o motivo (mínimo 3 letras)");
-    if (!xCd && xDests.length === 0) return toast.error("Informe o destino — marque o CD ou a(s) escola(s)/unidade(s) que vai(vão) receber");
-    setBusy("xopen");
-    try {
-      await api("/api/orders", {
-        method: "POST",
-        body: JSON.stringify({ action: "extra", weekId: activeWeekId, supplierId: xSupplier, items, reason: xReason.trim(), cd: xCd, schoolIds: xDests.filter((d) => d.key !== "CD").map((d) => d.key) }),
-      });
-      toast.success("Pedido extra gerado");
-      setXOpen(false);
-      setXItems({});
-      setXReason("");
-      setXCd(false);
-      setXDest({});
-      load();
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
-  };
-
-  // destinos ativos do pedido extra (CD + unidades marcadas, na ordem da rede)
-  // — viram as colunas da matriz de digitação e as colunas do impresso
-  const xDests = useMemo(
-    () => [
-      ...(xCd ? [{ key: "CD", label: "CD", full: "CD — reposição de estoque" }] : []),
-      ...allSchools.filter((s) => xDest[s.id]).map((s) => ({ key: s.id, label: shortSchool(s.name, 14), full: s.name })),
-    ],
-    [xCd, xDest, allSchools],
-  );
-
   const guidesByRoute = useMemo(() => {
     if (!guides) return [] as { route: string; list: Guide[] }[];
     const map = new Map<string, Guide[]>();
@@ -458,7 +382,7 @@ export function ImpressosView() {
           </>
         } className="w-full">
           {me?.role === "ADMIN" && (
-            <Button size="sm" variant="outline" onClick={() => { setXSupplier(""); setXItems({}); setXReason(""); setXCd(false); setXDest({}); setXOpen(true); }}>
+            <Button size="sm" variant="outline" onClick={() => setXOpen(true)}>
               <FilePlus2 className="w-3.5 h-3.5" /> Pedido Extra Fornecedor
             </Button>
           )}
@@ -754,126 +678,15 @@ export function ImpressosView() {
         </DialogContent>
       </Dialog>
 
-      {/* ── Diálogo: pedido extra de fornecedor ───────────────────── */}
-      <Dialog open={xOpen} onOpenChange={setXOpen}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2"><FilePlus2 className="w-4 h-4" /> Pedido Extra Fornecedor</DialogTitle>
-            <DialogDescription>
-              Acréscimo ou reposição fora do ciclo semanal — sai em documento próprio com a cara do pedido semanal, sem mexer nos pedidos da semana. Cada destino marcado recebe a sua própria quantidade de cada produto.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 max-h-[60vh] overflow-y-auto thin-scroll pr-1">
-            <div className="space-y-1.5">
-              <Label>Fornecedor</Label>
-              <Select value={xSupplier} onValueChange={(v) => { setXSupplier(v); setXItems({}); }}>
-                <SelectTrigger className="h-10"><SelectValue placeholder="Escolher fornecedor" /></SelectTrigger>
-                <SelectContent>
-                  {suppliers.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>
-                      {s.name}{s.licitations.filter((l) => l.active).length === 0 ? " (sem itens licitados)" : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Destino — quem vai receber</Label>
-              <label className="flex items-center gap-2 rounded-lg border px-2 h-9 cursor-pointer">
-                <input
-                  type="checkbox" className="accent-primary w-4 h-4"
-                  checked={xCd}
-                  onChange={(e) => setXCd(e.target.checked)}
-                />
-                <span className="text-xs font-medium">CD — reposição de estoque</span>
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {allSchools.map((s) => (
-                  <label key={s.id} className="flex items-center gap-2 rounded-lg border px-2 h-9 cursor-pointer">
-                    <input
-                      type="checkbox" className="accent-primary w-4 h-4 shrink-0"
-                      checked={xDest[s.id] ?? false}
-                      onChange={(e) => setXDest((d) => ({ ...d, [s.id]: e.target.checked }))}
-                    />
-                    <span className="text-xs truncate" title={s.name}>{s.name}</span>
-                  </label>
-                ))}
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Marque o CD e/ou a(s) unidade(s) — pode ser mais de uma. Cada destino vira uma coluna na matriz abaixo e no documento impresso.
-              </p>
-            </div>
-            {xSupplier && (
-              <div className="space-y-1.5">
-                <Label>Itens licitados — quantidade por destino</Label>
-                {xDests.length === 0 ? (
-                  <p className="text-xs text-muted-foreground rounded-lg border border-dashed p-3">
-                    Marque acima o CD e/ou as unidades que vão receber para digitar as quantidades.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto thin-scroll rounded-lg border max-h-64">
-                    <table className="text-xs tabular-nums" style={{ minWidth: 150 + xDests.length * 74 + 58 }}>
-                      <thead className="bg-muted sticky top-0 z-10">
-                        <tr>
-                          <th className="text-left px-2 py-1.5 border-r sticky left-0 z-20 bg-muted min-w-[150px]">Produto</th>
-                          {xDests.map((d) => (
-                            <th key={d.key} className="px-1.5 py-1.5 border-r min-w-[74px]" title={d.full}>
-                              <span className="block text-[10px] leading-[1.2] text-center line-clamp-2">{d.label}</span>
-                            </th>
-                          ))}
-                          <th className="px-2 py-1.5 text-right sticky right-0 z-20 bg-muted border-l min-w-[58px]">TOTAL</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(suppliers.find((s) => s.id === xSupplier)?.licitations ?? []).filter((l) => l.active).map((l) => {
-                          const byDest = xItems[l.productId] ?? {};
-                          const tot = xDests.reduce((s, d) => s + (byDest[d.key] ?? 0), 0);
-                          return (
-                            <tr key={l.productId} className="border-t">
-                              <td className="px-2 py-1 border-r font-medium sticky left-0 z-10 bg-card" title={l.licitName ?? l.product}>{l.licitName ?? l.product}</td>
-                              {xDests.map((d) => (
-                                <td key={d.key} className="border-r px-1 py-0.5">
-                                  <Input
-                                    type="number" min={0} step="any" placeholder="0"
-                                    className="qty-input h-7 w-full text-xs"
-                                    value={byDest[d.key] ?? ""}
-                                    onChange={(e) => setXItems((s) => ({ ...s, [l.productId]: { ...s[l.productId], [d.key]: Number(e.target.value) || 0 } }))}
-                                  />
-                                </td>
-                              ))}
-                              <td className="px-2 py-1 text-right font-bold sticky right-0 z-10 bg-card border-l">{tot > 0 ? fmtQty(tot) : ""}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                {(suppliers.find((s) => s.id === xSupplier)?.licitations ?? []).filter((l) => l.active).length === 0 && (
-                  <p className="text-xs text-muted-foreground">Nenhum item licitado ativo para este fornecedor — cadastre em Cadastros › Fornecedores.</p>
-                )}
-                <p className="text-[11px] text-muted-foreground">
-                  {Object.values(xItems).filter((byDest) => xDests.some((d) => (byDest[d.key] ?? 0) > 0)).length} itens com quantidade
-                </p>
-              </div>
-            )}
-            <div className="space-y-1.5">
-              <Label htmlFor="x-reason">Motivo (obrigatório — vai para a auditoria)</Label>
-              <Textarea
-                id="x-reason" rows={2} value={xReason}
-                onChange={(e) => setXReason(e.target.value)}
-                placeholder="Ex.: repor estoque do CD, evento na escola, faltou no pedido semanal…"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setXOpen(false)}>Cancelar</Button>
-            <Button onClick={submitExtraOrder} disabled={busy === "xopen"}>
-              {busy === "xopen" ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Gerar pedido extra"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* ── Diálogo: pedido extra de fornecedor (componente compartilhado,
+             aberto também no Lançamento — v0.42) ─────────────────── */}
+      <ExtraOrderDialog
+        open={xOpen}
+        onOpenChange={setXOpen}
+        weekId={activeWeekId}
+        mode="fornecedor"
+        onCreated={load}
+      />
 
       {/* ── v0.27 — Diálogo: rotas de impressão do fornecedor ──────────── */}
       {rtSupplier && (

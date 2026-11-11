@@ -124,8 +124,12 @@ export async function GET(req: Request) {
     });
 
     // pedidos REV aos fornecedores (a versão maior de cada fornecedor é a vigente)
+    // v0.42 — isExtra: false: extras são reposição fora do ciclo (versão alta,
+    // itens com schoolId null) e vinham NA FRENTE do pedido semanal na disputa
+    // de "versão maior" — o painel mostrava o extra como pedido vigente do
+    // fornecedor (o /api/orders já separava os dois)
     const orders = await db.supplierOrder.findMany({
-      where: { weekId: detailId },
+      where: { weekId: detailId, isExtra: false },
       include: { supplier: { select: { name: true } }, items: true },
       orderBy: { version: "desc" },
     });

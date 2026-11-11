@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
@@ -206,7 +207,8 @@ export async function POST(req: Request) {
         ON CONFLICT (chave_externa) DO UPDATE SET
           supplier_name = EXCLUDED.supplier_name, week_label = EXCLUDED.week_label,
           semana_referencia = EXCLUDED.semana_referencia, delivery_date = EXCLUDED.delivery_date,
-          items = EXCLUDED.items, estimated_total = EXCLUDED.estimated_total, updated_at = now()
+          items = EXCLUDED.items, estimated_total = EXCLUDED.estimated_total,
+          status = 'PENDENTE', updated_at = now()
         WHERE public.bandeja_pedidos.status IN ('PENDENTE', 'SUPERADO')
       `;
     }
@@ -218,6 +220,25 @@ export async function POST(req: Request) {
         AND status = 'PENDENTE' AND chave_externa <> ${p.chave}
     `;
     enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} na bandeja${cur?.status === "SUPERADO" ? " (reativada)" : ""}` });
+  }
+
+  // v0.42 — fornecedor que SAIU da redistribuição não pode ficar com pedido
+  // fantasma PENDENTE na bandeja: a v0.29 apaga o pedido dele aqui, mas a
+  // linha antiga continuava lá esperando confirmação (e o auxiliar podia
+  // confirmar um pedido que não existe mais). PENDENTE de fornecedor fora do
+  // plano atual vira SUPERADO — confirmadas ficam como histórico.
+  const keep = pendentes.map((p) => p.supplierId);
+  if (keep.length > 0) {
+    await db.$executeRaw`
+      UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
+      WHERE week_id = ${weekId} AND status = 'PENDENTE'
+        AND supplier_id NOT IN (${Prisma.join(keep)})
+    `;
+  } else {
+    await db.$executeRaw`
+      UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
+      WHERE week_id = ${weekId} AND status = 'PENDENTE'
+    `;
   }
 
   await sign({

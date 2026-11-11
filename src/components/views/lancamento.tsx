@@ -14,13 +14,14 @@ import {
   AlertDialogHeader, AlertDialogTitle, AlertDialogCancel, AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
+import { ExtraOrderDialog, type ExtraOrderMode } from "@/components/extra-order-dialog";
 import { PageHeader } from "@/components/page-header";
 import { CatChip } from "@/lib/cat-tone";
 import { BlindCheckDialog } from "@/components/blind-check-dialog";
 import { PHASES, PHASE_ORDER, phaseOf, checkStateOf, CHECK_META } from "@/lib/phases";
 import {
   LoaderCircle, Star, AlertTriangle, Search, Package, Lock, PencilLine,
-  Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw, X, Plus,
+  Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw, X, Plus, FilePlus2,
 } from "lucide-react";
 
 interface ProductCol {
@@ -115,6 +116,10 @@ export function LancamentoView() {
   const [qty, setQty] = useState<Record<string, number>>({}); // "schoolId:productId" → valor
   const [savedFlash, setSavedFlash] = useState<Record<string, boolean>>({});
   const [closeOpen, setCloseOpen] = useState(false);
+  // v0.42 — pedido extra direto do Lançamento (fornecedor = perecível com
+  // destino CD/unidades · estocável = reposição do CD): o MESMO diálogo do
+  // Impressos, componente compartilhado — o pedido sai no Impressos
+  const [extraMode, setExtraMode] = useState<ExtraOrderMode | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   // aviso de saldo (barra inferior): qual detalhe está aberto — "grade" | "fora" | null
   const [warnOpen, setWarnOpen] = useState<null | "grade" | "fora">(null);
@@ -539,6 +544,16 @@ export function LancamentoView() {
           <Button onClick={() => setView("distribuicao")}>
             <Split className="w-4 h-4" /> Ir para a distribuição
           </Button>
+        )}
+        {isAdmin && (
+          <>
+            <Button variant="outline" onClick={() => setExtraMode("fornecedor")}>
+              <FilePlus2 className="w-4 h-4" /> Extra fornecedor
+            </Button>
+            <Button variant="outline" onClick={() => setExtraMode("estocavel")}>
+              <Package className="w-4 h-4" /> Extra estocável
+            </Button>
+          </>
         )}
       </div>
 
@@ -1046,6 +1061,14 @@ export function LancamentoView() {
         open={blindOpen}
         onOpenChange={(o) => { setBlindOpen(o); if (!o) refocusGrid(); }}
         onDone={() => setReloadKey((k) => k + 1)}
+      />
+
+      {/* v0.42 — pedido extra (fornecedor / estocável), o mesmo diálogo do Impressos */}
+      <ExtraOrderDialog
+        open={extraMode !== null}
+        onOpenChange={(o) => { if (!o) setExtraMode(null); }}
+        weekId={activeWeekId}
+        mode={extraMode ?? "fornecedor"}
       />
     </div>
   );

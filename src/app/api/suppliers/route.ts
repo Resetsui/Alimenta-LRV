@@ -39,7 +39,10 @@ export async function GET() {
             // v0.20 — saldo em R$ (empenhos.saldo_disponivel espelhado do
             // contratos; null = ainda não sincronizado)
             balanceMoney: l.balanceMoney,
+            // v0.42 — estocável ou perecível: o diálogo de pedido extra usa
+            // para o modo estocável (só itens de CD) filtrar a lista
             active: l.active,
+            isStockable: l.product.isStockable,
           })),
       };
     }),

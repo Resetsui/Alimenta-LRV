@@ -23,7 +23,7 @@ export async function GET() {
   const [
     users, years, weeks, schools, products, suppliers, licitations, assignments,
     weekEntries, fits, supplierOrders, supplierOrderItems, dispatchGuides,
-    dispatchGuideItems, stockMovements, auditLogs, settings,
+    dispatchGuideItems, stockMovements, auditLogs, settings, recebimentos,
   ] = await Promise.all([
     db.user.findMany({ orderBy: { createdAt: "asc" } }),
     db.year.findMany({ orderBy: { value: "asc" } }),
@@ -42,6 +42,10 @@ export async function GET() {
     db.stockMovement.findMany({ orderBy: { createdAt: "asc" } }),
     db.auditLog.findMany({ orderBy: { createdAt: "asc" } }),
     db.setting.findMany(),
+    // v0.42 — espelho dos recebimentos do contratos (v0.24): sem ele, restaurar
+    // um backup e rodar o sync reprocessava TODO o histórico e duplicava as
+    // ENTRADAS de estoque do CD (o delta volta inteiro sem o enteredQty)
+    db.recebimento.findMany({ orderBy: { createdAt: "asc" } }),
   ]);
 
   const counts = {
@@ -52,20 +56,21 @@ export async function GET() {
     pedidos: supplierOrders.length, itensPedidos: supplierOrderItems.length,
     guias: dispatchGuides.length, itensGuias: dispatchGuideItems.length,
     movimentos: stockMovements.length, auditoria: auditLogs.length,
+    recebimentos: recebimentos.length,
   };
 
   const payload = {
     _aviso:
       "Backup completo do LRV Alimenta — guarde em local seguro (contém senhas criptografadas e dados da rede). Para restaurar, envie ao suporte; não edite este arquivo.",
     app: "lrv-alimenta",
-    versao: "v0.16",
+    versao: "v0.42",
     geradoEm: new Date().toISOString(),
     geradoPor: me.name,
     counts,
     dados: {
       users, years, weeks, schools, products, suppliers, licitations, assignments,
       weekEntries, fits, supplierOrders, supplierOrderItems, dispatchGuides,
-      dispatchGuideItems, stockMovements, auditLogs, settings,
+      dispatchGuideItems, stockMovements, auditLogs, settings, recebimentos,
     },
   };
 

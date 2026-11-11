@@ -196,6 +196,21 @@ export async function applyPlan(
     // dele: o "pedido fantasma" no Impressos. Agora a semana é reconstruída do
     // zero: os pedidos gravados são exatamente os do plano atual. Extras
     // (isExtra=true) não são tocados.
+    //
+    // v0.42 — mas a VERSÃO dos pedidos recriados passa a ser INCREMENTAL por
+    // fornecedor (maior versão existente + 1, contando os extras — o unique
+    // do schema não distingue). A v0.29 resetava para 1 e quebrava a
+    // idempotência da bandeja do contratos: a chave lá é
+    // weekId:fornecedor:versão, então um pedido redistribuído (itens
+    // DIFERENTES, mesma chave da v1) era ignorado para sempre se a v1 já
+    // tinha sido confirmada. Com versão nova, redistribuir vira REV de
+    // verdade: chave nova entra lá como PENDENTE e supera as antigas.
+    const priorMax = await tx.supplierOrder.groupBy({
+      by: ["supplierId"],
+      where: { weekId },
+      _max: { version: true },
+    });
+    const nextVersion = new Map(priorMax.map((r) => [r.supplierId, (r._max.version ?? 0) + 1]));
     await tx.supplierOrderItem.deleteMany({ where: { order: { weekId, isExtra: false } } });
     await tx.supplierOrder.deleteMany({ where: { weekId, isExtra: false } });
     const validFits = fitsData.filter((f) => f.quantity > 0);
@@ -208,10 +223,10 @@ export async function applyPlan(
       });
     }
 
-    // Pedidos por fornecedor — gravados de novo POR INTEIRO (v0.29: sempre
-    // versão 1, sem histórico REV dentro da semana; a auditoria registra a
-    // re-distribuição). Ids gerados aqui para gravar pedido + itens em
-    // 2 INSERTs só.
+    // Pedidos por fornecedor — gravados de novo POR INTEIRO, com versão
+    // INCREMENTAL (v0.42 — ver nota acima; histórico REV fica fora da semana
+    // por decisão da v0.29: a auditoria registra a re-distribuição). Ids
+    // gerados aqui para gravar pedido + itens em 2 INSERTs só.
     const bySupplier = new Map<string, { productId: string; schoolId: string; quantity: number }[]>();
     for (const f of validFits) {
       const arr = bySupplier.get(f.supplierId) ?? [];
@@ -222,7 +237,7 @@ export async function applyPlan(
     if (bySupplier.size > 0) {
       const orderRows = [...bySupplier.entries()].map(([supplierId, list]) => ({
         id: crypto.randomUUID(), weekId, supplierId,
-        version: 1, createdBy: userId,
+        version: nextVersion.get(supplierId) ?? 1, createdBy: userId,
       }));
       await tx.supplierOrder.createMany({ data: orderRows });
       orders = orderRows.length;
