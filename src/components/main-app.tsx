@@ -46,7 +46,10 @@ const ROLE_TAG: Record<string, string> = { ADMIN: "adm", NUTRI: "nutrição", ES
 // v0.40 — views que trabalham SOBRE uma semana: só nelas a topbar mostra o
 // seletor de semana (o Iniciar tem o mini-cal próprio; Cadastros/Auditoria
 // não dependem de semana nenhuma)
-const WEEK_VIEWS = ["lancamento", "distribuicao", "impressos", "estoque", "relatorios"];
+// v0.41 — só as views que TRABALHAM sobre uma semana têm a topbar (com o
+// seletor). Estoque/Relatórios não usam a semana ativa e Iniciar/Cadastros/
+// Auditoria já têm o próprio título — a barra ali só repetia o nome da página.
+const WEEK_VIEWS = ["lancamento", "distribuicao", "impressos"];
 
 export function MainApp() {
   const { data: session } = useSession();
@@ -297,20 +300,18 @@ export function MainApp() {
 
       {/* ─── Conteúdo ────────────────────────────────────────────────────── */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Topbar — v0.40: o seletor de semana virou CONTEXTUAL: aparece só nas
-            views que trabalham sobre uma semana (o Iniciar/Cadastros têm as
-            próprias ferramentas de semana — o seletor ali só repetia). A
-            presença e o tema mudaram para o rodapé da sidebar, junto do
-            usuário: a barra fica limpa nas views de leitura. */}
-        <header className="no-print h-14 shrink-0 border-b bg-card/85 backdrop-blur-md supports-[backdrop-filter]:bg-card/70 flex items-center gap-2 px-3 sm:px-4 sticky top-0 z-20">
+        {/* Topbar — v0.41: existe SÓ nas views de semana. Nas outras some de
+            vez no desktop (o título já está na própria página — a barra só a
+            repetia); no mobile vira apenas o botão de menu, senão a sidebar
+            fica inacessível. A presença e o tema ficam no rodapé da sidebar. */}
+        {WEEK_VIEWS.includes(view) ? (
+          <header className="no-print h-14 shrink-0 border-b bg-card/85 backdrop-blur-md supports-[backdrop-filter]:bg-card/70 flex items-center gap-2 px-3 sm:px-4 sticky top-0 z-20">
           <button className="lg:hidden" onClick={() => setMenuOpen(true)}>
             <Menu className="w-5 h-5" />
           </button>
 
-          {WEEK_VIEWS.includes(view) ? (
-            <>
-              {/* seletor global de semana — week-centric */}
-              <div className="flex items-center gap-2 min-w-0">
+          {/* seletor global de semana — week-centric */}
+          <div className="flex items-center gap-2 min-w-0">
                 <CalendarDays className="w-[18px] h-[18px] text-muted-foreground shrink-0" />
                 <Popover open={weekOpen} onOpenChange={setWeekOpen}>
                   <PopoverTrigger asChild>
@@ -392,16 +393,15 @@ export function MainApp() {
               </div>
 
               <div className="flex-1" />
-            </>
-          ) : (
-            /* views sem semana: só a trilha do setor — âncora visual mínima */
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-sm font-semibold truncate">
-                {view === "painel" ? "Início" : view === "cadastros" ? "Cadastros" : view === "auditoria" ? "Auditoria" : ""}
-              </span>
-            </div>
-          )}
-        </header>
+          </header>
+        ) : (
+          /* views sem semana — só o botão de menu, e só no mobile */
+          <header className="no-print h-14 shrink-0 flex items-center px-3 sm:px-4 lg:hidden">
+            <button onClick={() => setMenuOpen(true)}>
+              <Menu className="w-5 h-5" />
+            </button>
+          </header>
+        )}
 
         {/* View */}
         <main className="flex-1 min-h-0 overflow-y-auto">

@@ -726,12 +726,15 @@ export function LancamentoView() {
                           <tr>
                             <td
                               colSpan={selSchools.length + 3}
-                              // o thead tem 29px (py-1 = 8 + h-5 = 20 + border-b 1):
-                              // a faixa de categoria congela colada sob ele.
+                              // v0.41 — a faixa voltou a ROLAR com a tabela: antes
+                              // ela congelava colada sob o thead com fundo
+                              // translúcido (bg-muted/90 + blur) e a primeira
+                              // linha do scroll aparecia através dela — o efeito
+                              // de barra cinza tampando o item.
                               // v0.39 — chip com cor estável (a MESMA cor do
                               // preview no painel): reconhecer a faixa atravessando
                               // o sistema orienta a digitação
-                              className="sticky top-[29px] z-10 bg-muted/90 backdrop-blur px-3 py-1 border-b"
+                              className="bg-muted/60 px-3 py-1 border-b"
                             >
                               <CatChip cat={cat} count={prods.length} />
                             </td>
