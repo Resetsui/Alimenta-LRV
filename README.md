@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.46
+# LRV Alimenta · v0.47
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,52 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.47 (REPARO do deploy — no Codespace, ~3 min + deploy)
+
+> **O deploy da v0.46 quebrou o build na Vercel** — e a causa não está no
+> código da v0.46 (que builda verde): o repositório ficou **sem os arquivos
+> da v0.45**. O log prova: o build reclamou de `lockWeek` ausente do
+> `db.ts` e `parseQty` ausente do `app-store.ts` — as duas exportações que
+> a v0.45 criou — e o `lancamento.tsx` nem chegou a reclamar do
+> `parseQty`, porque lá ele é a versão antiga. Em algum momento o zip da
+> v0.45 não foi aplicado (ou não foi aplicado inteiro) ao clone que
+> recebeu os commits.
+
+**A correção é um zip só:** a v0.47 traz a **UNIÃO v0.45 + v0.46** (20
+arquivos). Os 7 arquivos que só a v0.45 mudou (`db.ts`, `app-store.ts`,
+`lancamento.tsx`, `main-app.tsx`, e as rotas `guides`, `reports` e
+`sync-saldos`) voltam ao repositório na versão atual, já com as mudanças
+da v0.46 por cima. É idempotente: arquivo que já está certo é
+sobrescrito com o mesmo conteúdo.
+
+1. Faça upload do `lrv-alimenta-patch-v0.47.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.47.zip
+   ```
+2. **SEM passo de banco** (o schema não mudou).
+3. Confira que os 7 arquivos-chave entraram no estado novo:
+   ```bash
+   grep -c lockWeek src/lib/db.ts          # ≥ 1
+   grep -c parseQty src/store/app-store.ts # ≥ 2
+   ```
+4. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.47: reparo — união v0.45+v0.46 (repositório tinha perdido os arquivos da v0.45: lockWeek/parseQty ausentes quebravam o build)" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+5. Conferência rápida (mesma da v0.46, agora com tudo no ar):
+   - Painel de uma semana ABERTA com escolas lançadas mas não conferidas:
+     a pendência "X escolas sem conferência (2ª digitação) — trava o
+     fechamento" aparece.
+   - Abra o fechamento de uma semana e, em OUTRA aba, troque a semana;
+     confirme o fechamento no diálogo: a semana CERTA é fechada.
+   - Distribuição: expanda "Escolas encaixadas" num produto — fornecedor,
+     quantidade e "N alunos · M refeições/dia" por escola.
+   - Detalhe de uma semana FECHADA no painel: "fechou {data} por {nome}".
 
 ---
 

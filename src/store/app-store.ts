@@ -18,6 +18,37 @@ export interface Me {
   role: "ADMIN" | "NUTRI" | "ESTOQUE";
 }
 
+// v0.45 — digitação de quantidade bruta: o input vive como STRING enquanto o
+// usuário digita e só vira número no blur (parseQty), num único ponto por
+// campo. Antes cada campo fazia Number(x)||0 com value re-derivado do estado —
+// digitar "0,5" podia virar "5" (o "0" inicial zerava o estado, o render
+// limpava o campo e o separador se perdia no meio da digitação).
+export const parseQty = (raw: string): number => {
+  const n = Number(raw.trim().replace(",", "."));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * 100) / 100; // 2 casas — mesma régua do fmtQty
+};
+
+// ─── Semana ativa que sobrevive ao recarregar e sincroniza entre abas ────────
+// v0.45 — a semana escolhida morava só na memória da aba: recarregar voltava
+// ao "default" e duas abas podiam lançar em semanas diferentes sem aviso.
+// Agora persiste em localStorage e o evento "storage" propaga para as outras
+// abas (a que escreve não recebe o evento — o setState local já cobre).
+// Declarado ANTES do store: o initializer do useApp já lê o valor persistido.
+interface StoredWeek { id: string | null; label: string; year: number | null }
+const WEEK_KEY = "lrv-alimenta:semana";
+export const readStoredWeek = (): StoredWeek => {
+  if (typeof window === "undefined") return { id: null, label: "", year: null };
+  try {
+    const w = JSON.parse(localStorage.getItem(WEEK_KEY) ?? "") as StoredWeek;
+    if (typeof w?.id === "string" || w?.id === null) return { id: w.id ?? null, label: w.label ?? "", year: w.year ?? null };
+    return { id: null, label: "", year: null };
+  } catch { return { id: null, label: "", year: null }; }
+};
+export const writeStoredWeek = (w: StoredWeek): void => {
+  try { localStorage.setItem(WEEK_KEY, JSON.stringify(w)); } catch { /* private mode — segue sem persistir */ }
+};
+
 interface AppState {
   me: Me | null;
   view: ViewKey;
@@ -39,18 +70,38 @@ interface AppState {
 export const useApp = create<AppState>((set) => ({
   me: null,
   view: "painel",
-  activeWeekId: null,
+  // v0.45 — nasce da última semana usada (localStorage); se a semana não
+  // existir mais, o shell (main-app) faz o fallback para a default
+  ...((() => {
+    const w = readStoredWeek();
+    return { activeWeekId: w.id, weekLabel: w.label };
+  })()),
   activeSchoolId: null,
-  weekLabel: "",
   weeksRev: 0,
   sidebarMini: false,
   setMe: (me) => set({ me }),
   setView: (view) => set({ view }),
-  setWeek: (activeWeekId, weekLabel = "") => set({ activeWeekId, weekLabel }),
+  setWeek: (activeWeekId, weekLabel = "") => {
+    set({ activeWeekId, weekLabel });
+    const prev = readStoredWeek();
+    writeStoredWeek({ id: activeWeekId, label: weekLabel, year: prev.year });
+  },
   setSchool: (activeSchoolId) => set({ activeSchoolId }),
   bumpWeeks: () => set((s) => ({ weeksRev: s.weeksRev + 1 })),
   setSidebarMini: (sidebarMini) => set({ sidebarMini }),
 }));
+
+// v0.45 — trocou a semana numa aba → as outras acompanham (sem aviso, o
+// rascunho local de cada aba não é tocado: só a semana ativa muda)
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key !== WEEK_KEY || e.newValue == null) return;
+    try {
+      const w = JSON.parse(e.newValue) as StoredWeek;
+      useApp.setState({ activeWeekId: w.id ?? null, weekLabel: w.label ?? "" });
+    } catch { /* valor corrompido — ignora */ }
+  });
+}
 
 // fetch com erro padronizado — cache:"no-store" garante que atualizações de
 // estado (ex.: fechar semana) sempre reflictam na hora, mesmo atrás do proxy

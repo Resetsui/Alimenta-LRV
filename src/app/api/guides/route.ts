@@ -67,6 +67,11 @@ export async function POST(req: Request) {
     // NOME e o suplemento gravava o ID: metade do histórico não casava com
     // a outra). O nome é resolvido na leitura (resolveUserNames acima).
     const res = await confirmGuideStock(body.guideId, me.id);
+    if (res.blocked) {
+      // v0.45 — semana reaberta/em reedição recusa despacho (antes confirmava
+      // com as quantidades antigas e corrompia o comprometido)
+      return NextResponse.json({ error: res.blocked }, { status: 409 });
+    }
     if (res.already) {
       const g = await db.dispatchGuide.findUnique({ where: { id: body.guideId } });
       if (!g) return NextResponse.json({ error: "Guia inexistente" }, { status: 404 });
@@ -90,9 +95,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Somente Adm ou estoquista confirma despacho" }, { status: 403 });
     }
     let count = 0;
+    let blocked = 0;
     for (const id of body.guideIds) {
       const res = await confirmGuideStock(id, me.id); // v0.44 — ID, não nome
       if (res.already) continue; // já confirmada ou suplementar — pula
+      if (res.blocked) { blocked++; continue; } // v0.45 — semana reaberta: pula, não baixa
       count++;
       const w = await db.week.findUnique({ where: { id: res.weekId ?? "" }, select: { startDate: true } });
       await sign({
@@ -100,7 +107,7 @@ export async function POST(req: Request) {
         detail: { numero: res.number, escola: res.schoolId, itens: res.itens, semana: w ? fmtBR(w.startDate) : "", lote: true },
       });
     }
-    return NextResponse.json({ ok: true, count });
+    return NextResponse.json({ ok: true, count, ...(blocked > 0 ? { blocked } : {}) });
   }
 
   // Lançamento extra pós-despacho (guia suplementar) — só acréscimo, com motivo

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from "react";
-import { api, useApp, fmtQty, fmtMoney } from "@/store/app-store";
+import { api, useApp, fmtQty, fmtMoney, parseQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
@@ -114,6 +114,16 @@ export function LancamentoView() {
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [sel, setSel] = useState<string[]>([]); // escolas selecionadas (grade de lançamento)
   const [qty, setQty] = useState<Record<string, number>>({}); // "schoolId:productId" → valor
+  // v0.45 — digitação bruta por célula: enquanto o campo está focado, o valor
+  // é STRING (draft); parseQty só no blur. Number(x)||0 comia o separador no
+  // meio ("0,5" → "5") e blur com campo vazio podia gravar 0 sem querer.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // valor "vivo" da célula: enquanto há rascunho, ELE vence — o TOTAL da linha
+  // e o realce acima-do-saldo reagem à digitação como reagiam antes do draft
+  const liveOf = (schoolId: string, productId: string): number => {
+    const raw = drafts[`${schoolId}:${productId}`];
+    return raw !== undefined ? parseQty(raw) : qty[`${schoolId}:${productId}`] ?? 0;
+  };
   const [savedFlash, setSavedFlash] = useState<Record<string, boolean>>({});
   const [closeOpen, setCloseOpen] = useState(false);
   // v0.42 — pedido extra direto do Lançamento (fornecedor = perecível com
@@ -139,6 +149,10 @@ export function LancamentoView() {
   const dataRef = useRef<MatrixData | null>(null);
   const selRef = useRef<string[]>([]);
   const initedWeekRef = useRef<string | null>(null);
+  // v0.45 — seq-guard da carga da matriz (mesmo padrão do Impressos v0.43):
+  // trocar de semana com a resposta antiga em voo não sobrepõe mais a matriz
+  // da semana errada (dava para digitar sobre números da semana A com a B aberta)
+  const loadSeqRef = useRef(0);
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   // v0.40 — fluxo contínuo de digitação: o convite de relançamento e o diálogo
@@ -223,11 +237,14 @@ export function LancamentoView() {
 
   // dados + atribuição + preferência salva de escolas
   useEffect(() => {
+    const seq = ++loadSeqRef.current;
     (async () => {
       if (!activeWeekId) return;
       try {
         const r = await api<MatrixData>(`/api/entries?weekId=${activeWeekId}&matrix=1`);
         const a = await api<{ assignments: { userId: string; schoolId: string }[] }>("/api/assignments");
+        // v0.45 — resposta velha não sobrepõe a semana nova (seq-guard)
+        if (seq !== loadSeqRef.current) return;
         setMySchoolIds(new Set(a.assignments.filter((x) => x.userId === me?.id).map((x) => x.schoolId)));
         // recarregou (fechamento/conferência): MANTÉM a seleção atual da grade;
         // primeira carga da semana: usa a preferência salva do usuário
@@ -247,6 +264,7 @@ export function LancamentoView() {
           // sem seleção → abre para a primeira escolha
           setSelectorOpen(selIds.length === 0);
         }
+        setDrafts({}); // rascunhos eram da semana anterior — nenhum sobrevive
         setData(r);
         setQty(buildQty(r, selIds));
       } catch (e) { toast.error((e as Error).message); }
@@ -369,22 +387,31 @@ export function LancamentoView() {
         method: "POST",
         body: JSON.stringify({ weekId: activeWeekId, schoolId, productId, quantity: value }),
       });
-      setData((d) => {
-        if (!d) return d;
-        const cells = { ...d.cells };
-        const row = { ...(cells[schoolId] ?? {}) };
-        if (value > 0) row[productId] = value; else delete row[productId];
-        cells[schoolId] = row;
-        // editar a 1ª digitação invalida a conferência daquele item
-        const cells2 = { ...d.cells2 };
-        const row2 = { ...(cells2[schoolId] ?? {}) };
-        delete row2[productId];
-        cells2[schoolId] = row2;
-        return { ...d, cells, cells2 };
-      });
-      const key = `${schoolId}:${productId}`;
-      setSavedFlash((f) => ({ ...f, [key]: true }));
-      setTimeout(() => setSavedFlash((f) => ({ ...f, [key]: false })), 900);
+      // v0.45 — o POST grava na semana capturada aqui: se o usuário trocou de
+      // semana enquanto ele voava, o merge NÃO pode tocar a matriz da semana
+      // nova (criava célula fantasma e mudava o estado de conferência dela)
+      if (activeWeekIdRef.current === activeWeekId) {
+        // v0.45 — o qty também acompanha: com o draft vivendo como string até o
+        // blur, sem este update a célula mostraria o valor VELHO até o refresh
+        // de 15s (o setQty per-keystroke que existia antes morou no onChange)
+        setQty((q) => ({ ...q, [`${schoolId}:${productId}`]: value }));
+        setData((d) => {
+          if (!d) return d;
+          const cells = { ...d.cells };
+          const row = { ...(cells[schoolId] ?? {}) };
+          if (value > 0) row[productId] = value; else delete row[productId];
+          cells[schoolId] = row;
+          // editar a 1ª digitação invalida a conferência daquele item
+          const cells2 = { ...d.cells2 };
+          const row2 = { ...(cells2[schoolId] ?? {}) };
+          delete row2[productId];
+          cells2[schoolId] = row2;
+          return { ...d, cells, cells2 };
+        });
+        const key = `${schoolId}:${productId}`;
+        setSavedFlash((f) => ({ ...f, [key]: true }));
+        setTimeout(() => setSavedFlash((f) => ({ ...f, [key]: false })), 900);
+      }
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -433,10 +460,13 @@ export function LancamentoView() {
   };
 
   // ...e ao sair da grade (blur), a última escola editada também pode ser relançada
-  const onCellBlur = (schoolId: string) => {
+  // v0.45 — recebe o valor que ACABOU de ser salvo: com o rascunho virando
+  // string até o blur, o qty ainda não o tem quando o POST está em voo
+  const onCellBlur = (schoolId: string, justSaved = 0) => {
     if (!data || !isAberta || blindOpenRef.current) return;
     const st = checkInfo(schoolId);
-    const temDigitadoLocal = Object.entries(qty).some(([k, v]) => k.startsWith(`${schoolId}:`) && v > 0);
+    const temDigitadoLocal = justSaved > 0
+      || Object.entries(qty).some(([k, v]) => k.startsWith(`${schoolId}:`) && v > 0);
     if (st.state === "conferida" || promptedRef.current.has(schoolId)) return;
     if (st.itens === 0 && !temDigitadoLocal) return;
     if (promptTimer.current) window.clearTimeout(promptTimer.current);
@@ -759,7 +789,7 @@ export function LancamentoView() {
                             </td>
                           </tr>
                           {prods.map((p) => {
-                            const totalSel = selSchools.reduce((s, sc) => s + (qty[`${sc.id}:${p.id}`] ?? 0), 0);
+                            const totalSel = selSchools.reduce((s, sc) => s + liveOf(sc.id, p.id), 0);
                             const overTotal = totalSel > p.balance;
                             const activeRow = focusCell?.pid === p.id;
                             return (
@@ -785,7 +815,7 @@ export function LancamentoView() {
                                 </td>
                                 {selSchools.map((sc) => {
                                   const key = `${sc.id}:${p.id}`;
-                                  const v = qty[key] ?? 0;
+                                  const v = liveOf(sc.id, p.id); // v0.45 — valor vivo (rascunho vence)
                                   const above = v > p.balance;
                                   const q2 = data.cells2[sc.id]?.[p.id];
                                   const div = q2 !== undefined && Math.abs(q2 - (data.cells[sc.id]?.[p.id] ?? 0)) >= 0.001;
@@ -803,18 +833,29 @@ export function LancamentoView() {
                                       {isAberta ? (
                                         <Input
                                           ref={(el) => { if (el) inputRefs.current.set(key, el); else inputRefs.current.delete(key); }}
-                                          type="number" inputMode="decimal" min={0} step="any"
+                                          // v0.45 — type="text" + inputMode="decimal": o valor
+                                          // vive como STRING no drafts e só vira número no
+                                          // blur (parseQty). type="number" com value re-derivado
+                                          // comia o separador no meio ("0,5" virava "5") e
+                                          // limpava o campo ao digitar "0" inicial
+                                          type="text" inputMode="decimal" autoComplete="off"
                                           className={cn(
                                             "qty-input h-8 text-sm font-semibold text-right",
                                             above && "border-destructive bg-destructive text-destructive-foreground",
                                             savedFlash[key] && "border-primary",
                                             isActive && "ring-2 ring-primary/50"
                                           )}
-                                          value={v === 0 ? "" : String(v)}
+                                          value={drafts[key] ?? (v === 0 ? "" : fmtQty(v))}
                                           placeholder="·"
                                           onFocus={(e) => { e.currentTarget.select(); onCellFocus(p.id, sc.id); }}
-                                          onChange={(e) => setQty((q) => ({ ...q, [key]: Number(e.target.value) || 0 }))}
-                                          onBlur={(e) => { saveItem(sc.id, p.id, Math.max(0, Number(e.target.value) || 0)); onCellBlur(sc.id); }}
+                                          onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+                                          onBlur={() => {
+                                            const raw = drafts[key] ?? "";
+                                            setDrafts((d) => { const n = { ...d }; delete n[key]; return n; });
+                                            const val = parseQty(raw);
+                                            saveItem(sc.id, p.id, val);
+                                            onCellBlur(sc.id, val);
+                                          }}
                                           onKeyDown={(e) => handleKey(visibleProducts.indexOf(p), selSchools.indexOf(sc), e)}
                                         />
                                       ) : (

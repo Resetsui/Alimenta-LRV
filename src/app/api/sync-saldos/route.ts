@@ -726,12 +726,18 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
 
   // matching PÓS-fase-1: produtos/fornecedores que acabaram de nascer na
   // transação acima agora estão no banco — o recebimento deles tem que casar
-  const [products2, suppliers2, licits2] = pedidosOk ? await Promise.all([
-    db.product.findMany({ where: { active: true }, select: { id: true, name: true, isStockable: true } }),
+  // v0.45 — o catálogo vem SEM filtro de ativo: o matching continua só entre
+  // ATIVOS (products2), mas o atributo isStockable é da NATUREZA do produto e
+  // vale mesmo com ele inativado — antes, produto desativado depois de ter
+  // recebido perdia a BAIXA do cancelamento e o físico ficava inflado para
+  // sempre; complemento de conferência parava de virar ENTRADA.
+  const [allProducts, suppliers2, licits2] = pedidosOk ? await Promise.all([
+    db.product.findMany({ select: { id: true, name: true, isStockable: true, active: true } }),
     db.supplier.findMany({ select: { id: true, name: true } }),
     db.licitation.findMany({ select: { productId: true, licitName: true } }),
-  ]) : [[], [], []];
-  const stockableIds = new Set(products2.filter((p) => p.isStockable).map((p) => p.id));
+  ]) : [[] as { id: string; name: string; isStockable: boolean; active: true }[], [] as { id: string; name: string }[], [] as { productId: string; licitName: string | null }[]];
+  const products2 = allProducts.filter((p) => p.active);
+  const stockableIds = new Set(allProducts.filter((p) => p.isStockable).map((p) => p.id));
   const productByName2 = new Map<string, string>();
   for (const p of [...products2].sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id))) {
     const k = norm(p.name);
@@ -831,26 +837,39 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
 
       // já espelhado: acompanha a conferência LÁ (delta = o que mudou desde a
       // última passada — complemento entra, correção para menos dá baixa)
+      // v0.45 — o casamento antigo NÃO se perde: se o re-match atual falhou
+      // (produto renomeado ou desativado — o matching só procura ativos), o
+      // espelho mantém o productId/supplierId de antes. Antes o null atual
+      // sobrescrevia o casamento e o `stockable` virava false: enteredQty
+      // avançava SEM movimento — o complemento daquele item nunca mais virava
+      // ENTRADA no estoque do CD.
+      const matched = productId ?? prev.productId;
+      const supplierMatched = supplierId ?? prev.supplierId;
+      const stockableEff = matched !== null && stockableIds.has(matched);
       const delta = qty - prev.enteredQty;
       const moved = Math.abs(delta) > 0.001;
       if (moved || prev.quantity !== qty || prev.orderStatus !== r.order_status || prev.nf !== nf) {
         recsToUpdate.push({
-          id: prev.id, productId, supplierId,
-          quantity: qty, enteredQty: qty,
+          id: prev.id, productId: matched, supplierId: supplierMatched,
+          quantity: qty,
+          // casamento vigente (estocável ou não) acompanha a conferência;
+          // produto APAGADO de verdade (fora do catálogo inteiro) preserva o
+          // enteredQty — o delta sobrevive para um eventual re-casamento
+          enteredQty: productId !== null || stockableEff ? qty : prev.enteredQty,
           nf, semanaRef: String(r.semana ?? "").trim() || null, deliveryDate: delivery, orderStatus: r.order_status,
         });
       }
       if (prev.quantity > 0 && qty <= 0) recebStats.desfeitos++;
       if (moved) {
-        if (stockable) {
+        if (stockableEff) {
           if (delta > 0) {
-            movsToCreate.push({ productId: productId!, type: "ENTRADA", quantity: delta, nf, note: `${noteOf(r)} · complemento` });
+            movsToCreate.push({ productId: matched!, type: "ENTRADA", quantity: delta, nf, note: `${noteOf(r)} · complemento` });
             recebStats.entradas++;
           } else {
-            movsToCreate.push({ productId: productId!, type: "BAIXA", quantity: -delta, nf, note: `${noteOf(r)} · ajuste (conferência corrigida no contratos)` });
+            movsToCreate.push({ productId: matched!, type: "BAIXA", quantity: -delta, nf, note: `${noteOf(r)} · ajuste (conferência corrigida no contratos)` });
             recebStats.ajustes++;
           }
-        } else if (delta > 0 && prev.quantity <= 0 && productId) {
+        } else if (delta > 0 && prev.quantity <= 0 && matched) {
           // virou recebido e o produto não é estocável — entrega direta
           recebStats.entregaDireta++;
         }

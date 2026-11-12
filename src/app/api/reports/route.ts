@@ -111,7 +111,13 @@ export async function GET(req: Request) {
   const [products, schoolsAll, licits] = await Promise.all([
     db.product.findMany({ where: { id: { in: productIds } } }),
     db.school.findMany(),
-    db.licitation.findMany({ where: { productId: { in: productIds }, active: true } }),
+    // v0.45 — MESMO filtro da grade (entries), fechamento e distribuição:
+    // item licitado de fornecedor INATIVO não entra. Faltava o supplier.active
+    // aqui — produto cuja única licitação era de fornecedor inativado usava o
+    // preço licitado no relatório e o de referência na grade: a MESMA semana
+    // dava total diferente nas duas telas (a v0.44 tinha unificado a FÓRMULA,
+    // mas o filtro de licitações ainda dependia de cada rota lembrar dele).
+    db.licitation.findMany({ where: { productId: { in: productIds }, active: true, supplier: { active: true } } }),
   ]);
   const prodById = new Map(products.map((p) => [p.id, p]));
   const schoolById = new Map(schoolsAll.map((s) => [s.id, s]));

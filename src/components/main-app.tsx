@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession, signOut } from "next-auth/react";
-import { useApp, api, fmtBR, dateOnly, type ViewKey, type Me } from "@/store/app-store";
+import { useApp, api, fmtBR, dateOnly, readStoredWeek, writeStoredWeek, type ViewKey, type Me } from "@/store/app-store";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
@@ -70,7 +70,9 @@ export function MainApp() {
   // abre por portal (por cima das colunas sticky z-30 do lançamento) e anima.
   const [weekOpen, setWeekOpen] = useState(false);
   const [yearOpts, setYearOpts] = useState<number[]>([]);
-  const [selYear, setSelYear] = useState(new Date().getFullYear());
+  // v0.45 — abre no ano da semana persistida (semana de dezembro do ano
+  // passado tem que reabrir no ano dela, não no corrente)
+  const [selYear, setSelYear] = useState(() => readStoredWeek().year ?? new Date().getFullYear());
   const [loadingWeeks, setLoadingWeeks] = useState(true);
   const firstRun = useRef(true);
   // v0.24 — auto-sync 1× por sessão: se o admin abrir o sistema com a última
@@ -125,8 +127,18 @@ export function MainApp() {
         // default: semana de consumo mais próxima (início >= hoje - 7d) senão a última
         const now = Date.now() - 7 * 86400000;
         const cand = r.weeks.find((w) => dateOnly(w.startDate).getTime() >= now) ?? r.weeks[r.weeks.length - 1];
-        if (cand && !activeWeekId) setWeek(cand.id, cand.label);
+        // v0.45 — a semana persistida pode ter sido apagada: o seletor já abre
+        // no ANO dela, então se ela não veio na lista do próprio ano, cai para
+        // a default (em trocas de ano no seletor, a semana ativa é preservada)
+        if (cand && (!activeWeekId || !r.weeks.some((w) => w.id === activeWeekId))) {
+          setWeek(cand.id, cand.label);
+        }
       }
+      // v0.45 — o ano da semana ativa fica no registro persistido: recarregar
+      // reabre o seletor no ano certo
+      const aw = useApp.getState().activeWeekId;
+      const cur = aw ? r.weeks.find((w) => w.id === aw) : null;
+      if (cur) writeStoredWeek({ id: cur.id, label: cur.label, year: cur.year });
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
