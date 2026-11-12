@@ -33,11 +33,13 @@ export async function stockLayers(productIds?: string[]): Promise<Map<string, St
   // movimentos em memória e somava linha a linha — o painel, o fechamento e
   // a tela de estoque pagavam essa conta a cada chamada, e a tabela só
   // cresce. GROUP BY produto × tipo devolve uma linha por par.
+  // v0.48 — correção: as colunas do StockMovement são camelCase (padrão
+  // Prisma, sem @map) — "productId", não product_id (500 em produção).
   const rows = await db.$queryRaw<{ product_id: string; type: string; total: Prisma.Decimal | number | null }[]>`
-    SELECT product_id, type, SUM(quantity) AS total
+    SELECT "productId" AS product_id, type, SUM(quantity) AS total
     FROM "StockMovement"
-    ${productIds?.length ? Prisma.sql`WHERE product_id IN (${Prisma.join(productIds)})` : Prisma.empty}
-    GROUP BY product_id, type
+    ${productIds?.length ? Prisma.sql`WHERE "productId" IN (${Prisma.join(productIds)})` : Prisma.empty}
+    GROUP BY "productId", type
   `;
   const map = new Map<string, StockLayer>();
   for (const r of rows) {

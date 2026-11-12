@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.47
+# LRV Alimenta · v0.48
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -23,7 +23,7 @@ Substitui as 3 planilhas (controle, fornecedor e estocáveis do CD) por um fluxo
 2. **Code → Codespaces → Create codespace on main**
 3. Faça upload do ZIP e descompacte na raiz:
    ```bash
-   unzip lrv-alimenta-v0.1.zip -d . && rm lrv-alimenta-v0.1.zip
+   unzip Alimenta-LRV-v0.1.zip -d . && rm Alimenta-LRV-v0.1.zip
    ```
 4. Commit inicial:
    ```bash
@@ -113,6 +113,46 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 
 ---
 
+## Atualizando para a v0.48 (CORREÇÃO do erro 500 — no Codespace, ~2 min + deploy)
+
+> **Causa do 500:** o SQL do `stockLayers` (otimização da v0.46) pedia a
+> coluna `product_id`, mas o `StockMovement` é tabela sem `@map` — as
+> colunas são camelCase (`"productId"`, padrão Prisma). O Postgres rejeitou
+> (`42703` → P2010) e toda página que toca estoque — painel, tela de
+> estoque, fechamento — devolveu 500. O build não pega isso: `tsc` e o
+> Next não validam SQL cru; só agora o código rodou pela primeira vez
+> contra o banco real (a v0.46 nunca tinha buildado). A correção foi
+> **testada contra um Postgres real** com o schema de produção: agregação
+> física/reservado/disponível, filtro por produto e o UPDATE de datas do
+> `weeks` — 8/8 testes verdes, incluindo uma prova negativa (o SQL antigo
+> falha com exatamente o erro de produção).
+
+1. Faça upload do `Alimenta-LRV-v0.48-patch.zip` e descompacte por cima da
+   raiz (o zip contém só `README.md` e `src/lib/estoque.ts` — o nome do
+   arquivo no comando abaixo é o nome real do zip):
+   ```bash
+   unzip -o Alimenta-LRV-v0.48-patch.zip
+   ```
+2. **SEM passo de banco** (o schema não mudou).
+3. Confira a correção:
+   ```bash
+   grep -c '"productId"' src/lib/estoque.ts   # 4 (3 no SQL + 1 no comentário)
+   ```
+4. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.48: fix — stockLayers usava product_id em tabela camelCase (42703/500)" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+5. Conferência rápida (tudo que era 500 volta a abrir):
+   - Painel da semana abre com pendências e histórico do ciclo.
+   - **Estoque** (saldo físico/reservado/disponível por produto) abre e
+     mostra os valores; lança uma ENTRADA e confira que o físico sobe.
+   - **Fechamento** abre e lista as escolas.
+   - Sincronização de saldos (`sync-saldos`) continua com a leitura
+     protegida por try/catch no schema `public` do contratos.
+
+---
+
 ## Atualizando para a v0.47 (REPARO do deploy — no Codespace, ~3 min + deploy)
 
 > **O deploy da v0.46 quebrou o build na Vercel** — e a causa não está no
@@ -131,10 +171,10 @@ arquivos). Os 7 arquivos que só a v0.45 mudou (`db.ts`, `app-store.ts`,
 da v0.46 por cima. É idempotente: arquivo que já está certo é
 sobrescrito com o mesmo conteúdo.
 
-1. Faça upload do `lrv-alimenta-patch-v0.47.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.47-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.47.zip
+   unzip -o Alimenta-LRV-v0.47-patch.zip
    ```
 2. **SEM passo de banco** (o schema não mudou).
 3. Confira que os 7 arquivos-chave entraram no estado novo:
@@ -207,10 +247,10 @@ quantidade ≤ 0 no servidor (422); o único caminho que apaga guias é o
 reopen — transacional desde a v0.45; a conferência cega não depende de
 blur (parse a cada tecla desde a v0.45).
 
-1. Faça upload do `lrv-alimenta-patch-v0.46.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.46-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.46.zip
+   unzip -o Alimenta-LRV-v0.46-patch.zip
    ```
 2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
 3. Suba o commit (deploy):
@@ -289,10 +329,10 @@ blur (parse a cada tecla desde a v0.45).
   outras pelo evento `storage` — duas abas não lançam mais em semanas
   diferentes sem aviso. Semana apagada cai para a default com segurança.
 
-1. Faça upload do `lrv-alimenta-patch-v0.45.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.45-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.45.zip
+   unzip -o Alimenta-LRV-v0.45-patch.zip
    ```
 2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
 3. Suba o commit (deploy):
@@ -381,10 +421,10 @@ blur (parse a cada tecla desde a v0.45).
   projeto é gerenciado pelo `bun.lock`); scaffold morto `api/route.ts`
   ("Hello, world!") removido.
 
-1. Faça upload do `lrv-alimenta-patch-v0.44.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.44-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.44.zip
+   unzip -o Alimenta-LRV-v0.44-patch.zip
    ```
 2. **Apague os arquivos que saíram** (zip não apaga arquivo — 3 linhas):
    ```bash
@@ -503,10 +543,10 @@ blur (parse a cada tecla desde a v0.45).
   corpo — e o sync, ao atualizar um item que foi editado DURANTE a corrida
   dele, mantém o preço/nome de quem editou e refresca só os saldos.
 
-1. Faça upload do `lrv-alimenta-patch-v0.43.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.43-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.43.zip
+   unzip -o Alimenta-LRV-v0.43-patch.zip
    ```
 2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
 3. Suba o commit (deploy):
@@ -564,10 +604,10 @@ blur (parse a cada tecla desde a v0.45).
   nada de cópia divergindo. A API de fornecedores passa a informar
   `isStockable` por item licitado (campo novo, aditivo).
 
-1. Faça upload do `lrv-alimenta-patch-v0.42.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.42-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.42.zip
+   unzip -o Alimenta-LRV-v0.42-patch.zip
    ```
 2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
 3. Suba o commit (deploy):
@@ -611,10 +651,10 @@ blur (parse a cada tecla desde a v0.45).
   coluna TOTAL (o número-chave da conferência). Grade de 0,9pt continua a
   mesma — só as âncoras engrossam.
 
-1. Faça upload do `lrv-alimenta-patch-v0.26.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.26-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.26.zip
+   unzip -o Alimenta-LRV-v0.26-patch.zip
    ```
 2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
 3. Suba o commit (deploy):
@@ -674,10 +714,10 @@ blur (parse a cada tecla desde a v0.45).
 
 **PASSO A PASSO** (esta versão **MUDA O BANCO** — 5 arquivos + 1 coluna):
 
-1. Faça upload do `lrv-alimenta-patch-v0.25.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.25-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.25.zip
+   unzip -o Alimenta-LRV-v0.25-patch.zip
    ```
 2. Rode UMA VEZ o passo de banco (cria a coluna `perSchool` que marca os
    extras com quantidade por destino — nada é apagado):
@@ -743,10 +783,10 @@ uma Perda/baixa corrige na hora.
 
 **PASSO A PASSO** (esta versão **MUDA o banco** — cria a tabela `recebimentos`):
 
-1. Faça upload do `lrv-alimenta-patch-v0.24.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.24-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.24.zip
+   unzip -o Alimenta-LRV-v0.24-patch.zip
    ```
 2. **Aplique o schema** (cria a tabela `recebimentos` — só isso, nada é
    alterado nem apagado):
@@ -822,10 +862,10 @@ Para ficar UM só, com o nome bonito e puxando saldo do contratos:
 
 **PASSO A PASSO** (esta versão NÃO muda o banco — sem `db:push`):
 
-1. Faça upload do `lrv-alimenta-patch-v0.23.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.23-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.23.zip
+   unzip -o Alimenta-LRV-v0.23-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
    ```bash
@@ -874,10 +914,10 @@ Para ficar UM só, com o nome bonito e puxando saldo do contratos:
 
 **PASSO A PASSO** (esta versão NÃO muda o banco — sem `db:push`):
 
-1. Faça upload do `lrv-alimenta-patch-v0.22.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.22-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.22.zip
+   unzip -o Alimenta-LRV-v0.22-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
    ```bash
@@ -930,10 +970,10 @@ Para ficar UM só, com o nome bonito e puxando saldo do contratos:
 
 **PASSO A PASSO** (esta versão NÃO muda o banco — sem `db:push`):
 
-1. Faça upload do `lrv-alimenta-patch-v0.21.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.21-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.21.zip
+   unzip -o Alimenta-LRV-v0.21-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
    ```bash
@@ -996,10 +1036,10 @@ Para ficar UM só, com o nome bonito e puxando saldo do contratos:
 **PASSO A PASSO** (esta versão NÃO muda o banco — o `db:push` da v0.20 já
 resolveu tudo):
 
-1. Faça upload do `lrv-alimenta-patch-v0.20.1.zip` e descompacte por cima da
+1. Faça upload do `Alimenta-LRV-v0.20.1-patch.zip` e descompacte por cima da
    raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.20.1.zip
+   unzip -o Alimenta-LRV-v0.20.1-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
    ```bash
@@ -1050,9 +1090,9 @@ resolveu tudo):
 
 **PASSO A PASSO** (esta versão TEM mudança de banco — 1 coluna nova):
 
-1. Faça upload do `lrv-alimenta-patch-v0.20.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.20-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.20.zip
+   unzip -o Alimenta-LRV-v0.20-patch.zip
    ```
 2. Rode **uma vez** o push do banco (adiciona a coluna `balanceMoney` — saldo
    em R$ do contratos; é adição segura, não apaga nada):
@@ -1094,9 +1134,9 @@ resolveu tudo):
 - A contagem regressiva do card "Semana em andamento" (Iniciar) segue o mesmo
   instante de sempre — agora na hora certa.
 
-1. Faça upload do `lrv-alimenta-patch-v0.19.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.19-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.19.zip
+   unzip -o Alimenta-LRV-v0.19-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed —
    a correção dos prazos antigos acontece sozinha no primeiro acesso.
@@ -1141,9 +1181,9 @@ resolveu tudo):
 - Painel de conferência um pouco mais largo (leitura mais confortável dos
   itens com as faixas de categoria).
 
-1. Faça upload do `lrv-alimenta-patch-v0.18.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.18-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.18.zip
+   unzip -o Alimenta-LRV-v0.18-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed.
 3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
@@ -1192,9 +1232,9 @@ resolveu tudo):
   estavam quebradas desde a v0.16 (devolviam "nada para atualizar" sem tocar na
   tela) — voltaram a funcionar.
 
-1. Faça upload do `lrv-alimenta-patch-v0.17.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.17-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.17.zip
+   unzip -o Alimenta-LRV-v0.17-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed.
 3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
@@ -1252,9 +1292,9 @@ resolveu tudo):
 - **Corrigido: editar produto dava erro 500** desde a v0.14 (a tela mandava
   campos a mais no salvamento) — agora edita normal.
 
-1. Faça upload do `lrv-alimenta-patch-v0.16.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.16-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.16.zip
+   unzip -o Alimenta-LRV-v0.16-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed.
 3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
@@ -1291,9 +1331,9 @@ abertas ao mesmo tempo**. Sem ninguém perceber, o sistema reservava um
 > rodando ao mesmo tempo. De quebra, o terminal parou de encher de linhas
 > `prisma:query` — agora só aparece o que importa (avisos e erros).
 
-1. Faça upload do `lrv-alimenta-patch-v0.15.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.15-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.15.zip
+   unzip -o Alimenta-LRV-v0.15-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o banco não mudou nesta versão) nem seed.
 3. Reinicie o dev (`Ctrl+C` e `bun run dev`) — **isso já libera as conexões
@@ -1319,9 +1359,9 @@ abertas ao mesmo tempo**. Sem ninguém perceber, o sistema reservava um
 > **deslocar uma semana e todas as seguintes** de uma vez no Calendário, e
 > **exportar tudo em XLSX** (6 abas).
 
-1. Faça upload do `lrv-alimenta-patch-v0.14.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.14-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.14.zip
+   unzip -o Alimenta-LRV-v0.14-patch.zip
    ```
 2. **ESTA VEZ PRECISA** rodar `bun run db:push` UMA vez (cria a tabelinha
    `Setting`, que guarda a ordem das categorias — é aditivo e não toca em
@@ -1381,9 +1421,9 @@ abertas ao mesmo tempo**. Sem ninguém perceber, o sistema reservava um
 > atribuídas), "Estocista" → **"Estoquista"**, e a **Auditoria** ficou
 > minimalista, no rodapé ao lado do Sair e **aberta a todos os usuários**.
 
-1. Faça upload do `lrv-alimenta-patch-v0.13.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.13-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.13.zip
+   unzip -o Alimenta-LRV-v0.13-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o banco não mudou) nem seed.
 3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
@@ -1427,9 +1467,9 @@ abertas ao mesmo tempo**. Sem ninguém perceber, o sistema reservava um
 > e dotação — isso mora no sistema de contratos; aqui a estimativa ficaria
 > falsa) e XLSX turbinado.
 
-1. Faça upload do `lrv-alimenta-patch-v0.12.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.12-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.12.zip
+   unzip -o Alimenta-LRV-v0.12-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o banco não mudou) nem seed.
 3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
@@ -1470,9 +1510,9 @@ abertas ao mesmo tempo**. Sem ninguém perceber, o sistema reservava um
 > com o que realmente importa: consumo e **custo** por item, por categoria e por
 > escola, para mês, semestre e ano — com filtro de 1, várias ou todas as unidades.
 
-1. Faça upload do `lrv-alimenta-patch-v0.11.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.11-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.11.zip
+   unzip -o Alimenta-LRV-v0.11-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o banco não mudou) nem seed.
 3. Reinicie o dev (`Ctrl+C` e `bun run dev`) e suba o commit (deploy no Vercel):
@@ -1527,9 +1567,9 @@ abertas ao mesmo tempo**. Sem ninguém perceber, o sistema reservava um
 > Botões com nomes claros, pedido extra com **destino** (quem vai receber) e
 > impressão igual à do pedido semanal; Estoque CD sem números sem sentido.
 
-1. Faça upload do `lrv-alimenta-patch-v0.10.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.10-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.10.zip
+   unzip -o Alimenta-LRV-v0.10-patch.zip
    ```
 2. Este patch **mexe no banco** (campo novo "destino" do pedido extra) — rode **UMA vez**:
    ```bash
@@ -1568,9 +1608,9 @@ abertas ao mesmo tempo**. Sem ninguém perceber, o sistema reservava um
 > cliente Prisma gerado a partir do schema **antigo**. A correção obriga a regeração
 > dele em todo build.
 
-1. Faça upload do `lrv-alimenta-patch-v0.9.1.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.9.1-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.9.1.zip
+   unzip -o Alimenta-LRV-v0.9.1-patch.zip
    ```
 2. **NÃO precisa** rodar `db:push` (o schema não mudou) nem seed.
 3. Confira e suba — o push dispara o deploy novo no Vercel:
@@ -1596,9 +1636,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.9.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.9-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.9.zip
+   unzip -o Alimenta-LRV-v0.9-patch.zip
    ```
 2. Este patch **mexe no banco** (campos novos do pedido extra) — rode **UMA vez**:
    ```bash
@@ -1649,9 +1689,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.8.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.8-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.8.zip
+   unzip -o Alimenta-LRV-v0.8-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
    (Este patch **não mexe no banco** — nada de `db:push` desta vez.)
@@ -1698,9 +1738,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.7.1.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.7.1-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.7.1.zip
+   unzip -o Alimenta-LRV-v0.7.1-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
    (Este patch **não mexe no banco** — nada de `db:push` desta vez.)
@@ -1735,9 +1775,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.7.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.7-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.7.zip
+   unzip -o Alimenta-LRV-v0.7-patch.zip
    ```
 2. **Este patch muda o schema** (coluna nova "contrato nº" no fornecedor) — rode:
    ```bash
@@ -1786,9 +1826,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.6.3.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.6.3-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.6.3.zip
+   unzip -o Alimenta-LRV-v0.6.3-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
 
@@ -1820,9 +1860,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.6.2.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.6.2-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.6.2.zip
+   unzip -o Alimenta-LRV-v0.6.2-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
 
@@ -1854,9 +1894,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.6.1.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.6.1-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.6.1.zip
+   unzip -o Alimenta-LRV-v0.6.1-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
 
@@ -1891,9 +1931,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.6.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.6-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.6.zip
+   unzip -o Alimenta-LRV-v0.6-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
 
@@ -1930,9 +1970,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.5.1.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.5.1-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.5.1.zip
+   unzip -o Alimenta-LRV-v0.5.1-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
 
@@ -1962,9 +2002,9 @@ recomenda para deploys no Vercel.
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.5.zip` e descompacte por cima da raiz:
+1. Faça upload do `Alimenta-LRV-v0.5-patch.zip` e descompacte por cima da raiz:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.5.zip
+   unzip -o Alimenta-LRV-v0.5-patch.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
 
@@ -2008,9 +2048,9 @@ recomenda para deploys no Vercel.
 > na mesma estrutura de pastas. Descompactar por cima substitui exatamente esses
 > arquivos e deixa o resto intacto.
 
-1. Faça upload do `lrv-alimenta-patch-v0.4.zip` e descompacte **por cima** da raiz do projeto:
+1. Faça upload do `Alimenta-LRV-v0.4-patch.zip` e descompacte **por cima** da raiz do projeto:
    ```bash
-   unzip -o lrv-alimenta-patch-v0.4.zip
+   unzip -o Alimenta-LRV-v0.4-patch.zip
    ```
 2. Rode **uma vez** o push do schema (a semana ganhou as colunas da 2ª digitação:
    `quantity2`, `checkedBy`, `checkedAt`):
@@ -2071,7 +2111,7 @@ recomenda para deploys no Vercel.
 
 1. Faça upload do zip novo e descompacte **por cima** (substitui os arquivos, mantém o `.env`):
    ```bash
-   unzip -o lrv-alimenta-v0.3.zip
+   unzip -o Alimenta-LRV-v0.3.zip
    ```
 2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
 
