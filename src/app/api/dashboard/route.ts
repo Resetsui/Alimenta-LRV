@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
 import { stockLayers } from "@/lib/estoque";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
+import { resolveUserNames } from "@/lib/usernames";
 
 // Iniciar (ex-Painel) — todas as semanas + pendências + semana em andamento
 // ?weekId= → detalhe da semana para o calendário:
@@ -22,6 +23,9 @@ export async function GET(req: Request) {
   if (detailId) {
     const week = await db.week.findUnique({ where: { id: detailId } });
     if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
+    // v0.46 — autor do fechamento pelo ID (linhas antigas com NOME cru voltam
+    // como vier — mesma tolerância das guias desde a v0.17)
+    const [closedName] = [...(await resolveUserNames([week.closedBy ?? ""])).values()];
 
     const entries = await db.weekEntry.findMany({
       where: { weekId: detailId },
@@ -169,6 +173,10 @@ export async function GET(req: Request) {
         startDate: week.startDate, closeDue: week.closeDue, closeLate: week.status === "ABERTA" && week.closeDue < new Date(),
         dispatchFrom: week.dispatchFrom, dispatchTo: week.dispatchTo,
         deliveryDate: week.deliveryDate, note: week.note,
+        // v0.46 — histórico do ciclo no painel: quando fechou/foi enviada e
+        // por quem (closedBy de semanas antigas gravou o NOME cru — o
+        // resolveUserNames devolve ele como veio; linhas novas gravam o ID)
+        closedAt: week.closedAt, closedBy: week.closedBy ? closedName ?? null : null, sentAt: week.sentAt,
       },
       progresso: {
         escolasCom: escolas.filter((s) => s.itens > 0).length,
@@ -232,12 +240,36 @@ export async function GET(req: Request) {
   const inWindow = all.filter((w) => w.startDate <= horizon);
   const openIds = inWindow.filter((w) => w.status === "ABERTA").map((w) => w.id);
   const sentIds = inWindow.filter((w) => w.status === "ENVIADA").map((w) => w.id);
+  // v0.46 — lançamento REAL (quantity > 0): linha que só existe como artefato
+  // da 2ª digitação (quantity 0) não conta a escola como "lançou" — o painel
+  // e o fechamento (closeCheck) passam a usar a MESMA régua
   const entryRows = openIds.length
-    ? await db.weekEntry.groupBy({ by: ["weekId", "schoolId"], where: { weekId: { in: openIds } } })
+    ? await db.weekEntry.groupBy({ by: ["weekId", "schoolId"], where: { weekId: { in: openIds }, quantity: { gt: 0 } } })
     : [];
   const schoolsWithEntries = new Map<string, number>();
   for (const r of entryRows) {
     schoolsWithEntries.set(r.weekId, (schoolsWithEntries.get(r.weekId) ?? 0) + 1);
+  }
+  // v0.46 — escolas com lançamento NÃO conferido por semana aberta (a
+  // pendência que TRAVA o fechamento e que o painel nunca mostrou): linhas
+  // sem 2ª digitação, divergentes ou "só na conferência" — mesma regra da
+  // tela e do closeCheck
+  const checkRows = openIds.length
+    ? await db.weekEntry.findMany({
+        where: { weekId: { in: openIds } },
+        select: { weekId: true, schoolId: true, quantity: true, quantity2: true },
+      })
+    : [];
+  const semConferencia = new Map<string, Set<string>>(); // weekId → schoolIds
+  for (const r of checkRows) {
+    const pend =
+      (r.quantity > 0 && (r.quantity2 === null || r.quantity2 === undefined)) ||
+      (r.quantity2 !== null && r.quantity2 !== undefined && Math.abs(r.quantity2 - r.quantity) >= 0.001) ||
+      (r.quantity <= 0 && r.quantity2 !== null && r.quantity2 !== undefined && r.quantity2 > 0);
+    if (!pend) continue;
+    let set = semConferencia.get(r.weekId);
+    if (!set) { set = new Set(); semConferencia.set(r.weekId, set); }
+    set.add(r.schoolId);
   }
   const guideRows = sentIds.length
     ? await db.dispatchGuide.groupBy({
@@ -250,13 +282,24 @@ export async function GET(req: Request) {
   for (const w of inWindow) {
     if (w.status === "ABERTA") {
       const faltam = totalSchools - (schoolsWithEntries.get(w.id) ?? 0);
-      pendencias.push({
-        kind: "lancamento",
-        label: w.closeDue < now
-          ? `Semana ${fmtBR(w.startDate)} — fechamento atrasado (${faltam} escolas sem lançar)`
-          : `Semana ${fmtBR(w.startDate)} — ${faltam} escolas sem lançar · fecha ${fmtBR(w.closeDue)}`,
-        weekId: w.id,
-      });
+      if (faltam > 0) {
+        pendencias.push({
+          kind: "lancamento",
+          label: w.closeDue < now
+            ? `Semana ${fmtBR(w.startDate)} — fechamento atrasado (${faltam} escolas sem lançar)`
+            : `Semana ${fmtBR(w.startDate)} — ${faltam} escolas sem lançar · fecha ${fmtBR(w.closeDue)}`,
+          weekId: w.id,
+        });
+      }
+      // v0.46 — a pendência que TRAVA o fechamento, agora visível no painel
+      const conf = semConferencia.get(w.id)?.size ?? 0;
+      if (conf > 0) {
+        pendencias.push({
+          kind: "conferencia",
+          label: `Semana ${fmtBR(w.startDate)} — ${conf} escolas sem conferência (2ª digitação) — trava o fechamento`,
+          weekId: w.id,
+        });
+      }
     }
     if (w.status === "FECHADA") {
       pendencias.push({ kind: "distribuir", label: `Semana ${fmtBR(w.startDate)} — fechada, aguardando distribuição e envio`, weekId: w.id });

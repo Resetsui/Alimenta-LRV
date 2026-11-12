@@ -33,17 +33,25 @@ export function CloseWeekDialog({
 }) {
   const [check, setCheck] = useState<CloseCheck | null>(null);
   const [busy, setBusy] = useState(false);
+  // v0.46 — a semana é CAPTURADA na abertura: com a semana ativa sincronizada
+  // entre abas (v0.45), trocar a semana num atalho enquanto o diálogo está
+  // aberto não pode redirecionar o fechamento para outra semana
+  const [openWeekId, setOpenWeekId] = useState("");
 
   useEffect(() => {
-    if (open) setCheck(null);
+    if (open) {
+      setOpenWeekId(weekId);
+      setCheck(null);
+    }
   }, [open, weekId]);
 
   const attempt = async (acknowledge: boolean) => {
+    if (!openWeekId) return;
     setBusy(true);
     try {
       const r = await api<{ ok?: boolean; requiresAck?: boolean; check?: CloseCheck; reservas?: number }>("/api/weeks", {
         method: "POST",
-        body: JSON.stringify({ action: "close", weekId, acknowledge }),
+        body: JSON.stringify({ action: "close", weekId: openWeekId, acknowledge }),
       });
       if (r.requiresAck && r.check) {
         setCheck(r.check); // mostra os avisos — não fechou ainda

@@ -109,7 +109,12 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
   semLicitacao.sort((a, b) => b.deficit - a.deficit);
 
   // escolas sem lançamento
-  const schoolsWithEntries = new Set(entries.map((e) => e.schoolId));
+  // v0.46 — lançamento REAL (quantity > 0): linhas que só existem como
+  // artefato da 2ª digitação (quantity 0, "digitado só na conferência") não
+  // contam como lançamento — antes a escola aparecia como "lançou" no resumo
+  // do fechamento e o painel dizia "0 escolas sem lançar" sem ninguém ter
+  // digitado a 1ª (as pendências do painel e o fechamento discordavam).
+  const schoolsWithEntries = new Set(entries.filter((e) => e.quantity > 0).map((e) => e.schoolId));
   const allSchools = await db.school.findMany({ where: { active: true }, select: { id: true, name: true } });
   const escolasSemLancamento = allSchools
     .filter((s) => !schoolsWithEntries.has(s.id))

@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.44
+# LRV Alimenta · v0.46
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -113,7 +113,160 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 
 ---
 
-## Atualizando para a v0.44 (patch — no Codespace, ~4 min + 1 passo de banco + deploy)
+## Atualizando para a v0.46 (patch — no Codespace, ~3 min + deploy)
+
+> **Os médios da auditoria completa** — a leva de bugs que não corrompiam
+> dado, mas mostravam número errado, escondiam pendência que trava o
+> fechamento e deixavam o sistema mais lento a cada semana de histórico.
+> Um dos itens da lista original (guia órfã, apagar items→guia) já tinha
+> virado transação na v0.45 e outros dois se verificaram OK no código
+> atual — este patch entrega os 8 que restavam de verdade.
+
+**O que mudou, em resumo:**
+
+- **Pendências do painel = fechamento, de verdade.** "Escolas lançaram"
+  agora conta lançamento REAL (quantidade > 0) no painel E no fechamento —
+  linha que só existe como artefato da 2ª digitação (quantidade 0) não
+  conta mais a escola como "lançou" (o painel dizia "0 escolas sem lançar"
+  para semana que o fechamento ia travar). E o painel ganhou a pendência
+  que faltava: **escolas sem conferência**, a que TRAVA o fechamento —
+  ícone próprio, atalho para o Lançamento.
+- **Guard de semana nos 4 diálogos.** Fechar semana, conferência cega,
+  pedido extra e suplemento capturam a semana na ABERTURA: com a semana
+  ativa sincronizada entre abas (v0.45), trocar a semana num atalho
+  enquanto o diálogo está aberto não redireciona mais o POST para a semana
+  errada. A distribuição ganhou o mesmo guard no confirmar, mais o
+  seq-guard da carga que o Lançamento ganhou na v0.45.
+- **Régua de capacidade no encaixe (a "capacidade morta" entrou no motor).**
+  Cada produto distribuído agora expande "Escolas encaixadas (N)": o
+  fornecedor de cada escola, a quantidade e a capacidade de referência
+  (alunos × refeições/dia; padaria aparece "sem alunos"). O encaixe segue
+  pelo PEDIDO — a capacidade é a régua de sanidade que só existia no
+  relatório até aqui.
+- **stockLayers agregado no SQL.** O motor de saldo carregava TODO o
+  histórico de movimentos de estoque em memória e somava linha a linha —
+  painel, fechamento e tela de estoque pagavam essa conta a cada chamada,
+  com a tabela só crescendo. Agora `GROUP BY produto × tipo`.
+- **Histórico do ciclo no painel.** O detalhe da semana mostra
+  "fechou {data} por {quem}" e "enviada {data}" — a informação existia no
+  banco e só aparecia na auditoria. E `closedBy` passa a gravar o ID do
+  usuário (mesma padronização das guias; semanas antigas com nome cru
+  continuam legíveis).
+- **Impressos: bordas das colunas fixas restauradas** — as linhas "Total
+  por escola" e o total do pedido estavam sem a borda das colunas sticky
+  (as 13 outras tinham).
+
+**Verificados e já corretos (sem mudança):** estoque já recusa
+quantidade ≤ 0 no servidor (422); o único caminho que apaga guias é o
+reopen — transacional desde a v0.45; a conferência cega não depende de
+blur (parse a cada tecla desde a v0.45).
+
+1. Faça upload do `lrv-alimenta-patch-v0.46.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.46.zip
+   ```
+2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.46: médios da auditoria — pendências do painel = fechamento (lançamento real + conferência que trava), guard de semana nos diálogos, régua de capacidade no encaixe, stockLayers em SQL, histórico fechou/enviou no painel, bordas sticky do Impressos" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+4. Conferência rápida:
+   - Painel de uma semana ABERTA com escolas lançadas mas não conferidas:
+     a pendência "X escolas sem conferência (2ª digitação) — trava o
+     fechamento" aparece (antes: invisível até o fechamento).
+   - Abra o fechamento de uma semana e, em OUTRA aba, troque a semana;
+     confirme o fechamento no diálogo: a semana CERTA é fechada.
+   - Distribuição: expanda "Escolas encaixadas" num produto — fornecedor,
+     quantidade e "N alunos · M refeições/dia" por escola.
+   - Detalhe de uma semana FECHADA no painel: "fechou {data} por {nome}".
+
+---
+
+## Atualizando para a v0.45 (patch — no Codespace, ~3 min + deploy)
+
+> **O ciclo reabrir → re-distribuir → despachar fecha de vez (crítico da
+> auditoria completa) + as 6 correções "altas".** O achado crítico era o
+> único caminho comprovado de corrupção de dado: reabrir uma semana ENVIADA,
+> editar o lançamento e re-distribuir mantinha as guias do CD com as
+> quantidades VELHAS — o CD confirmava o despacho pela guia antiga e o
+> "comprometido" do estoque ficava fantasma para sempre. Este patch fecha
+> esse ciclo e corrige a leva de bugs que perdiam dado ou mostravam número
+> errado (sem corromper), encontrados na auditoria de ponta a ponta.
+
+**O que mudou, em resumo:**
+
+- **Guias do CD recriadas a cada distribuição (crítico).** O `applyPlan` só
+  criava guias quando a semana estava ZERADA delas — reabrir → editar →
+  re-distribuir mantinha a guia com as quantidades antigas. Agora as guias
+  não suplementares são apagadas e recriadas do plano atual dentro da mesma
+  transação (numeração continua depois do que sobrou; suplementar é intocável).
+- **Confirmar despacho exige semana ENVIADA (crítico).** O confirm não olhava
+  o estado do ciclo: dava para baixar estoque com a semana reaberta em
+  reedição, gravando RESERVA_RELEASE/DESPACHO da quantidade antiga. Agora a
+  validação vive DENTRO da transação, junto com a trava anti-clique-duplo.
+- **Reabrir limpa as guias não confirmadas (crítico).** Eram o documento do
+  plano antigo e mentiam enquanto a semana era reeditada; a re-checagem de
+  "já despachada" passou a rodar dentro da transação também (era corrida).
+- **Trava advisory por semana (`pg_advisory_xact_lock`).** Fechar, reabrir,
+  distribuir e confirmar despacho não intercalam mais suas transações — era
+  a costura por onde as três correções acima escapavam.
+- **Relatório com o MESMO filtro de licitações da grade.** Faltava
+  `supplier.active` no relatório: produto cuja única licitação era de
+  fornecedor inativado usava preço licitado no relatório e de referência na
+  grade — a mesma semana dava total diferente nas duas telas (a v0.44
+  unificou a FÓRMULA, o filtro ainda dependia de cada rota lembrar dele).
+- **Digitação de quantidade à prova de vírgula.** Todos os campos de
+  quantidade (grade, conferência cega, pedido extra, suplemento) agora vivem
+  como STRING enquanto se digita e viram número num único ponto (`parseQty`).
+  Antes `Number(x)||0` podia comer o separador no meio ("0,5" virava "5") e
+  blur com campo vazio gravava 0 sem querer. Type vira text + inputMode
+  decimal — teclado numérico no celular continua.
+- **Lançamento com seq-guard + auto-save consciente de semana.** Trocar de
+  semana com a resposta antiga em voo não sobrepõe mais a matriz (o Impressos
+  já tinha o guard desde a v0.43); e o merge otimista do auto-save só toca a
+  matriz da semana que o POST gravou — antes criava célula fantasma e mudava
+  o estado de conferência da semana NOVA.
+- **Ponte de Recebimentos não perde o casamento.** Produto renomeado ou
+  DESATIVADO entre corridas derrubava o productId do espelho (o matching só
+  procura ativos) e o complemento de conferência daquele item NUNCA mais
+  virava ENTRADA; cancelamento com produto desativado nunca gerava a BAIXA.
+  O casamento antigo agora se preserva e `isStockable` vale da natureza do
+  produto, não do filtro de ativos.
+- **Distribuição recusa plano parcial (422 com nomes).** Produto com
+  fornecedor que não veio no corpo era pulado em silêncio e a semana ia para
+  ENVIADA como se estivesse completa — "fantasma ausente" na bandeja. Agora:
+  erro com a lista dos produtos faltando.
+- **Semana ativa persiste e sincroniza entre abas.** Recarregar mantém a
+  semana (e o ano dela no seletor); trocar a semana numa aba replica nas
+  outras pelo evento `storage` — duas abas não lançam mais em semanas
+  diferentes sem aviso. Semana apagada cai para a default com segurança.
+
+1. Faça upload do `lrv-alimenta-patch-v0.45.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.45.zip
+   ```
+2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.45: ciclo reabrir→re-distribuir→despachar fechado (guias recriadas, confirm exige ENVIADA, trava por semana) + filtro de licitações do relatório, digitação à prova de vírgula, seq-guard do Lançamento, ponte de recebimentos e semana ativa persistente" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+4. Conferência rápida:
+   - Numa semana ENVIADA **sem despacho confirmado**: reabra, mude uma
+     quantidade de estocável, feche, re-distribua — a guia do CD sai com a
+     quantidade NOVA (antes: velha).
+   - Com uma semana reaberta, tente confirmar uma guia órfã via API/tela
+     antiga: recebe "A semana não está enviada…" (409) — e o comprometido
+     não mexe.
+   - Digite "0,5" numa célula da grade: a célula mostra 0,5 e grava 0,5
+     (antes podia virar 5).
+   - Digite "2,25" e veja o TOTAL da linha reagir à vírgula na hora.
+   - Recarregue a página com `Ctrl+F5`: a semana escolhida continua a mesma.
+
+---
 
 > **Consistência de ponta a ponta.** Oito inconsistências que davam números
 > diferentes para a MESMA semana em telas diferentes (custo estimado com 3

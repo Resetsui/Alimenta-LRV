@@ -12,7 +12,7 @@
 // ou relançar tudo depois — os botões ficam na coluna e na conferência.
 
 import { useEffect, useMemo, useRef, useState, Fragment } from "react";
-import { api, fmtQty } from "@/store/app-store";
+import { api, fmtQty, parseQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -53,19 +53,28 @@ export function BlindCheckDialog({
 }) {
   const [step, setStep] = useState<Step>("typing");
   const [values, setValues] = useState<Record<string, number>>({});
+  // v0.45 — digitação bruta: o input vive como STRING (drafts), parseQty só
+  // alimenta o `values` (que o submit envia). Number(x)||0 comia o separador.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CheckResult | null>(null);
   // resolução: productId → valor final escolhido
   const [fixes, setFixes] = useState<Record<string, number>>({});
+  // v0.46 — a semana é CAPTURADA na abertura: o weekId é prop viva e, com a
+  // semana ativa sincronizada entre abas (v0.45), trocar a semana num atalho
+  // não pode redirecionar a 2ª digitação para a semana errada
+  const [openWeekId, setOpenWeekId] = useState("");
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   useEffect(() => {
     if (open) {
+      setOpenWeekId(weekId);
       setStep("typing");
       // v0.6.1 — retoma o que já foi digitado: o submit grava quantity2 no banco,
       // mas reabrir zerava o formulário "como se não tivesse salvo"
       setValues({ ...(initial ?? {}) });
+      setDrafts({});
       setSearch("");
       setResult(null);
       setFixes({});
@@ -113,12 +122,12 @@ export function BlindCheckDialog({
   };
 
   const submit = async () => {
-    if (!school) return;
+    if (!school || !openWeekId) return;
     setBusy(true);
     try {
       const r = await api<CheckResult>("/api/entries", {
         method: "POST",
-        body: JSON.stringify({ action: "check", weekId, schoolId: school.id, values }),
+        body: JSON.stringify({ action: "check", weekId: openWeekId, schoolId: school.id, values }),
       });
       setResult(r);
       // padrões de resolução: divergência → 2ª digitação; faltou → mantém 1ª
@@ -141,7 +150,7 @@ export function BlindCheckDialog({
       await api("/api/entries", {
         method: "POST",
         body: JSON.stringify({
-          action: "resolve", weekId, schoolId: school.id,
+          action: "resolve", weekId: openWeekId, schoolId: school.id,
           fixes: Object.entries(fixes).map(([productId, final]) => ({ productId, final })),
         }),
       });
@@ -203,13 +212,16 @@ export function BlindCheckDialog({
                           <td className="px-2 py-1 w-28">
                             <Input
                               ref={(el) => { if (el) inputRefs.current.set(p.id, el); else inputRefs.current.delete(p.id); }}
-                              type="number" inputMode="decimal" min={0} step="any"
+                              // v0.45 — string bruta até o parse: "0,5" chega inteiro
+                              type="text" inputMode="decimal" autoComplete="off"
                               className="qty-input h-8 text-sm font-semibold text-right"
-                              value={values[p.id] ? String(values[p.id]) : ""}
+                              value={drafts[p.id] ?? (values[p.id] ? fmtQty(values[p.id]) : "")}
                               placeholder="·"
                               onFocus={(e) => e.currentTarget.select()}
                               onChange={(e) => {
-                                const v = Number(e.target.value) || 0;
+                                const raw = e.target.value;
+                                setDrafts((d) => ({ ...d, [p.id]: raw }));
+                                const v = parseQty(raw);
                                 setValues((s) => { const n = { ...s }; if (v > 0) n[p.id] = v; else delete n[p.id]; return n; });
                               }}
                               onKeyDown={(e) => handleKey(visible.indexOf(p), e)}
@@ -362,6 +374,7 @@ function ValuePicker({
   unit: string; options: PickOpt[]; value: number | undefined; onChange: (v: number) => void;
 }) {
   const [custom, setCustom] = useState(false);
+  const [raw, setRaw] = useState<string | null>(null); // v0.45 — string bruta enquanto digita
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
       <span className="text-[11px] text-muted-foreground shrink-0">valor final:</span>
@@ -372,7 +385,7 @@ function ValuePicker({
             <button
               key={`${o.value}-${o.label ?? ""}`}
               type="button"
-              onClick={() => { setCustom(false); onChange(o.value); }}
+              onClick={() => { setCustom(false); setRaw(null); onChange(o.value); }}
               className={cn(
                 "px-2.5 flex items-center gap-1 text-xs font-bold tabular-nums transition-colors",
                 sel
@@ -392,11 +405,12 @@ function ValuePicker({
         <div className="flex items-center gap-1">
           <Input
             autoFocus
-            type="number" inputMode="decimal" min={0} step="any"
+            // v0.45 — string bruta: "0,5" chega inteiro ao parseQty
+            type="text" inputMode="decimal" autoComplete="off"
             className="qty-input h-7 w-20 text-xs text-right font-semibold"
-            value={value ?? ""}
+            value={raw ?? (value === undefined ? "" : fmtQty(value))}
             onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))}
+            onChange={(e) => { setRaw(e.target.value); onChange(parseQty(e.target.value)); }}
           />
           <button type="button" onClick={() => setCustom(false)} className="text-muted-foreground hover:text-foreground" title="voltar às opções">
             <X className="w-3.5 h-3.5" />

@@ -12,7 +12,7 @@
 // no mesmo formato do pedido semanal, sem tocar nos pedidos da semana.
 
 import { useEffect, useMemo, useState } from "react";
-import { api, fmtQty } from "@/store/app-store";
+import { api, fmtQty, parseQty } from "@/store/app-store";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,11 +46,16 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
   // v0.25 — quantidade POR DESTINO: productId → (chave do destino → qtd).
   // A chave "CD" é o estoque; o demais é o id da escola/unidade marcada.
   const [xItems, setXItems] = useState<Record<string, Record<string, number>>>({});
+  // v0.45 — digitação bruta por célula ("productId:destKey" → string): o input
+  // não re-deriva o valor do estado numérico (Number(x)||0 comia o separador)
+  const [xDrafts, setXDrafts] = useState<Record<string, string>>({});
   const [xReason, setXReason] = useState("");
   // destino do pedido extra: CD e/ou escolas/unidades que vão receber
   const [xCd, setXCd] = useState(false);
   const [xDest, setXDest] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
+  // v0.46 — semana capturada na abertura (ver useEffect acima)
+  const [openWeekId, setOpenWeekId] = useState("");
 
   // fornecedores + itens licitados + unidades — carrega 1x (o diálogo vive
   // montado na view; abre e fecha sem refetch)
@@ -70,9 +75,14 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
   useEffect(() => {
     if (open) {
       setXSupplier(""); setXItems({}); setXReason("");
+      setXDrafts({});
       setXCd(mode === "estocavel"); setXDest({});
+      // v0.46 — a semana é CAPTURADA na abertura: o weekId é prop viva e, com
+      // a semana ativa sincronizada entre abas (v0.45), trocar a semana num
+      // atalho não pode redirecionar o pedido extra para a semana errada
+      setOpenWeekId(weekId);
     }
-  }, [open, mode]);
+  }, [open, mode, weekId]);
 
   // estocável: só fornecedores com licitação ATIVA de estocável
   const supList = useMemo(
@@ -112,7 +122,7 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
       await api("/api/orders", {
         method: "POST",
         body: JSON.stringify({
-          action: "extra", weekId, supplierId: xSupplier, items, reason: xReason.trim(),
+          action: "extra", weekId: openWeekId, supplierId: xSupplier, items, reason: xReason.trim(),
           cd: mode === "estocavel" ? true : xCd,
           schoolIds: mode === "estocavel" ? [] : xDests.filter((d) => d.key !== "CD").map((d) => d.key),
         }),
@@ -224,16 +234,24 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
                         return (
                           <tr key={l.productId} className="border-t">
                             <td className="px-2 py-1 border-r font-medium sticky left-0 z-10 bg-card" title={l.licitName ?? l.product}>{l.licitName ?? l.product}</td>
-                            {xDests.map((d) => (
-                              <td key={d.key} className="border-r px-1 py-0.5">
-                                <Input
-                                  type="number" min={0} step="any" placeholder="0"
-                                  className="qty-input h-7 w-full text-xs"
-                                  value={byDest[d.key] ?? ""}
-                                  onChange={(e) => setXItems((s) => ({ ...s, [l.productId]: { ...s[l.productId], [d.key]: Number(e.target.value) || 0 } }))}
-                                />
-                              </td>
-                            ))}
+                            {xDests.map((d) => {
+                              const dkey = `${l.productId}:${d.key}`;
+                              return (
+                                <td key={d.key} className="border-r px-1 py-0.5">
+                                  <Input
+                                    // v0.45 — string bruta até o parseQty
+                                    type="text" inputMode="decimal" autoComplete="off" placeholder="0"
+                                    className="qty-input h-7 w-full text-xs"
+                                    value={xDrafts[dkey] ?? (byDest[d.key] ?? "")}
+                                    onChange={(e) => {
+                                      setXDrafts((s) => ({ ...s, [dkey]: e.target.value }));
+                                      const v = parseQty(e.target.value);
+                                      setXItems((s) => ({ ...s, [l.productId]: { ...(s[l.productId] ?? {}), [d.key]: v } }));
+                                    }}
+                                  />
+                                </td>
+                              );
+                            })}
                             <td className="px-2 py-1 text-right font-bold sticky right-0 z-10 bg-card border-l">{tot > 0 ? fmtQty(tot) : ""}</td>
                           </tr>
                         );

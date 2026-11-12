@@ -1,6 +1,6 @@
-import { db } from "./db";
+import { db, lockWeek } from "./db";
 import { fmtBR } from "./calendar";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LRV Alimenta — Estoque CD: 4 camadas por evento (anti-saldo-fantasma)
@@ -29,19 +29,25 @@ const POS_PHYS = new Set(["INVENTARIO", "ENTRADA", "DEVOLUCAO"]);
 const NEG_PHYS = new Set(["PERDA", "BAIXA", "DESPACHO"]);
 
 export async function stockLayers(productIds?: string[]): Promise<Map<string, StockLayer>> {
-  const movs = await db.stockMovement.findMany(
-    productIds?.length
-      ? { where: { productId: { in: productIds } } }
-      : undefined
-  );
+  // v0.46 — agregação no SQL: a função carregava TODO o histórico de
+  // movimentos em memória e somava linha a linha — o painel, o fechamento e
+  // a tela de estoque pagavam essa conta a cada chamada, e a tabela só
+  // cresce. GROUP BY produto × tipo devolve uma linha por par.
+  const rows = await db.$queryRaw<{ product_id: string; type: string; total: Prisma.Decimal | number | null }[]>`
+    SELECT product_id, type, SUM(quantity) AS total
+    FROM "StockMovement"
+    ${productIds?.length ? Prisma.sql`WHERE product_id IN (${Prisma.join(productIds)})` : Prisma.empty}
+    GROUP BY product_id, type
+  `;
   const map = new Map<string, StockLayer>();
-  for (const m of movs) {
-    let l = map.get(m.productId);
-    if (!l) { l = { productId: m.productId, physical: 0, committed: 0, available: 0 }; map.set(m.productId, l); }
-    if (POS_PHYS.has(m.type)) l.physical += m.quantity;
-    else if (NEG_PHYS.has(m.type)) l.physical -= m.quantity;
-    else if (m.type === "RESERVA") l.committed += m.quantity;
-    else if (m.type === "RESERVA_RELEASE") l.committed -= m.quantity;
+  for (const r of rows) {
+    let l = map.get(r.product_id);
+    if (!l) { l = { productId: r.product_id, physical: 0, committed: 0, available: 0 }; map.set(r.product_id, l); }
+    const total = Number(r.total ?? 0);
+    if (POS_PHYS.has(r.type)) l.physical += total;
+    else if (NEG_PHYS.has(r.type)) l.physical -= total;
+    else if (r.type === "RESERVA") l.committed += total;
+    else if (r.type === "RESERVA_RELEASE") l.committed -= total;
   }
   for (const l of map.values()) l.available = l.physical - l.committed;
   return map;
@@ -95,14 +101,35 @@ export async function releaseWeekReservations(tx: Prisma.TransactionClient, week
 // e o suplemento gravava ID, metade do histórico não casava com a outra.
 export interface ConfirmGuideResult {
   already: boolean;          // true = alguém confirmou antes (ou guia não existe)
+  blocked?: string;          // v0.45 — confirmação recusada com motivo (semana reaberta etc.)
   itens: number;
   weekId?: string;
   schoolId?: string;
   number?: number;
 }
 
+// v0.45 — a baixa passou a validar o ESTADO DO CICLO dentro da transação:
+// • a guia tem que ser da semana ENVIADA — semana reaberta (em reedição) não
+//   aceita despacho: confirmar nela gravava RESERVA_RELEASE/DESPACHO com as
+//   quantidades antigas e o comprometido ficava fantasma para sempre;
+// • suplementar não passa por aqui (baixa na própria criação — confirmar de
+//   novo seria baixa dupla);
+// • trava advisory por semana (lockWeek) serializa com fechar/reabrir/distribuir:
+//   reabrir e confirmar ao mesmo tempo não intercalam mais.
 export async function confirmGuideStock(guideId: string, userId: string): Promise<ConfirmGuideResult> {
   return db.$transaction(async (tx) => {
+    const probe = await tx.dispatchGuide.findUnique({ where: { id: guideId }, select: { weekId: true, isSupplement: true } });
+    if (!probe) return { already: true, itens: 0 };
+    await lockWeek(tx, probe.weekId);
+
+    if (probe.isSupplement) return { already: true, itens: 0 }; // suplementar: baixa na criação
+
+    const week = await tx.week.findUnique({ where: { id: probe.weekId }, select: { status: true } });
+    if (!week) return { already: true, itens: 0 };
+    if (week.status !== "ENVIADA") {
+      return { already: false, blocked: "A semana não está enviada — confirme o despacho só depois de re-distribuir", itens: 0 };
+    }
+
     const lock = await tx.dispatchGuide.updateMany({
       where: { id: guideId, confirmedAt: null },
       data: { confirmedAt: new Date(), confirmedBy: userId },

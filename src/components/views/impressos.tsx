@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, useApp, fmtBR, fmtQty, fmtMoney } from "@/store/app-store";
+import { api, useApp, fmtBR, fmtQty, fmtMoney, parseQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { phaseSeqOf, shortSchool } from "@/lib/school-format";
 import { toast } from "sonner";
@@ -200,6 +200,13 @@ export function ImpressosView() {
   const [supOpen, setSupOpen] = useState(false);
   const [supSchool, setSupSchool] = useState("");
   const [supItems, setSupItems] = useState<Record<string, number>>({});
+  // v0.45 — digitação bruta (productId → string): parseQty só alimenta o
+  // supItems; Number(x)||0 comia o separador no meio da digitação
+  const [supDrafts, setSupDrafts] = useState<Record<string, string>>({});
+  // v0.46 — a semana é CAPTURADA na abertura do diálogo: o activeWeekId é
+  // vivo (e sincroniza entre abas desde a v0.45) — trocar a semana num
+  // atalho não pode redirecionar o suplemento para outra semana
+  const [supWeekId, setSupWeekId] = useState("");
   const [supReason, setSupReason] = useState("");
   const [suppliers, setSuppliers] = useState<SupplierWithLicits[]>([]);
   // v0.27 — configuração de rotas de impressão (fornecedor em edição)
@@ -338,11 +345,12 @@ export function ImpressosView() {
     try {
       await api("/api/guides", {
         method: "POST",
-        body: JSON.stringify({ action: "supplement", weekId: activeWeekId, schoolId: supSchool, items, reason: supReason.trim() }),
+        body: JSON.stringify({ action: "supplement", weekId: supWeekId, schoolId: supSchool, items, reason: supReason.trim() }),
       });
       toast.success("Guia suplementar gerada — baixa direto do estoque");
       setSupOpen(false);
       setSupItems({});
+      setSupDrafts({});
       setSupReason("");
       load();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
@@ -393,7 +401,15 @@ export function ImpressosView() {
             </Button>
           )}
           {me?.role === "ADMIN" && guides.week.status === "ENVIADA" && (
-            <Button size="sm" variant="outline" onClick={() => setSupOpen(true)}>
+            <Button
+              size="sm" variant="outline"
+              onClick={() => {
+                // v0.46 — captura a semana e limpa o estado a cada abertura
+                setSupWeekId(activeWeekId);
+                setSupSchool(""); setSupItems({}); setSupDrafts({}); setSupReason("");
+                setSupOpen(true);
+              }}
+            >
               <PackagePlus className="w-3.5 h-3.5" /> Pedido Extra Estoque
             </Button>
           )}
@@ -504,13 +520,13 @@ export function ImpressosView() {
                       </tbody>
                       <tfoot>
                         <tr className="border-t-2 font-bold bg-muted/70">
-                          <td colSpan={2} className="px-3 py-1.5 sticky left-0 bg-muted/70 text-[10px] uppercase tracking-wide">Total por escola</td>
+                          <td colSpan={2} className="px-3 py-1.5 border-r sticky left-0 bg-muted/70 text-[10px] uppercase tracking-wide">Total por escola</td>
                           {cols.map((c) => (
                             <td key={c.schoolId} className="px-2 py-1 border-r text-right">
                               {fmtQty(o.rows.reduce((s, r) => s + qtyOf(r, c.schoolId), 0))}
                             </td>
                           ))}
-                          <td className="px-3 py-1 text-right sticky right-0 bg-muted/70">
+                          <td className="px-3 py-1 text-right sticky right-0 bg-muted/70 border-l">
                             {fmtQty(o.rows.reduce((s, r) => s + r.total, 0))}
                           </td>
                           <td className="px-2 py-1 text-right sticky right-0 bg-muted/70 border-l text-[10px] uppercase tracking-wide" colSpan={2}>
@@ -662,10 +678,15 @@ export function ImpressosView() {
                   <div key={p.id} className="flex items-center gap-2 rounded-lg border px-2 h-9">
                     <span className="text-xs truncate flex-1">{p.name}</span>
                     <Input
-                      type="number" min={0} step="any" placeholder="0"
+                      // v0.45 — string bruta até o parseQty
+                      type="text" inputMode="decimal" autoComplete="off" placeholder="0"
                       className="qty-input h-7 w-16 text-xs"
-                      value={supItems[p.id] ?? ""}
-                      onChange={(e) => setSupItems((s) => ({ ...s, [p.id]: Number(e.target.value) || 0 }))}
+                      value={supDrafts[p.id] ?? (supItems[p.id] ?? "")}
+                      onChange={(e) => {
+                        setSupDrafts((s) => ({ ...s, [p.id]: e.target.value }));
+                        const v = parseQty(e.target.value);
+                        setSupItems((s) => ({ ...s, [p.id]: v }));
+                      }}
                     />
                     <span className="text-[10px] text-muted-foreground w-6">{p.unit}</span>
                   </div>

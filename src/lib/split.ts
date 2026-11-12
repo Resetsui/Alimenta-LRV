@@ -14,6 +14,10 @@
 
 export interface SplitSchool {
   schoolId: string; schoolName: string; quantity: number;
+  // v0.46 — referência de capacidade para a TELA (o motor continua encaixando
+  // pelo PEDIDO; alunos × refeições/dia é régua de sanidade para quem
+  // distribui — padaria não tem alunos)
+  students?: number; mealsPerDay?: number; isProduction?: boolean;
 }
 
 const EPS = 0.001;

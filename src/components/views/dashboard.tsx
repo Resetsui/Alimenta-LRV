@@ -15,13 +15,15 @@ import { CloseWeekDialog } from "@/components/close-week-dialog";
 import {
   ArrowRight, ArrowLeft, AlertTriangle, Boxes, Truck, PencilLine, Split, Printer,
   CheckCircle2, Check, Clock, LoaderCircle, School, CalendarDays, CalendarClock, ChevronRight,
-  Lock, Search, X, Warehouse,
+  Lock, Search, ShieldCheck, X, Warehouse,
 } from "lucide-react";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
 
 interface LiveWeek {
   id: string; label: string; status: string; startDate: string; closeDue: string; closeLate: boolean;
   dispatchFrom: string | null; dispatchTo: string | null; deliveryDate: string | null; note: string | null;
+  // v0.46 — histórico do ciclo (só o DETALHE da semana devolve; a lista não)
+  closedAt?: string | null; closedBy?: string | null; sentAt?: string | null;
 }
 interface Pend { kind: string; label: string; weekId?: string }
 interface AlertStock { name: string; available: number; unit: string }
@@ -705,6 +707,14 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
             <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> fecha {fmtBR(dateOnly(w.closeDue))}</span>
             <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> vans {w.dispatchFrom ? `${fmtBR(dateOnly(w.dispatchFrom))} e ${fmtBR(dateOnly(w.dispatchTo ?? w.dispatchFrom))}` : "—"}</span>
             <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {w.deliveryDate ? fmtBR(dateOnly(w.deliveryDate)) : "—"}</span>
+            {/* v0.46 — o que já aconteceu no ciclo desta semana (fechou/enviou,
+                quando e por quem) — o histórico ficou só na auditoria até aqui */}
+            {w.closedAt && (
+              <span className="flex items-center gap-1"><Lock className="w-3.5 h-3.5" /> fechou {fmtBR(w.closedAt)}{w.closedBy ? ` por ${w.closedBy}` : ""}</span>
+            )}
+            {w.sentAt && (
+              <span className="flex items-center gap-1"><Printer className="w-3.5 h-3.5" /> enviada {fmtBR(w.sentAt)}</span>
+            )}
           </div>
           {w.note && <p className="text-[11px] text-amber-600 dark:text-amber-400 pl-7">📍 {w.note}</p>}
         </div>
@@ -1096,11 +1106,13 @@ export function DashboardView() {
                     key={i}
                     onClick={() => {
                       const wk = data.weeks.find((x) => x.id === p.weekId);
-                      if (wk) goWeek(wk, p.kind === "lancamento" ? "lancamento" : p.kind === "distribuir" ? "distribuicao" : "impressos");
+                      if (wk) goWeek(wk, p.kind === "lancamento" || p.kind === "conferencia" ? "lancamento" : p.kind === "distribuir" ? "distribuicao" : "impressos");
                     }}
                     className="w-full flex items-center gap-3 text-left rounded-lg border px-3 py-2.5 hover:bg-accent/50 transition-colors text-sm"
                   >
                     {p.kind === "lancamento" && <PencilLine className="w-4 h-4 text-amber-600 shrink-0" />}
+                    {/* v0.46 — pendência de conferência: a que TRAVA o fechamento */}
+                    {p.kind === "conferencia" && <ShieldCheck className="w-4 h-4 text-destructive shrink-0" />}
                     {p.kind === "distribuir" && <Split className="w-4 h-4 text-primary shrink-0" />}
                     {p.kind === "despacho" && <Truck className="w-4 h-4 text-emerald-600 shrink-0" />}
                     <span className="flex-1">{p.label}</span>

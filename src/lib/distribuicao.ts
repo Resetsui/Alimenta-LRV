@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db, lockWeek } from "./db";
 import { sign } from "./audit";
 import { fitSchools, isDeficit, pctRanges, type SplitSchool } from "./split";
 
@@ -98,8 +98,12 @@ export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
     const licits = (licitsByProduct.get(productId) ?? [])
       .slice()
       .sort((a, b) => a.supplier.name.localeCompare(b.supplier.name, "pt-BR"));
+    // v0.46 — a capacidade da escola vem junto (só para EXIBIÇÃO na tela de
+    // distribuição; o motor de encaixe continua usando o pedido)
     const schools: SplitSchool[] = list.map((e) => ({
       schoolId: e.schoolId, schoolName: e.school.name, quantity: e.quantity,
+      students: e.school.totalStudents, mealsPerDay: e.school.mealsPerDay,
+      isProduction: e.school.isProduction,
     }));
     const total = list.reduce((s, e) => s + e.quantity, 0);
 
@@ -147,6 +151,19 @@ export async function applyPlan(
   const suggested = new Map((await suggestPlan(weekId)).map((p) => [p.productId, p]));
   const unitByProduct = new Map([...suggested.values()].map((p) => [p.productId, p.unit]));
   const fitsData: { productId: string; schoolId: string; quantity: number; supplierId: string }[] = [];
+
+  // v0.45 — payload PARCIAL não passa mais em silêncio: produto com fornecedor
+  // que não veio no corpo = erro com nomes (antes o produto era pulado sem fit
+  // nem pedido e a semana ia para ENVIADA como se estivesse completa —
+  // "fantasma ausente" na bandeja do contratos). A tela oficial envia todos;
+  // corrida tela↔servidor ou chamada direta à API agora falham alto.
+  const missing = [...suggested.values()]
+    .filter((p) => p.suppliers.length > 0 && !plans.some((x) => x.productId === p.productId));
+  if (missing.length > 0) {
+    throw new Error(
+      `Plano incompleto — faltou definir % para: ${missing.map((m) => m.productName).join(", ")}. Recarregue a distribuição e confirme de novo.`
+    );
+  }
 
   for (const p of plans) {
     const plan = suggested.get(p.productId);
@@ -203,6 +220,9 @@ export async function applyPlan(
 
   // ── gravação: UMA transação para tudo ──────────────────────────────────────
   const result = await db.$transaction(async (tx) => {
+    // v0.45 — trava advisory por semana ANTES das re-checagens: distribuir,
+    // reabrir e confirmar despacho não intercalam mais suas transações
+    await lockWeek(tx, weekId);
     // re-checagens DENTRO da transação (ninguém despacha/confere no meio)
     const w = await tx.week.findUnique({ where: { id: weekId }, select: { status: true } });
     if (!w) throw new Error("Semana inexistente");
@@ -273,38 +293,47 @@ export async function applyPlan(
       if (orderItems.length > 0) await tx.supplierOrderItem.createMany({ data: orderItems });
     }
 
-    // Guias de estocáveis (CD) — só se não existirem ainda
-    const existingGuides = await tx.dispatchGuide.count({ where: { weekId } });
+    // Guias de estocáveis (CD) — v0.45: RECONSTRUÍDAS a cada distribuição.
+    // Antes só criava quando a semana estava zerada de guias (`count === 0`):
+    // reabrir → editar → re-distribuir mantinha a guia com as quantidades
+    // VELHAS e o CD despachava errado (e o confirm gravava RESERVA_RELEASE da
+    // quantidade antiga — fantasma permanente no comprometido). Aqui não
+    // existe guia confirmada (checado acima) nem suplementar (nasce
+    // confirmada — ter uma já teria barrado a distribuição no mesmo check).
+    await tx.dispatchGuideItem.deleteMany({ where: { guide: { weekId, isSupplement: false } } });
+    await tx.dispatchGuide.deleteMany({ where: { weekId, isSupplement: false } });
     let guides = 0;
-    if (existingGuides === 0) {
-      const stockEntries = await tx.weekEntry.findMany({
-        where: { weekId, product: { isStockable: true } },
-        include: { product: true },
-      });
-      if (stockEntries.length > 0) {
-        const schools = await tx.school.findMany({ orderBy: { name: "asc" } });
-        const bySchool = new Map<string, typeof stockEntries>();
-        for (const e of stockEntries) {
-          const arr = bySchool.get(e.schoolId) ?? [];
-          arr.push(e);
-          bySchool.set(e.schoolId, arr);
-        }
-        const guideRows: { id: string; weekId: string; schoolId: string; number: number; route: string | null }[] = [];
-        let num = 0;
-        for (const s of schools) {
-          if (!bySchool.has(s.id)) continue;
-          guideRows.push({ id: crypto.randomUUID(), weekId, schoolId: s.id, number: ++num, route: s.route ?? null });
-        }
-        if (guideRows.length > 0) {
-          await tx.dispatchGuide.createMany({ data: guideRows });
-          guides = guideRows.length;
-          const guideItems = guideRows.flatMap((g) =>
-            (bySchool.get(g.schoolId) ?? []).map((e) => ({
-              guideId: g.id, productId: e.productId, quantity: e.quantity, unit: e.product.unit,
-            })),
-          );
-          await tx.dispatchGuideItem.createMany({ data: guideItems });
-        }
+    const stockEntries = await tx.weekEntry.findMany({
+      where: { weekId, product: { isStockable: true } },
+      include: { product: true },
+    });
+    if (stockEntries.length > 0) {
+      // numeração continua DEPOIS do que sobrou (defensivo: suplementar só
+      // existiria se tivesse passado pela checagem de confirmadas)
+      const baseNum =
+        (await tx.dispatchGuide.aggregate({ where: { weekId }, _max: { number: true } }))._max.number ?? 0;
+      const schools = await tx.school.findMany({ orderBy: { name: "asc" } });
+      const bySchool = new Map<string, typeof stockEntries>();
+      for (const e of stockEntries) {
+        const arr = bySchool.get(e.schoolId) ?? [];
+        arr.push(e);
+        bySchool.set(e.schoolId, arr);
+      }
+      const guideRows: { id: string; weekId: string; schoolId: string; number: number; route: string | null }[] = [];
+      let num = 0;
+      for (const s of schools) {
+        if (!bySchool.has(s.id)) continue;
+        guideRows.push({ id: crypto.randomUUID(), weekId, schoolId: s.id, number: baseNum + ++num, route: s.route ?? null });
+      }
+      if (guideRows.length > 0) {
+        await tx.dispatchGuide.createMany({ data: guideRows });
+        guides = guideRows.length;
+        const guideItems = guideRows.flatMap((g) =>
+          (bySchool.get(g.schoolId) ?? []).map((e) => ({
+            guideId: g.id, productId: e.productId, quantity: e.quantity, unit: e.product.unit,
+          })),
+        );
+        await tx.dispatchGuideItem.createMany({ data: guideItems });
       }
     }
 

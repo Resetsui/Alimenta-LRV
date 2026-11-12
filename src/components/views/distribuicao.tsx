@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, useApp, fmtQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -64,11 +64,16 @@ export function DistribuicaoView() {
   const [onlyMulti, setOnlyMulti] = useState(true); // só itens com 2+ fornecedores
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // v0.46 — seq-guard da carga (mesmo padrão do Lançamento v0.45/Impressos):
+  // trocar de semana com a resposta antiga em voo não sobrepõe mais o plano
+  const loadSeqRef = useRef(0);
 
   const load = async () => {
     if (!activeWeekId) return;
+    const seq = ++loadSeqRef.current;
     try {
       const r = await api<DistData>(`/api/distribution?weekId=${activeWeekId}`);
+      if (seq !== loadSeqRef.current) return;
       setData(r);
       setPcts({});
     } catch (e) { toast.error((e as Error).message); }
@@ -149,6 +154,13 @@ export function DistribuicaoView() {
   };
 
   const apply = async () => {
+    if (!activeWeekId) return;
+    // v0.46 — a semana é CAPTURADA no clique: o plano montado na tela é desta
+    // semana (e o servidor recalcula o sugerido da MESMA semana — payload
+    // parcial vs. outra semana falharia alto); com a semana ativa
+    // sincronizada entre abas (v0.45), trocar a semana num atalho não pode
+    // redirecionar a confirmação para a semana errada
+    const applyWeekId = activeWeekId;
     setBusy(true);
     try {
       const payload = (data?.pereciveis ?? [])
@@ -161,7 +173,7 @@ export function DistribuicaoView() {
           })),
         }));
       const r = await api<{ orders: number; guides: number }>("/api/distribution", {
-        method: "POST", body: JSON.stringify({ weekId: activeWeekId, plans: payload }),
+        method: "POST", body: JSON.stringify({ weekId: applyWeekId, plans: payload }),
       });
       toast.success(`Distribuição confirmada — ${r.orders} pedidos e ${r.guides} guias gerados`);
       bumpWeeks();
@@ -389,6 +401,35 @@ export function DistribuicaoView() {
                     </div>
                   ))}
                 </div>
+              )}
+
+              {/* v0.46 — o encaixe por escola com a régua de capacidade (alunos
+                  × refeições/dia): quem distribui passa a VER a que capacidade
+                  cada quantidade corresponde (o motor segue encaixando pelo
+                  pedido; padaria aparece sem alunos) */}
+              {fit && p.schools.length > 0 && (
+                <details className="text-xs">
+                  <summary className="cursor-pointer text-muted-foreground hover:text-foreground w-fit select-none">
+                    Escolas encaixadas ({p.schools.length}) — fornecedor de cada uma e capacidade
+                  </summary>
+                  <div className="mt-1.5 space-y-0.5 max-h-44 overflow-y-auto thin-scroll">
+                    {p.schools
+                      .map((sc, idx) => ({ sc, key: fit.keys[idx] ?? 0 }))
+                      .sort((a, b) => a.sc.schoolName.localeCompare(b.sc.schoolName, "pt-BR"))
+                      .map(({ sc, key }) => (
+                        <div key={sc.schoolId} className="flex items-baseline gap-2">
+                          <span className={cn("w-2.5 h-2.5 rounded-full shrink-0 self-center", SPLIT_TONES[key % SPLIT_TONES.length])} aria-hidden />
+                          <span className="font-medium truncate max-w-[15rem]" title={sc.schoolName}>{sc.schoolName}</span>
+                          <span className="text-muted-foreground tabular-nums shrink-0">{fmtQty(sc.quantity)} {p.unit}</span>
+                          {(sc.students ?? 0) > 0 ? (
+                            <span className="ml-auto text-muted-foreground tabular-nums shrink-0">{sc.students} alunos · {sc.mealsPerDay ?? 0} refeições/dia</span>
+                          ) : (
+                            <span className="ml-auto text-muted-foreground/60 shrink-0">sem alunos (padaria)</span>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                </details>
               )}
             </CardContent>
           </Card>

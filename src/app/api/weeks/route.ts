@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { Week } from "@prisma/client";
-import { db } from "@/lib/db";
+import { db, lockWeek } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { fmtBR, pipelineDefaults, mondaysOf, semesterOf } from "@/lib/calendar";
@@ -184,7 +184,10 @@ export async function POST(req: Request) {
     const r = await db.$transaction(async (tx) => {
       const lock = await tx.week.updateMany({
         where: { id: week.id, status: "ABERTA" },
-        data: { status: "FECHADA", closedAt: new Date(), closedBy: me.name },
+        // v0.46 — closedBy grava o ID (o nome é resolvido na leitura): mesma
+        // padronização das guias desde a v0.17/v0.44 — semanas antigas com
+        // nome cru continuam legíveis via resolveUserNames
+        data: { status: "FECHADA", closedAt: new Date(), closedBy: me.id },
       });
       if (lock.count === 0) return { already: true as const, n: 0 };
       const n = await reserveWeek(tx, week.id, me.id);
@@ -221,16 +224,36 @@ export async function POST(req: Request) {
     // v0.16 — reabertura atômica com trava (2 abas reabrindo juntas não
     // devolvem a reserva em dobro) e devolução em 1 INSERT só
     const r = await db.$transaction(async (tx) => {
+      // v0.45 — trava advisory por semana ANTES de qualquer leitura: reabrir
+      // e confirmar despacho/distribuir ao mesmo tempo não intercalam mais
+      // (era possível confirmar guia com a semana virando ABERTA no meio)
+      await lockWeek(tx, week.id);
       const lock = await tx.week.updateMany({
         where: { id: week.id, status: { not: "ABERTA" } },
         data: { status: "ABERTA" },
       });
       if (lock.count === 0) return { already: true as const, n: 0 };
+      // v0.45 — re-checagem DENTRO da transação: o count fora dela era corrida
+      const confirmedNow = await tx.dispatchGuide.count({ where: { weekId: week.id, confirmedAt: { not: null } } });
+      if (confirmedNow > 0) return { already: false as const, n: 0, despachada: true as const };
+      // v0.45 — guias NÃO confirmadas saem junto: eram o documento do plano
+      // antigo e, com a semana em reedição, mentiam (quantidades velhas) — e a
+      // re-distribuição só as recriava quando a semana estava zerada de guias.
+      // Suplementar não existe neste ponto: nasce confirmada e a checagem
+      // acima já recusou a semana que tem uma.
+      await tx.dispatchGuideItem.deleteMany({ where: { guide: { weekId: week.id, isSupplement: false } } });
+      await tx.dispatchGuide.deleteMany({ where: { weekId: week.id, isSupplement: false, confirmedAt: null } });
       const n = await releaseWeekReservations(tx, week.id, me.id);
       return { already: false as const, n };
     }, { timeout: 60000, maxWait: 15000 });
     if (r.already) {
       return NextResponse.json({ error: "Semana já está aberta" }, { status: 409 });
+    }
+    if ("despachada" in r && r.despachada) {
+      return NextResponse.json(
+        { error: "Semana já tem despacho físico confirmado — use lançamento extra (guia suplementar)" },
+        { status: 409 }
+      );
     }
     await sign({
       userId: me.id, userName: me.name, action: "REABRIR", entity: "semana", entityId: week.id,
