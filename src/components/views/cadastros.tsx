@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, useApp, fmtBR, dateOnly } from "@/store/app-store";
+import { api, useApp, fmtBR, dateOnly, parseQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
@@ -921,15 +921,31 @@ function FornecedoresTab() {
     // diálogo). Antes o PATCH regravava os 6 campos com os valores da TELA:
     // um sync de saldos rodando com o diálogo aberto era sobrescrito pelo
     // saldo velho na hora de Salvar. Campo não tocado não vai no corpo.
+    // v0.49 — os campos numéricos chegam como STRING bruta (vírgula segura)
+    // e viram número AQUI num ponto só (parseQty), como na grade.
     const orig: Record<string, unknown> = {
       balance: editLicit.balance, capacity: editLicit.capacity, price: editLicit.price,
       price2: editLicit.price2, licitName: editLicit.licitName, active: editLicit.active,
     };
+    const raw = (k: string): number | null => {
+      const v = form[k];
+      if (v === undefined || v === null || String(v).trim() === "") return null;
+      return parseQty(String(v));
+    };
+    const parsed: Record<string, unknown> = {
+      balance: raw("balance"), capacity: raw("capacity"),
+      price: raw("price"), price2: raw("price2"),
+      licitName: form.licitName == null || form.licitName === "" ? null : form.licitName,
+      active: form.active === undefined ? null : form.active,
+    };
     const changed: Record<string, unknown> = {};
     for (const k of Object.keys(orig)) {
       const a = orig[k] == null ? null : orig[k];
-      const b = form[k] == null || form[k] === "" ? null : form[k];
-      if (b !== a) changed[k] = form[k] ?? null;
+      const b = parsed[k] == null ? null : parsed[k];
+      const differs = typeof a === "number" && typeof b === "number"
+        ? Math.abs(a - b) >= 0.001
+        : b !== a;
+      if (differs) changed[k] = b;
     }
     if (Object.keys(changed).length === 0) { setEditLicit(null); return; }
     try {
@@ -1211,10 +1227,14 @@ function FornecedoresTab() {
             <DialogDescription>{editLicit?.supplier} · ajuste fino da capacidade; o saldo trava a distribuição.</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5"><Label>Saldo licitado</Label><Input type="number" step="any" className="qty-input" value={String(form.balance ?? 0)} onChange={(e) => setForm((f) => ({ ...f, balance: Number(e.target.value) }))} /></div>
-            <div className="space-y-1.5"><Label>Capacidade semanal</Label><Input type="number" step="any" className="qty-input" value={String(form.capacity ?? "")} onChange={(e) => setForm((f) => ({ ...f, capacity: e.target.value === "" ? null : Number(e.target.value) }))} /></div>
-            <div className="space-y-1.5"><Label>Preço 1º sem</Label><Input type="number" step="any" className="qty-input" value={String(form.price ?? 0)} onChange={(e) => setForm((f) => ({ ...f, price: Number(e.target.value) }))} /></div>
-            <div className="space-y-1.5"><Label>Preço 2º sem</Label><Input type="number" step="any" className="qty-input" value={String(form.price2 ?? "")} onChange={(e) => setForm((f) => ({ ...f, price2: e.target.value === "" ? null : Number(e.target.value) }))} /></div>
+            {/* v0.49 — os 4 campos numéricos vivem como STRING bruta (mesmo
+                padrão da grade desde a v0.45): type="number" com vírgula
+                devolvia value="" e Number("") gravava 0 — digitou "12,5" e o
+                SALDO zerava (trava dura da distribuição) sem aviso nenhum */}
+            <div className="space-y-1.5"><Label>Saldo licitado</Label><Input type="text" inputMode="decimal" className="qty-input" value={String(form.balance ?? "")} onChange={(e) => setForm((f) => ({ ...f, balance: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Capacidade semanal</Label><Input type="text" inputMode="decimal" className="qty-input" value={String(form.capacity ?? "")} onChange={(e) => setForm((f) => ({ ...f, capacity: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Preço 1º sem</Label><Input type="text" inputMode="decimal" className="qty-input" value={String(form.price ?? "")} onChange={(e) => setForm((f) => ({ ...f, price: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Preço 2º sem</Label><Input type="text" inputMode="decimal" className="qty-input" value={String(form.price2 ?? "")} onChange={(e) => setForm((f) => ({ ...f, price2: e.target.value }))} /></div>
             <div className="col-span-2 space-y-1.5"><Label>Nome na licitação</Label><Input value={String(form.licitName ?? "")} onChange={(e) => setForm((f) => ({ ...f, licitName: e.target.value }))} />
               <p className="text-[11px] text-muted-foreground">É o nome do item LÁ no sistema de contratos — o elo que casa a sincronização. A sincronização preenche sozinha nos itens que vêm de lá; preencha à mão só em item antigo que não está casando (digite o nome exatamente como está lá). Não confunda com o nome do produto, que é livre.</p></div>
             <div className="col-span-2 flex items-center gap-2">

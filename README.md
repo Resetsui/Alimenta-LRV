@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.48
+# LRV Alimenta · v0.49
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,77 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.49 (os médios que a v0.46 não pegou — no Codespace, ~3 min + deploy)
+
+> **A auditoria tinha 12 médios; a v0.46 entregou 8.** Restaram os itens
+> abaixo (a conversa original documenta cada um) — este patch fecha a lista.
+> Validação: tsc, ESLint e build verdes; o motor de saldo re-testado contra
+> Postgres real (8/8), porque o `stockLayers` e o `closeCheck` mudaram de
+> assinatura para rodar DENTRO da transação de fechamento.
+
+**O que mudou, em resumo:**
+
+- **Fechar semana re-checa DENTRO da transação** (médio da corrida
+  close-check × close): a trava advisory entra primeiro e a checagem que
+  TRAVA (conferências em aberto) re-roda dentro — uma 2ª digitação que
+  nascesse entre o clique e o close não passa mais.
+- **Envio à bandeja é UMA transação** (queda no meio = estado misto): os N
+  fornecedores, os SUPERADO e a varredura de fantasmas gravam juntos ou
+  nada — idempotente como já era (re-enviar refaz).
+- **PATCH de semana não reescreve histórico**: o deslocamento em cadeia
+  para de mover semanas ENVIADAS (a entrega aconteceu — data é fato);
+  closeDue recebido como dia puro nasce 19h UTC (convenção v0.19 — antes
+  virava meia-noite e a semana "fechava" 19h mais cedo); e a startDate não
+  atravessa a virada do ano (400 com mensagem clara — monte as semanas no
+  ano novo pelo calendário).
+- **price2 = 0 é "não tem"**: a licitação salvada com 0 no 2º semestre
+  sumia da média e o fallback do cadastro virava R$ 0 (`??` → `||`).
+- **Ajuste fino à prova de vírgula**: digitou "12,5" no saldo? `type=number`
+  devolvia vazio, `Number("")` gravava 0 e o saldo ZERAVA sem aviso. Os 4
+  campos viraram string-bruta + `parseQty` (mesmo padrão da grade) e o
+  servidor também entende vírgula.
+- **Suplemento honesto**: item inválido (produto desconhecido, não-estocável,
+  quantidade ≤ 0) volta NOMEADO no 422 — nada gravado; guia suplementar
+  confirmada não nasce mais VAZIA; a auditoria conta o que foi APLICADO e o
+  toast mostra esse número; o select lista TODAS as escolas da semana (só
+  quem já tinha guia conseguia receber extra — exatamente o caso do extra).
+- **Auto-save falhado fica visível**: badge persistente no Lançamento
+  ("N células NÃO salvas") com botão **Tentar de novo** — o rascunho local
+  continuava parecendo salvo, e só um toast fugaz avisava.
+- **Rodízio cruza a virada do ano**: o "último fornecedor" da escola agora
+  olha ~400 dias de histórico (não só o ano da semana) — em janeiro o
+  encaixe não volta a repetir o fornecedor de dezembro.
+- **Painel sem número absurdo**: padaria/produção sai da base "sem lançar"
+  (não lança — dessensibilizava o aviso) e escola inativada depois de
+  lançar sai do numerador ("27/26 escolas" — >100%).
+- **Impressos: as 3 colunas fixas do Pedidos com offsets reais** — todas
+  estavam `right-0` e EMPILHAVAM na mesma borda ao rolar horizontal.
+
+1. Faça upload do `Alimenta-LRV-v0.49-patch.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.49-patch.zip
+   ```
+2. **SEM passo de banco** (o schema não mudou).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.49: médios restantes da auditoria — re-check do fechamento na transação, bandeja atômica, PATCH de semana não reescreve ENVIADAS, price2=0, ajuste fino à prova de vírgula, suplemento honesto, badge de auto-save, rodízio na virada do ano, painel sem >100%, stickies com offsets" && git push
+   ```
+4. Conferência rápida:
+   - Abra o fechamento de uma semana conferida: fecha normal. Com uma
+     conferência em aberto: trava — e em OUTRA aba faça a conferência
+     durante o diálogo: o close re-checa e trava de verdade.
+   - Lançamento: desligue a rede, edite uma célula, religue — o badge
+     "NÃO salva" aparece e "Tentar de novo" grava.
+   - Ajuste fino de um item licitado: digite "12,5" no saldo — grava 12,5
+     (antes virava 0 e travava a distribuição).
+   - Suplemento: o select agora lista todas as escolas; tente um item com
+     quantidade vazia — volta erro nomeado, nada gravado.
+   - Distribuição de janeiro (se houver): o encaixe lembra o fornecedor de
+     dezembro do ano anterior.
 
 ---
 

@@ -28,14 +28,20 @@ export interface StockLayer {
 const POS_PHYS = new Set(["INVENTARIO", "ENTRADA", "DEVOLUCAO"]);
 const NEG_PHYS = new Set(["PERDA", "BAIXA", "DESPACHO"]);
 
-export async function stockLayers(productIds?: string[]): Promise<Map<string, StockLayer>> {
+export async function stockLayers(
+  productIds?: string[],
+  // v0.49 — client opcional: dentro de uma transação (fechamento), as
+  // leituras do motor de saldo passam pelo MESMO tx (mesma snapshot, mesmo
+  // lock) — default continua o client global.
+  client: Prisma.TransactionClient = db,
+): Promise<Map<string, StockLayer>> {
   // v0.46 — agregação no SQL: a função carregava TODO o histórico de
   // movimentos em memória e somava linha a linha — o painel, o fechamento e
   // a tela de estoque pagavam essa conta a cada chamada, e a tabela só
   // cresce. GROUP BY produto × tipo devolve uma linha por par.
   // v0.48 — correção: as colunas do StockMovement são camelCase (padrão
   // Prisma, sem @map) — "productId", não product_id (500 em produção).
-  const rows = await db.$queryRaw<{ product_id: string; type: string; total: Prisma.Decimal | number | null }[]>`
+  const rows = await client.$queryRaw<{ product_id: string; type: string; total: Prisma.Decimal | number | null }[]>`
     SELECT "productId" AS product_id, type, SUM(quantity) AS total
     FROM "StockMovement"
     ${productIds?.length ? Prisma.sql`WHERE "productId" IN (${Prisma.join(productIds)})` : Prisma.empty}

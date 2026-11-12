@@ -235,7 +235,10 @@ export async function GET(req: Request) {
   // v0.17 — fim do N+1 das pendências: antes eram 2–3 consultas POR semana
   // (entries distintas + count de escolas + guias pendentes, tudo dentro do
   // loop); agora 3 consultas no total, agrupadas por semana
-  const totalSchools = await db.school.count({ where: { active: true } });
+  // v0.49 — padaria/produção (isProduction) não lança — fora da base do
+  // "sem lançar" (mesma régua do closeCheck); o denominador do progresso
+  // acompanha. Escolas ativas só.
+  const totalSchools = await db.school.count({ where: { active: true, isProduction: false } });
   const horizon = new Date(now.getTime() + 14 * 86400000);
   const inWindow = all.filter((w) => w.startDate <= horizon);
   const openIds = inWindow.filter((w) => w.status === "ABERTA").map((w) => w.id);
@@ -247,7 +250,13 @@ export async function GET(req: Request) {
     ? await db.weekEntry.groupBy({ by: ["weekId", "schoolId"], where: { weekId: { in: openIds }, quantity: { gt: 0 } } })
     : [];
   const schoolsWithEntries = new Map<string, number>();
+  // v0.49 — ids de escolas ATIVAS: escola que lançou e depois foi inativada
+  // não conta no numerador (o painel chegou a mostrar "27/26 escolas" — >100%)
+  const activeIds = new Set(
+    (await db.school.findMany({ where: { active: true }, select: { id: true } })).map((s) => s.id),
+  );
   for (const r of entryRows) {
+    if (!activeIds.has(r.schoolId)) continue;
     schoolsWithEntries.set(r.weekId, (schoolsWithEntries.get(r.weekId) ?? 0) + 1);
   }
   // v0.46 — escolas com lançamento NÃO conferido por semana aberta (a

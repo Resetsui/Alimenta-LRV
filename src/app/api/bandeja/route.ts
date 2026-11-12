@@ -189,69 +189,76 @@ export async function POST(req: Request) {
     });
   }
 
-  for (const p of pendentes) {
-    // essa versão já virou pedido lá? então esta corrida é re-envio velho — não mexe
-    const existing = await db.$queryRaw<{ status: string }[]>`
-      SELECT status FROM public.bandeja_pedidos WHERE chave_externa = ${p.chave}
-    `.catch((e: unknown) => (isMissingTable(e) ? [] as { status: string }[] : Promise.reject(e)));
-    const cur = existing[0];
-    if (cur && (cur.status === "CONFIRMADO" || cur.status === "REJEITADO")) {
-      enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} já ${cur.status === "CONFIRMADO" ? "confirmada" : "recusada"} lá — nada alterado` });
-      continue;
+  // v0.49 — a corrida de envio é UMA transação: antes cada fornecedor gravava
+  // por conta própria (SELECT + INSERT/UPDATE + varredura SUPERADO + varredura
+  // de fantasmas) — queda no meio deixava a bandeja pela metade (uns
+  // enviados, outros não, fantasma pendente). Os INSERTs têm ON CONFLICT e o
+  // envio é idempotente: re-enviar refaz o estado — agora de forma atômica.
+  await db.$transaction(async (tx) => {
+    for (const p of pendentes) {
+      // essa versão já virou pedido lá? então esta corrida é re-envio velho — não mexe
+      const existing = await tx.$queryRaw<{ status: string }[]>`
+        SELECT status FROM public.bandeja_pedidos WHERE chave_externa = ${p.chave}
+      `.catch((e: unknown) => (isMissingTable(e) ? [] as { status: string }[] : Promise.reject(e)));
+      const cur = existing[0];
+      if (cur && (cur.status === "CONFIRMADO" || cur.status === "REJEITADO")) {
+        enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} já ${cur.status === "CONFIRMADO" ? "confirmada" : "recusada"} lá — nada alterado` });
+        continue;
+      }
+      if (cur && cur.status === "PENDENTE") {
+        await tx.$executeRaw`
+          UPDATE public.bandeja_pedidos
+          SET supplier_name = ${p.supplierName}, week_label = ${label}, semana_referencia = ${label},
+              delivery_date = ${delivery ? delivery.toISOString().slice(0, 10) : null}::date,
+              items = ${JSON.stringify(p.payload)}::jsonb, estimated_total = ${p.total},
+              updated_at = now()
+          WHERE chave_externa = ${p.chave} AND status = 'PENDENTE'
+        `;
+      } else {
+        await tx.$executeRaw`
+          INSERT INTO public.bandeja_pedidos
+            (chave_externa, week_id, supplier_id, supplier_name, week_label, semana_referencia,
+             delivery_date, version, items, estimated_total, status)
+          VALUES (${p.chave}, ${weekId}, ${p.supplierId}, ${p.supplierName}, ${label}, ${label},
+                  ${delivery ? delivery.toISOString().slice(0, 10) : null}::date,
+                  ${p.version}, ${JSON.stringify(p.payload)}::jsonb, ${p.total}, 'PENDENTE')
+          ON CONFLICT (chave_externa) DO UPDATE SET
+            supplier_name = EXCLUDED.supplier_name, week_label = EXCLUDED.week_label,
+            semana_referencia = EXCLUDED.semana_referencia, delivery_date = EXCLUDED.delivery_date,
+            items = EXCLUDED.items, estimated_total = EXCLUDED.estimated_total,
+            status = 'PENDENTE', updated_at = now()
+          WHERE public.bandeja_pedidos.status IN ('PENDENTE', 'SUPERADO')
+        `;
+      }
+      // versões antigas pendentes do mesmo fornecedor/semana saem de cena (a
+      // bandeja mostra a atual; confirmadas ficam como histórico)
+      await tx.$executeRaw`
+        UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
+        WHERE week_id = ${weekId} AND supplier_id = ${p.supplierId}
+          AND status = 'PENDENTE' AND chave_externa <> ${p.chave}
+      `;
+      enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} na bandeja${cur?.status === "SUPERADO" ? " (reativada)" : ""}` });
     }
-    if (cur && cur.status === "PENDENTE") {
-      await db.$executeRaw`
-        UPDATE public.bandeja_pedidos
-        SET supplier_name = ${p.supplierName}, week_label = ${label}, semana_referencia = ${label},
-            delivery_date = ${delivery ? delivery.toISOString().slice(0, 10) : null}::date,
-            items = ${JSON.stringify(p.payload)}::jsonb, estimated_total = ${p.total},
-            updated_at = now()
-        WHERE chave_externa = ${p.chave} AND status = 'PENDENTE'
+
+    // v0.42 — fornecedor que SAIU da redistribuição não pode ficar com pedido
+    // fantasma PENDENTE na bandeja: a v0.29 apaga o pedido dele aqui, mas a
+    // linha antiga continuava lá esperando confirmação (e o auxiliar podia
+    // confirmar um pedido que não existe mais). PENDENTE de fornecedor fora do
+    // plano atual vira SUPERADO — confirmadas ficam como histórico.
+    const keep = pendentes.map((p) => p.supplierId);
+    if (keep.length > 0) {
+      await tx.$executeRaw`
+        UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
+        WHERE week_id = ${weekId} AND status = 'PENDENTE'
+          AND supplier_id NOT IN (${Prisma.join(keep)})
       `;
     } else {
-      await db.$executeRaw`
-        INSERT INTO public.bandeja_pedidos
-          (chave_externa, week_id, supplier_id, supplier_name, week_label, semana_referencia,
-           delivery_date, version, items, estimated_total, status)
-        VALUES (${p.chave}, ${weekId}, ${p.supplierId}, ${p.supplierName}, ${label}, ${label},
-                ${delivery ? delivery.toISOString().slice(0, 10) : null}::date,
-                ${p.version}, ${JSON.stringify(p.payload)}::jsonb, ${p.total}, 'PENDENTE')
-        ON CONFLICT (chave_externa) DO UPDATE SET
-          supplier_name = EXCLUDED.supplier_name, week_label = EXCLUDED.week_label,
-          semana_referencia = EXCLUDED.semana_referencia, delivery_date = EXCLUDED.delivery_date,
-          items = EXCLUDED.items, estimated_total = EXCLUDED.estimated_total,
-          status = 'PENDENTE', updated_at = now()
-        WHERE public.bandeja_pedidos.status IN ('PENDENTE', 'SUPERADO')
+      await tx.$executeRaw`
+        UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
+        WHERE week_id = ${weekId} AND status = 'PENDENTE'
       `;
     }
-    // versões antigas pendentes do mesmo fornecedor/semana saem de cena (a
-    // bandeja mostra a atual; confirmadas ficam como histórico)
-    await db.$executeRaw`
-      UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
-      WHERE week_id = ${weekId} AND supplier_id = ${p.supplierId}
-        AND status = 'PENDENTE' AND chave_externa <> ${p.chave}
-    `;
-    enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} na bandeja${cur?.status === "SUPERADO" ? " (reativada)" : ""}` });
-  }
-
-  // v0.42 — fornecedor que SAIU da redistribuição não pode ficar com pedido
-  // fantasma PENDENTE na bandeja: a v0.29 apaga o pedido dele aqui, mas a
-  // linha antiga continuava lá esperando confirmação (e o auxiliar podia
-  // confirmar um pedido que não existe mais). PENDENTE de fornecedor fora do
-  // plano atual vira SUPERADO — confirmadas ficam como histórico.
-  const keep = pendentes.map((p) => p.supplierId);
-  if (keep.length > 0) {
-    await db.$executeRaw`
-      UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
-      WHERE week_id = ${weekId} AND status = 'PENDENTE'
-        AND supplier_id NOT IN (${Prisma.join(keep)})
-    `;
-  } else {
-    await db.$executeRaw`
-      UPDATE public.bandeja_pedidos SET status = 'SUPERADO', updated_at = now()
-      WHERE week_id = ${weekId} AND status = 'PENDENTE'
-    `;
-  }
+  }, { timeout: 30000, maxWait: 15000 });
 
   await sign({
     userId: me.id, userName: me.name, action: "SEND_BANDEJA", entity: "bandeja",

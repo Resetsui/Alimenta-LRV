@@ -3,7 +3,7 @@ import type { Week } from "@prisma/client";
 import { db, lockWeek } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
-import { fmtBR, pipelineDefaults, mondaysOf, semesterOf } from "@/lib/calendar";
+import { fmtBR, pipelineDefaults, mondaysOf, semesterOf, CLOSE_HOUR_UTC } from "@/lib/calendar";
 import { reserveWeek, releaseWeekReservations } from "@/lib/estoque";
 import { closeCheck } from "@/lib/fechamento";
 
@@ -48,6 +48,17 @@ export async function GET(req: Request) {
   });
 }
 
+// v0.49 — datas recebidas como dia puro ("yyyy-mm-dd", o formato do diálogo):
+// new Date("yyyy-mm-dd") nasce MEIA-NOITE UTC — para o closeDue isso quebrava
+// a convenção v0.19 (19h UTC = 15h Cuiabá): semana editada "fechava" 19h mais
+// cedo. closeDue puro nasce 19h UTC; as demais datas seguem meia-noite UTC.
+const parseDayDate = (v: string, hourUTC?: number): Date => {
+  if (hourUTC !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())) {
+    return new Date(`${v.trim()}T${String(hourUTC).padStart(2, "0")}:00:00.000Z`);
+  }
+  return new Date(v);
+};
+
 export async function PATCH(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
@@ -61,13 +72,23 @@ export async function PATCH(req: Request) {
   const week = await db.week.findUnique({ where: { id: body.id } });
   if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
 
+  // v0.49 — a semana não sai do ano dela: empurrar a startDate para janeiro
+  // virava semestre/mês recalculados num Week ainda preso ao Year antigo —
+  // a semana sumia das listagens do ano e os totais por ano divergiam.
+  if (body.startDate && new Date(body.startDate).getUTCFullYear() !== week.startDate.getUTCFullYear()) {
+    return NextResponse.json(
+      { error: `A semana não pode sair do ano dela (${week.startDate.getUTCFullYear()}) — prepare o novo ano no calendário e monte as semanas lá.` },
+      { status: 400 },
+    );
+  }
+
   const data: Record<string, unknown> = {};
   if (body.startDate) {
     const sd = new Date(body.startDate);
     const def = pipelineDefaults(sd);
     data.startDate = sd;
     data.endDate = def.endDate;
-    data.closeDue = body.closeDue ? new Date(body.closeDue) : def.closeDue;
+    data.closeDue = body.closeDue ? parseDayDate(body.closeDue, CLOSE_HOUR_UTC) : def.closeDue;
     data.dispatchFrom = body.dispatchFrom ? new Date(body.dispatchFrom) : def.dispatchFrom;
     data.dispatchTo = body.dispatchTo ? new Date(body.dispatchTo) : def.dispatchTo;
     data.deliveryDate = body.deliveryDate ? new Date(body.deliveryDate) : def.deliveryDate;
@@ -76,7 +97,7 @@ export async function PATCH(req: Request) {
   } else {
     for (const k of ["closeDue", "dispatchFrom", "dispatchTo", "deliveryDate"] as const) {
       const v = (body as unknown as Record<string, string | undefined>)[k];
-      if (v) data[k] = new Date(v);
+      if (v) data[k] = k === "closeDue" ? parseDayDate(v, CLOSE_HOUR_UTC) : new Date(v);
     }
   }
   if (body.note !== undefined) data.note = body.note;
@@ -120,6 +141,10 @@ export async function PATCH(req: Request) {
         WHERE "yearId" = ${week.yearId}
           AND "startDate" > ${week.startDate}
           AND "id" <> ${week.id}
+          -- v0.49 — semana ENVIADA tem data histórica (a entrega aconteceu):
+          -- o deslocamento não reescreve o passado. FECHADA/ABERTA seguintes
+          -- andam junto (operação ainda por vir).
+          AND "status" <> 'ENVIADA'
       `;
       return { updated: u, moved: n };
     }, { timeout: 30000, maxWait: 15000 });
@@ -181,7 +206,16 @@ export async function POST(req: Request) {
     // (ou a 2ª aba aberta) não reserva nada e recebe "não está aberta".
     // Antes: reserva item a item SEM transação — clique duplo podia reservar
     // 2×, e uma queda no meio deixava a reserva pela metade.
+    // v0.49 — a checagem que TRAVA re-roda DENTRO da transação, depois da
+    // trava advisory: checar só fora era TOCTOU — uma conferência podia
+    // nascer entre o clique e o close. O aviso vermelho (déficit) segue da
+    // pré-checagem, contornável pelo acknowledge como sempre.
     const r = await db.$transaction(async (tx) => {
+      await lockWeek(tx, week.id);
+      const recheck = await closeCheck(week.id, tx);
+      if (recheck.escolasNaoConferidas.length > 0) {
+        return { blocked: true as const, check: recheck };
+      }
       const lock = await tx.week.updateMany({
         where: { id: week.id, status: "ABERTA" },
         // v0.46 — closedBy grava o ID (o nome é resolvido na leitura): mesma
@@ -191,8 +225,16 @@ export async function POST(req: Request) {
       });
       if (lock.count === 0) return { already: true as const, n: 0 };
       const n = await reserveWeek(tx, week.id, me.id);
-      return { already: false as const, n };
+      return {
+        already: false as const, n,
+        warnings: recheck.warnings, deficits: recheck.deficits.length,
+        semLicitacao: recheck.semLicitacao.length, semLancamento: recheck.escolasSemLancamento.length,
+      };
     }, { timeout: 60000, maxWait: 15000 });
+    if ("blocked" in r) {
+      // 200 com o shape de sempre: a tela reabre a checagem com o estado novo
+      return NextResponse.json({ requiresAck: true, blocked: true, check: r.check });
+    }
     if (r.already) {
       return NextResponse.json({ error: "Semana não está aberta" }, { status: 409 });
     }
@@ -200,11 +242,11 @@ export async function POST(req: Request) {
       userId: me.id, userName: me.name, action: "FECHAR", entity: "semana", entityId: week.id,
       detail: {
         reservas: r.n, label: `Semana ${fmtBR(week.startDate)}`,
-        deficits: check.deficits.length, semLicitacao: check.semLicitacao.length,
-        escolasSemLancamento: check.escolasSemLancamento.length,
+        deficits: r.deficits, semLicitacao: r.semLicitacao,
+        escolasSemLancamento: r.semLancamento,
       },
     });
-    return NextResponse.json({ ok: true, reservas: r.n, warnings: check.warnings });
+    return NextResponse.json({ ok: true, reservas: r.n, warnings: r.warnings });
   }
 
   if (body.action === "reopen" && body.weekId) {

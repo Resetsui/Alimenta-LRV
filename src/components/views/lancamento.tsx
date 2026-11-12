@@ -125,6 +125,11 @@ export function LancamentoView() {
     return raw !== undefined ? parseQty(raw) : qty[`${schoolId}:${productId}`] ?? 0;
   };
   const [savedFlash, setSavedFlash] = useState<Record<string, boolean>>({});
+  // v0.49 — auto-save falhado não é mais silencioso: guarda cada célula que
+  // não gravou (chave "schoolId:productId" → valor digitado) num badge
+  // persistente com retry — o rascunho local continuava na tela parecendo
+  // salvo, e só um toast fugaz avisava da perda.
+  const [failedSaves, setFailedSaves] = useState<Record<string, { value: number }>>({});
   const [closeOpen, setCloseOpen] = useState(false);
   // v0.42 — pedido extra direto do Lançamento (fornecedor = perecível com
   // destino CD/unidades · estocável = reposição do CD): o MESMO diálogo do
@@ -265,6 +270,7 @@ export function LancamentoView() {
           setSelectorOpen(selIds.length === 0);
         }
         setDrafts({}); // rascunhos eram da semana anterior — nenhum sobrevive
+        setFailedSaves({}); // v0.49 — idem: falhas de auto-save não atravessam semana
         setData(r);
         setQty(buildQty(r, selIds));
       } catch (e) { toast.error((e as Error).message); }
@@ -379,8 +385,9 @@ export function LancamentoView() {
   // salvar um item (auto-save ao sair do campo)
   const saveItem = useCallback(async (schoolId: string, productId: string, value: number) => {
     if (!activeWeekId) return;
+    const key = `${schoolId}:${productId}`;
     const prev = cellOf(schoolId, productId);
-    if (value === prev) return;
+    if (value === prev) { setFailedSaves((f) => { if (!(key in f)) return f; const rest = { ...f }; delete rest[key]; return rest; }); return; }
     savingRef.current++;
     try {
       await api("/api/entries", {
@@ -401,23 +408,35 @@ export function LancamentoView() {
           const row = { ...(cells[schoolId] ?? {}) };
           if (value > 0) row[productId] = value; else delete row[productId];
           cells[schoolId] = row;
-          // editar a 1ª digitação invalida a conferência daquele item
-          const cells2 = { ...d.cells2 };
-          const row2 = { ...(cells2[schoolId] ?? {}) };
-          delete row2[productId];
-          cells2[schoolId] = row2;
-          return { ...d, cells, cells2 };
+        // editar a 1ª digitação invalida a conferência daquele item
+        const cells2 = { ...d.cells2 };
+        const row2 = { ...(cells2[schoolId] ?? {}) };
+        delete row2[productId];
+        cells2[schoolId] = row2;
+        return { ...d, cells, cells2 };
         });
-        const key = `${schoolId}:${productId}`;
         setSavedFlash((f) => ({ ...f, [key]: true }));
+        setFailedSaves((f) => { if (!(key in f)) return f; const rest = { ...f }; delete rest[key]; return rest; });
         setTimeout(() => setSavedFlash((f) => ({ ...f, [key]: false })), 900);
       }
     } catch (e) {
+      // v0.49 — além do toast, a falha fica VISÍVEL no badge até resolver
+      setFailedSaves((f) => ({ ...f, [key]: { value } }));
       toast.error((e as Error).message);
     } finally {
       savingRef.current--;
     }
   }, [activeWeekId, data]);
+
+  // v0.49 — reenvia todas as células que falharam (botão do badge). O valor
+  // reenviado é o que o usuário DIGITOU (não o do servidor).
+  const retryFailedSaves = async () => {
+    const pending = Object.entries(failedSaves);
+    for (const [key, { value }] of pending) {
+      const [schoolId, productId] = key.split(":");
+      await saveItem(schoolId, productId, value);
+    }
+  };
 
   // navegação tipo planilha: Enter/setas ↓↑ = produto | ←→ = escola
   const handleKey = (pIdx: number, sIdx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -718,6 +737,16 @@ export function LancamentoView() {
           ) : (
             <Card className="flex-1 min-h-0 flex flex-col">
               <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
+                {/* v0.49 — falha de auto-save visível até resolver */}
+                {Object.keys(failedSaves).length > 0 && (
+                  <div className="flex items-center gap-2 px-3 py-2 border-b bg-amber-500/10 text-sm">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span className="flex-1 text-amber-700 dark:text-amber-400">
+                      {Object.keys(failedSaves).length} célula{Object.keys(failedSaves).length > 1 ? "s" : ""} NÃO salva{Object.keys(failedSaves).length > 1 ? "s" : ""} — o que você digitou pode se perder ao recarregar.
+                    </span>
+                    <Button size="sm" variant="outline" onClick={() => void retryFailedSaves()}>Tentar de novo</Button>
+                  </div>
+                )}
                 <div className="flex-1 min-h-0 overflow-auto thin-scroll">
                   <table
                     className="text-sm tabular-nums"

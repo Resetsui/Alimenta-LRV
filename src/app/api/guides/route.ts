@@ -127,6 +127,31 @@ export async function POST(req: Request) {
     const school = await db.school.findUnique({ where: { id: body.schoolId } });
     if (!school) return NextResponse.json({ error: "Escola inexistente" }, { status: 404 });
 
+    // v0.49 — validação ANTES de gravar: itens inválidos (produto
+    // desconhecido, não-estocável, quantidade ≤ 0) não passam mais em
+    // silêncio — voltam nomeados no 422 (a auditoria contava o que foi
+    // ENVIADO, não o que foi APLICADO). E guia suplementar CONFIRMADA não
+    // nasce mais VAZIA: "nenhum item válido" criava a guia com confirmedAt
+    // gravado e NADA dentro — documento fantasma para sempre.
+    const valid: { it: (typeof body.items)[number]; p: (typeof products)[number] }[] = [];
+    const invalid: string[] = [];
+    for (const it of body.items) {
+      const p = products.find((x) => x.id === it.productId);
+      if (!p) { invalid.push(`produto desconhecido (${it.productId})`); continue; }
+      if (!p.isStockable) { invalid.push(`${p.name} (não é estocável)`); continue; }
+      if (!(it.quantity > 0)) { invalid.push(`${p.name} (quantidade ≤ 0)`); continue; }
+      valid.push({ it, p });
+    }
+    if (invalid.length > 0) {
+      return NextResponse.json(
+        { error: `Itens inválidos — nada gravado: ${invalid.join("; ")}` },
+        { status: 422 },
+      );
+    }
+    if (valid.length === 0) {
+      return NextResponse.json({ error: "Nenhum item válido — guia suplementar não nasce vazia" }, { status: 422 });
+    }
+
     // v0.16 — guia + itens + baixa do estoque numa transação única (antes:
     // 1 create por item sem transação — uma queda no meio deixava a guia
     // gravada sem baixa, ou baixa sem guia)
@@ -148,29 +173,24 @@ export async function POST(req: Request) {
           confirmedAt: new Date(), confirmedBy: me.id,
         },
       });
-      const valid = body.items!
-        .map((it) => ({ it, p: products.find((x) => x.id === it.productId) }))
-        .filter((v) => v.p?.isStockable && v.it.quantity > 0);
-      if (valid.length > 0) {
-        await tx.dispatchGuideItem.createMany({
-          data: valid.map((v) => ({ guideId: guide.id, productId: v.it.productId, quantity: v.it.quantity, unit: v.p!.unit })),
-        });
-        await tx.stockMovement.createMany({
-          data: valid.map((v) => ({
-            productId: v.it.productId, type: "DESPACHO" as const, quantity: v.it.quantity,
-            weekId: body.weekId!, schoolId: body.schoolId!, createdBy: me.id,
-            note: `Suplemento: ${body.reason}`,
-          })),
-        });
-      }
+      await tx.dispatchGuideItem.createMany({
+        data: valid.map((v) => ({ guideId: guide.id, productId: v.it.productId, quantity: v.it.quantity, unit: v.p!.unit })),
+      });
+      await tx.stockMovement.createMany({
+        data: valid.map((v) => ({
+          productId: v.it.productId, type: "DESPACHO" as const, quantity: v.it.quantity,
+          weekId: body.weekId!, schoolId: body.schoolId!, createdBy: me.id,
+          note: `Suplemento: ${body.reason}`,
+        })),
+      });
       return guide.id;
     }, { timeout: 30000, maxWait: 15000 });
     await sign({
       userId: me.id, userName: me.name, action: "SUPLEMENTO", entity: "guia", entityId: guideId,
       reason: body.reason,
-      detail: { escola: school.name, itens: body.items.length, semana: fmtBR(week.startDate) },
+      detail: { escola: school.name, itens: valid.length, semana: fmtBR(week.startDate) },
     });
-    return NextResponse.json({ ok: true, guideId });
+    return NextResponse.json({ ok: true, guideId, applied: valid.length });
   }
 
   return NextResponse.json({ error: "Ação desconhecida" }, { status: 400 });

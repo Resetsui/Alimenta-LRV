@@ -343,11 +343,13 @@ export function ImpressosView() {
     if (supReason.trim().length < 3) return toast.error("Descreva o motivo (mínimo 3 letras)");
     setBusy("sup");
     try {
-      await api("/api/guides", {
+      const r = await api<{ ok: boolean; guideId: string; applied: number }>("/api/guides", {
         method: "POST",
         body: JSON.stringify({ action: "supplement", weekId: supWeekId, schoolId: supSchool, items, reason: supReason.trim() }),
       });
-      toast.success("Guia suplementar gerada — baixa direto do estoque");
+      // v0.49 — o servidor recusa item inválido e conta o APLICADO: o toast
+      // não mente mais ("enviado" ≠ "aplicado")
+      toast.success(`${r.applied} item${r.applied > 1 ? "s" : ""} aplicado${r.applied > 1 ? "s" : ""} — guia suplementar gerada, baixa direto do estoque`);
       setSupOpen(false);
       setSupItems({});
       setSupDrafts({});
@@ -497,9 +499,14 @@ export function ImpressosView() {
                               <span className="block text-[10px] leading-[1.2] text-center line-clamp-3">{c.school}</span>
                             </th>
                           ))}
-                          <th className="px-3 py-1.5 text-right bg-muted sticky right-0 z-20 border-l min-w-[64px]">TOTAL</th>
+                            {/* v0.49 — as 3 colunas fixas à direita com offsets
+                                reais: todas em right-0 EMPILHAVAM na mesma
+                                borda ao rolar horizontal (TOTAL 160px,
+                                vl. unit. 88px, valor 0 — a largura da
+                                vizinha + a sua) */}
+                            <th className="px-3 py-1.5 text-right bg-muted sticky right-[160px] z-20 border-l min-w-[64px]">TOTAL</th>
                           {/* v0.20 — preço/valor DESTE fornecedor por item em tela */}
-                          <th className="px-2 py-1.5 text-right bg-muted sticky right-0 z-20 border-l min-w-[72px]">vl. unit.</th>
+                          <th className="px-2 py-1.5 text-right bg-muted sticky right-[88px] z-20 border-l min-w-[72px]">vl. unit.</th>
                           <th className="px-2 py-1.5 text-right bg-muted sticky right-0 z-20 border-l min-w-[88px]">valor</th>
                         </tr>
                       </thead>
@@ -512,8 +519,8 @@ export function ImpressosView() {
                               const q = qtyOf(r, c.schoolId);
                               return <td key={c.schoolId} className="px-2 py-1 border-r text-right">{q > 0 ? fmtQty(q) : "·"}</td>;
                             })}
-                            <td className="px-3 py-1 text-right font-bold sticky right-0 z-10 bg-card border-l">{fmtQty(r.total)}</td>
-                            <td className="px-2 py-1 text-right sticky right-0 z-10 bg-card border-l text-muted-foreground">{r.price > 0 ? fmtMoney(r.price) : "—"}</td>
+                            <td className="px-3 py-1 text-right font-bold sticky right-[160px] z-10 bg-card border-l">{fmtQty(r.total)}</td>
+                            <td className="px-2 py-1 text-right sticky right-[88px] z-10 bg-card border-l text-muted-foreground">{r.price > 0 ? fmtMoney(r.price) : "—"}</td>
                             <td className="px-2 py-1 text-right sticky right-0 z-10 bg-card border-l font-semibold">{r.value > 0 ? fmtMoney(r.value) : "—"}</td>
                           </tr>
                         ))}
@@ -526,7 +533,7 @@ export function ImpressosView() {
                               {fmtQty(o.rows.reduce((s, r) => s + qtyOf(r, c.schoolId), 0))}
                             </td>
                           ))}
-                          <td className="px-3 py-1 text-right sticky right-0 bg-muted/70 border-l">
+                          <td className="px-3 py-1 text-right sticky right-[160px] bg-muted/70 border-l">
                             {fmtQty(o.rows.reduce((s, r) => s + r.total, 0))}
                           </td>
                           <td className="px-2 py-1 text-right sticky right-0 bg-muted/70 border-l text-[10px] uppercase tracking-wide" colSpan={2}>
@@ -656,15 +663,11 @@ export function ImpressosView() {
               <Select value={supSchool} onValueChange={setSupSchool}>
                 <SelectTrigger className="h-10"><SelectValue placeholder="Escolher escola" /></SelectTrigger>
                 <SelectContent>
-                  {/* v0.43 — 1 opção por ESCOLA: guias suplementares fazem a
-                      mesma escola aparecer 2+ vezes no Select (value repetido
-                      quebra o Radix). Vale a guia mais recente de cada uma. */}
-                  {[...new Map(guides.guides.map((g) => [g.schoolId, g])).values()].map((g) => (
-                    <SelectItem key={g.schoolId} value={g.schoolId}>{g.school}</SelectItem>
-                  ))}
-                  {guides.guides.length === 0 && (
-                    orders.schools.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)
-                  )}
+                  {/* v0.49 — TODAS as escolas da semana: a v0.43 listava só as
+                      que JÁ tinham guia (fallback raro) — escola ainda sem
+                      guia não conseguia receber extra, exatamente o caso do
+                      suplemento. Mesma ordem da lista de escolas do pedido. */}
+                  {orders.schools.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>

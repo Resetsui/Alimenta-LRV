@@ -36,8 +36,11 @@ export function plainPrice(x: { price: unknown; price2?: unknown }): PriceLike {
 
 // preço licitado no semestre (2º sem sem price2 cai no 1º — cadastro antigo
 // só tinha um preço; idem para o preço de referência do produto)
+// v0.49 — price2 = 0 é "não tem" (`??` tratava 0 como válido: item licitado
+// salvado com 0 no 2º sem SUMIA da média (o filtro >0 cortava depois) e o
+// fallback do cadastro virava R$ 0). Idem price no 1º sem.
 export function licitPrice(l: PriceLike, semester: number): number {
-  return semester === 2 ? (l.price2 ?? l.price) : l.price;
+  return semester === 2 ? (l.price2 || l.price) : (l.price || l.price2 || 0);
 }
 
 // média das licitações ativas (>0) no semestre; sem licitação com preço →

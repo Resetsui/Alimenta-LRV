@@ -61,11 +61,17 @@ export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
   // punhado de chaves — a tela de distribuição abria mais devagar a cada
   // semana de histórico.
   const week = await db.week.findUnique({ where: { id: weekId } });
-  const pastFits = week
+  // v0.49 — o rodízio não zera na virada do ano: o histórico agora cobre os
+  // últimos ~400 dias e NÃO o yearId da semana — em janeiro, o "último
+  // fornecedor" de dezembro do ano anterior tinha sumido do filtro e o
+  // encaixe voltava a repetir fornecedor. Janela limitada preserva a
+  // performance da v0.44 (só os produtos desta semana, poucas linhas).
+  const rotFrom = week ? new Date(week.startDate.getTime() - 400 * 86400000) : null;
+  const pastFits = week && rotFrom
     ? await db.fit.findMany({
         where: {
           productId: { in: productIds },
-          week: { yearId: week.yearId, startDate: { lt: week.startDate } },
+          week: { startDate: { lt: week.startDate, gte: rotFrom } },
         },
         include: { week: true },
       })

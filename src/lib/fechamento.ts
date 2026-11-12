@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { stockLayers } from "./estoque";
+import type { Prisma } from "@prisma/client";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LRV Alimenta — Checagem de fechamento (v0.2 · v0.6.1)
@@ -37,8 +38,14 @@ export interface CloseCheck {
   warnings: number; // déficits + sem licitação (o que merece ⚠ vermelho)
 }
 
-export async function closeCheck(weekId: string): Promise<CloseCheck> {
-  const entries = await db.weekEntry.findMany({
+export async function closeCheck(
+  weekId: string,
+  // v0.49 — client opcional: o fechamento re-roda a checagem DENTRO da
+  // transação (depois da trava advisory) — checar fora era TOCTOU: uma 2ª
+  // digitação podia nascer entre o clique e o close.
+  client: Prisma.TransactionClient = db,
+): Promise<CloseCheck> {
+  const entries = await client.weekEntry.findMany({
     where: { weekId },
     include: { product: { select: { id: true, name: true, unit: true, isStockable: true } } },
   });
@@ -55,7 +62,7 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
 
   // estocáveis: saldo = disponível do CD (físico − comprometido)
   const stockableIds = [...byProduct.entries()].filter(([, p]) => p.isStockable).map(([id]) => id);
-  const layers = await stockLayers(stockableIds);
+  const layers = await stockLayers(stockableIds, client);
 
   // fornecedor-direto: saldo = soma dos saldos empenhados das licitações ativas
   // v0.6.1 — licitHas distingue "sem fornecedor licitado" (não gera pedido) de
@@ -115,8 +122,15 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
   // do fechamento e o painel dizia "0 escolas sem lançar" sem ninguém ter
   // digitado a 1ª (as pendências do painel e o fechamento discordavam).
   const schoolsWithEntries = new Set(entries.filter((e) => e.quantity > 0).map((e) => e.schoolId));
-  const allSchools = await db.school.findMany({ where: { active: true }, select: { id: true, name: true } });
-  const escolasSemLancamento = allSchools
+  const allSchools = await client.school.findMany({
+    where: { active: true },
+    select: { id: true, name: true, isProduction: true },
+  });
+  // v0.49 — padaria/produção (isProduction) não lança: saía TODA semana na
+  // pendência "escolas sem lançamento" e dessensibilizava o aviso de verdade.
+  // A base de "quem deve lançar" passa a ser a escola de alimentação mesmo.
+  const launchable = allSchools.filter((s) => !s.isProduction);
+  const escolasSemLancamento = launchable
     .filter((s) => !schoolsWithEntries.has(s.id))
     .map((s) => ({ schoolId: s.id, name: s.name }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -148,7 +162,7 @@ export async function closeCheck(weekId: string): Promise<CloseCheck> {
     semLicitacao,
     escolasSemLancamento,
     escolasNaoConferidas,
-    escolasComLancamento: schoolsWithEntries.size,
+    escolasComLancamento: launchable.filter((s) => schoolsWithEntries.has(s.id)).length,
     itens: entries.length,
     warnings: deficits.length + semLicitacao.length,
   };

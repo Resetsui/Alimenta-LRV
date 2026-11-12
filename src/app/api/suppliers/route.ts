@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
@@ -92,8 +93,18 @@ export async function PATCH(req: Request) {
       // update escrevia os 6 campos sempre: um ajuste que não tocou no saldo
       // ainda regravava o saldo DA TELA por cima de um sync rodado depois de
       // o diálogo ter aberto. A tela agora manda só o diff.
-      const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-      const data: Record<string, unknown> = {};
+      // v0.49 — num() entende vírgula: string "12,5" virava 0 (o parseFloat
+      // puro corta no separador) e o saldo zerava sem aviso — trava dura da
+      // distribuição. E o data leva o tipo real do Prisma (fim do `as never`).
+      const num = (v: unknown): number => {
+        if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+        if (typeof v === "string") {
+          const n = parseFloat(v.trim().replace(",", "."));
+          return Number.isFinite(n) ? n : 0;
+        }
+        return 0;
+      };
+      const data: Prisma.LicitationUncheckedUpdateInput = {};
       if ("balance" in li) data.balance = num(li.balance);
       if ("capacity" in li) data.capacity = li.capacity == null ? null : num(li.capacity);
       if ("price" in li) data.price = num(li.price);
@@ -101,7 +112,7 @@ export async function PATCH(req: Request) {
       if ("licitName" in li) data.licitName = li.licitName == null ? null : String(li.licitName);
       if ("active" in li) data.active = li.active === true;
       if (Object.keys(data).length > 0) {
-        await db.licitation.update({ where: { id: li.id as string }, data: data as never });
+        await db.licitation.update({ where: { id: li.id as string }, data });
         await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "item licitado", entityId: li.id as string, detail: data });
       }
       return NextResponse.json({ ok: true });
