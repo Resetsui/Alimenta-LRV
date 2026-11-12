@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.42
+# LRV Alimenta · v0.43
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,79 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.43 (patch — no Codespace, ~2 min + deploy)
+
+> **Uma leva de correções de bugs — 12 no total**, da auditoria linha a linha:
+> três corridas de dados (relatórios/impressos trazendo resposta de período
+> velho, pedido extra simultâneo, lançamento atravessando o fechamento da
+> semana), o rodapé do XLSX desalinhado, o botão "Imprimir rota —" levando o
+> lote inteiro, e uma penca de arestas de tela (switch da escola, login
+> travado, célula de divergência apagada, convite de relançamento que vazava
+> entre semanas, contrato nº velho na tela, ajuste fino de licitação pisado
+> pelo sync de saldos).
+
+**O que mudou, em resumo:**
+
+- **Rodapé do XLSX alinhado** (Relatórios): faltava a célula da coluna TOTAL
+  antes dos semestres na aba "Por produto" — o R$ geral caía na coluna
+  "1º sem" e tudo andava uma casa à esquerda. Mesma correção na aba
+  "Produto × escola".
+- **Sem resposta velha na tela** (Relatórios e Impressos): trocar o
+  período/semana com a resposta anterior em voo fazia o dado VELHO
+  sobrescrever o novo (o mesmo `seqRef` que o Dashboard já usava, agora nas
+  duas views).
+- **Pedido extra simultâneo não dá mais 500**: a versão era lida FORA da
+  transação — dois extras do mesmo fornecedor na mesma semana liam o mesmo
+  máximo e o unique do schema devolvia erro cru. Agora a versão é lida
+  dentro da transação, com retry: quem perde a corrida relê o máximo e
+  tenta a versão seguinte.
+- **Lançamento não atravessa mais o fechamento** (TOCTOU): o status
+  "ABERTA" era conferido fora da escrita — um lançamento em voo no instante
+  do fechamento entrava numa semana FECHADA. Agora toda escrita da 1ª e da
+  2ª digitação (e da resolução de divergências) trava a linha da semana e
+  reconfirma o status DENTRO da transação: ou o lançamento entra antes do
+  fechamento, ou recebe 409 limpo.
+- **Guia suplementar sem número repetido**: dois suplementos simultâneos
+  liam o mesmo `max+1` e geravam o mesmo número — agora a transação trava a
+  linha da semana antes de calcular. E o Select de escola do suplemento não
+  quebra mais quando a mesma escola tem 2+ guias (item duplicado no Radix).
+- **"Imprimir rota —" imprime SÓ as guias sem rota** (antes imprimia o lote
+  completo — o motorista levava folha a mais na pasta).
+- **Switch "ativo" da escola**: liga/desliga direto, sem abrir o diálogo de
+  edição; erro do PATCH aparece no toast e o switch volta ao valor real.
+- **Login nunca mais trava em "Entrando…"**: `signIn` que rejeita (rede
+  fora, servidor arrebentado) agora solta o loading no `finally`.
+- **Conferência sem ⚠ fantasma**: item digitado só na 2ª digitação (1ª
+  zerada) contava como divergência no cabeçalho da escola mas NENHUMA célula
+  acendia — a célula agora usa a mesma regra do ⚠.
+- **Convite de relançamento por semana**: a memória de "já convidei esta
+  escola" zera ao trocar de semana (antes vivia para sempre — escola
+  convidada numa semana nunca era convidada nas seguintes).
+- **Contrato nº do fornecedor sempre fresco**: campo inline não-controlado
+  não reagia à edição pelo diálogo — remonta quando o valor muda.
+- **Ajuste fino de licitação a salvo do sync**: o diálogo manda SÓ o que
+  mudou (antes regravava os 6 campos com os valores da tela, pisando um
+  sync que rodasse com o diálogo aberto), o PATCH grava só os campos do
+  corpo — e o sync, ao atualizar um item que foi editado DURANTE a corrida
+  dele, mantém o preço/nome de quem editou e refresca só os saldos.
+
+1. Faça upload do `lrv-alimenta-patch-v0.43.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.43.zip
+   ```
+2. **SEM passo de banco nesta versão** (o schema não mudou — nada a rodar).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.43: 12 correções (XLSX, corridas de dados, extra simultâneo, fechamento TOCTOU, guia suplementar, rota —, switch escola, login, célula de divergência, convite, contrato nº, ajuste fino × sync)" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+4. Conferência rápida: **Relatórios › exportar XLSX** — o rodapé "CUSTO
+   ESTIMADO (R$)" casa coluna a coluna com o cabeçalho; **Impressos ›
+   guias** — "Imprimir rota —" só leva as guias sem rota.
 
 ---
 

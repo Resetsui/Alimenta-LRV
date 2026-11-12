@@ -121,6 +121,12 @@ export async function POST(req: Request) {
     // 1 create por item sem transação — uma queda no meio deixava a guia
     // gravada sem baixa, ou baixa sem guia)
     const guideId = await db.$transaction(async (tx) => {
+      // v0.43 — trava a linha da semana ANTES de calcular o número: dois
+      // suplementos simultâneos liam o mesmo max+1 e geravam número IGUAL
+      // (o schema não tem unique em semana+nº p/ segurar). O UPDATE pega o
+      // lock de linha do Postgres — o segundo espera o primeiro commitar e
+      // só então lê o máximo já com o número novo dele.
+      await tx.week.update({ where: { id: body.weekId! }, data: { note: week.note } });
       const maxNum = await tx.dispatchGuide.findFirst({ where: { weekId: body.weekId! }, orderBy: { number: "desc" } });
       // Nasce CONFIRMADA: a baixa do estoque acontece agora, na própria criação
       // — não há um 2º momento de despacho físico, e o botão "confirmar" nem

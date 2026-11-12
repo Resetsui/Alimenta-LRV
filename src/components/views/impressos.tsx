@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, useApp, fmtBR, fmtQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
@@ -224,18 +224,24 @@ export function ImpressosView() {
       .catch(() => {});
   }, []);
 
+  // v0.43 — mesmo seqRef do dashboard/relatórios: troca de semana com a
+  // resposta anterior em voo → a resposta VELHA (da semana anterior) é
+  // descartada; só a da semana corrente atualiza a tela.
+  const loadSeq = useRef(0);
   const load = async () => {
     if (!activeWeekId) return;
+    const mySeq = ++loadSeq.current;
     try {
       const [o, g, prods] = await Promise.all([
         api<OrderData>(`/api/orders?weekId=${activeWeekId}`),
         api<GuideData>(`/api/guides?weekId=${activeWeekId}`),
         api<{ products: { id: string; name: string; unit: string; approvedBrand: string | null; isStockable: boolean; active: boolean }[] }>("/api/products"),
       ]);
+      if (mySeq !== loadSeq.current) return; // a semana já mudou
       setOrders(o);
       setGuides(g);
       setStockProducts(prods.products.filter((p) => p.isStockable && p.active).map((p) => ({ id: p.id, name: p.name, unit: p.unit, approvedBrand: p.approvedBrand })));
-    } catch (e) { toast.error((e as Error).message); }
+    } catch (e) { if (mySeq === loadSeq.current) toast.error((e as Error).message); }
   };
   useEffect(() => { load(); }, [activeWeekId]);
 
@@ -560,7 +566,10 @@ export function ImpressosView() {
                   <Route className="w-4 h-4 text-muted-foreground" />
                   <span className="text-sm font-semibold">Rota {route}</span>
                   <span className="text-xs text-muted-foreground">{list.length} guias</span>
-                  <Button size="sm" variant="outline" onClick={() => doPrint(route === "—" ? { kind: "guides-all" } : { kind: "guides-route", route })}>
+                  {/* v0.43 — "rota —" imprime SÓ as guias sem rota (o filtro
+                      do PrintGuide já trata route=null como "—"); antes o
+                      rótulo prometia e o motorista levava o LOTE inteiro */}
+                  <Button size="sm" variant="outline" onClick={() => doPrint({ kind: "guides-route", route })}>
                     <Printer className="w-3.5 h-3.5" /> Imprimir rota {route}
                   </Button>
                   {list.some((g) => !g.confirmedAt && !g.isSupplement) && (me?.role === "ADMIN" || me?.role === "ESTOQUE") && (
@@ -631,7 +640,10 @@ export function ImpressosView() {
               <Select value={supSchool} onValueChange={setSupSchool}>
                 <SelectTrigger className="h-10"><SelectValue placeholder="Escolher escola" /></SelectTrigger>
                 <SelectContent>
-                  {guides.guides.map((g) => (
+                  {/* v0.43 — 1 opção por ESCOLA: guias suplementares fazem a
+                      mesma escola aparecer 2+ vezes no Select (value repetido
+                      quebra o Radix). Vale a guia mais recente de cada uma. */}
+                  {[...new Map(guides.guides.map((g) => [g.schoolId, g])).values()].map((g) => (
                     <SelectItem key={g.schoolId} value={g.schoolId}>{g.school}</SelectItem>
                   ))}
                   {guides.guides.length === 0 && (

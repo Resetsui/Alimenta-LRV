@@ -366,7 +366,23 @@ function EscolasTab() {
                   {hasHistory && <span title={`${u.entries} lançamentos · ${u.guides} guias`} className="text-[10px]">· {u.entries} lançamentos</span>}
                 </div>
               </div>
-              <Switch checked={s.active} onCheckedChange={(v) => { setForm(s); setEdit(s); setTimeout(async () => { await api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: s.id, active: v }) }); load(); }, 0); }} />
+              {/* v0.43 — o switch liga/desliga DIRETO (antes abria o diálogo de
+                  edição e o PATCH ia sem catch: erro 403/500 ficava mudo e o
+                  switch mentia na tela até recarregar) */}
+              <Switch
+                checked={s.active}
+                onCheckedChange={(v) => {
+                  api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: s.id, active: v }) })
+                    .then(() => {
+                      toast.success(`${s.name} ${v ? "reativada" : "inativada"}${!v && hasHistory ? " — histórico intacto" : ""}`);
+                      load();
+                    })
+                    .catch((e) => {
+                      toast.error((e as Error).message);
+                      load(); // recarrega: o switch volta ao valor real do banco
+                    });
+                }}
+              />
               <Button size="sm" variant="ghost" onClick={() => open(s)}><Pencil className="w-3.5 h-3.5" /></Button>
               <Button size="sm" variant="ghost" onClick={() => setDelOf(s)} title={hasHistory ? "Tem histórico — inativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
             </div>
@@ -900,10 +916,25 @@ function FornecedoresTab() {
 
   const saveLicit = async () => {
     if (!editLicit) return;
+    // v0.43 — manda SÓ o que o ajuste mudou (diff contra a linha carregada no
+    // diálogo). Antes o PATCH regravava os 6 campos com os valores da TELA:
+    // um sync de saldos rodando com o diálogo aberto era sobrescrito pelo
+    // saldo velho na hora de Salvar. Campo não tocado não vai no corpo.
+    const orig: Record<string, unknown> = {
+      balance: editLicit.balance, capacity: editLicit.capacity, price: editLicit.price,
+      price2: editLicit.price2, licitName: editLicit.licitName, active: editLicit.active,
+    };
+    const changed: Record<string, unknown> = {};
+    for (const k of Object.keys(orig)) {
+      const a = orig[k] == null ? null : orig[k];
+      const b = form[k] == null || form[k] === "" ? null : form[k];
+      if (b !== a) changed[k] = form[k] ?? null;
+    }
+    if (Object.keys(changed).length === 0) { setEditLicit(null); return; }
     try {
       await api("/api/suppliers", {
         method: "PATCH",
-        body: JSON.stringify({ id: editLicit.id, licit: { id: editLicit.id, ...form } }),
+        body: JSON.stringify({ id: editLicit.id, licit: { id: editLicit.id, ...changed } }),
       });
       toast.success("Item licitado atualizado");
       setEditLicit(null);
@@ -966,7 +997,12 @@ function FornecedoresTab() {
               )}
               <div className="flex items-center gap-2">
                 <Label className="text-xs text-muted-foreground shrink-0">Contrato nº</Label>
+                {/* v0.43 — key com o valor: input não-controlado (defaultValue)
+                    não reage à troca do suppliers depois de salvar pelo diálogo
+                    de edição — o campo continuava mostrando o nº velho até
+                    remontar o card. A key força remontar quando o valor muda. */}
                 <Input
+                  key={`${s.id}:${s.contractNumber ?? ""}`}
                   defaultValue={s.contractNumber ?? ""}
                   placeholder="ex.: 123/2025 — sai no pedido impresso"
                   className="qty-input h-7 text-xs"

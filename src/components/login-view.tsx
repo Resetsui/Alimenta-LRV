@@ -31,9 +31,14 @@ export function LoginView() {
     e.preventDefault();
     setErr("");
     setLoading(true);
-    const r = await signIn("credentials", { email, password: pass, redirect: false });
-    setLoading(false);
-    if (r?.error) setErr("Email ou senha inválidos");
+    try {
+      const r = await signIn("credentials", { email, password: pass, redirect: false });
+      if (r?.error) setErr("Email ou senha inválidos");
+    } finally {
+      // v0.43 — o finally sempre solta o loading: se o signIn REJEITA (rede
+      // fora, servidor fora do ar), o botão ficava "Entrando…" para sempre
+      setLoading(false);
+    }
   };
 
   return (
@@ -46,7 +51,6 @@ export function LoginView() {
         <div className="absolute inset-0 opacity-[0.05]" style={{ backgroundImage: "radial-gradient(circle at 1px 1px, white 1px, transparent 0)", backgroundSize: "22px 22px" }} />
         <div className="relative flex items-center gap-3">
           <div className="w-11 h-11 rounded-xl bg-white/95 grid place-items-center shrink-0 shadow-md">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/brasao-lrv.png" alt="Brasão de Lucas do Rio Verde" className="w-8 h-8 object-contain" />
           </div>
           <div>

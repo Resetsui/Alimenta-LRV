@@ -70,16 +70,22 @@ export async function PATCH(req: Request) {
   if (b.licit) {
     const li = b.licit as Record<string, unknown>;
     if (li.id) {
-      await db.licitation.update({
-        where: { id: li.id as string },
-        data: {
-          balance: li.balance as number, capacity: (li.capacity ?? null) as number | null,
-          price: li.price as number, price2: (li.price2 ?? null) as number | null,
-          licitName: (li.licitName ?? null) as string | null,
-          active: li.active as boolean,
-        } as never,
-      });
-      await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "item licitado", entityId: li.id as string, detail: { ...li } });
+      // v0.43 — grava SÓ os campos que vieram no corpo (whitelist). Antes o
+      // update escrevia os 6 campos sempre: um ajuste que não tocou no saldo
+      // ainda regravava o saldo DA TELA por cima de um sync rodado depois de
+      // o diálogo ter aberto. A tela agora manda só o diff.
+      const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+      const data: Record<string, unknown> = {};
+      if ("balance" in li) data.balance = num(li.balance);
+      if ("capacity" in li) data.capacity = li.capacity == null ? null : num(li.capacity);
+      if ("price" in li) data.price = num(li.price);
+      if ("price2" in li) data.price2 = li.price2 == null ? null : num(li.price2);
+      if ("licitName" in li) data.licitName = li.licitName == null ? null : String(li.licitName);
+      if ("active" in li) data.active = li.active === true;
+      if (Object.keys(data).length > 0) {
+        await db.licitation.update({ where: { id: li.id as string }, data: data as never });
+        await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "item licitado", entityId: li.id as string, detail: data });
+      }
       return NextResponse.json({ ok: true });
     }
   }

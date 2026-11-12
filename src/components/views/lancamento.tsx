@@ -129,7 +129,11 @@ export function LancamentoView() {
   const [blindSchool, setBlindSchool] = useState<SchoolCol | null>(null);
   const [blindOpen, setBlindOpen] = useState(false);
   const [promptSchool, setPromptSchool] = useState<SchoolCol | null>(null);
+  // v0.43 — o convite é POR SEMANA: trocou de semana no topo, a memória zera
+  // (antes o Set vivia para sempre — escola convidada numa semana nunca era
+  // convidada de novo nas seguintes, sem conferência nenhuma)
   const promptedRef = useRef<Set<string>>(new Set());
+  useEffect(() => { promptedRef.current = new Set(); }, [activeWeekId]);
   const promptTimer = useRef<number | null>(null);
   const blindOpenRef = useRef(false);
   const dataRef = useRef<MatrixData | null>(null);
@@ -1339,7 +1343,11 @@ function ConferenceTab({
                       {confSchools.map((sc) => {
                         const v = data.cells[sc.id]?.[p.id] ?? 0;
                         const q2 = data.cells2[sc.id]?.[p.id];
-                        const div = v > 0 && q2 !== undefined && Math.abs(q2 - v) >= 0.001;
+                        // v0.43 — MESMA regra do ⚠ da coluna (bySchool lá em
+                        // cima): item digitado só na 2ª (1ª zerada) também é
+                        // divergência. Antes a célula só acendia com 1ª > 0 —
+                        // a coluna acusava ⚠ sem NENHUMA célula destacada.
+                        const div = q2 !== undefined && Math.abs(q2 - v) >= 0.001;
                         const ok = q2 !== undefined && !div;
                         return (
                           <td

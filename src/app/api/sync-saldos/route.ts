@@ -267,6 +267,10 @@ async function runSync(me: SyncActor, via: "manual" | "auto" | "cron"): Promise<
 
 // o corpo que era o POST inteiro até a v0.23 (+ as fases novas da v0.24)
 async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise<Extract<SyncResult, { ok: true } | { ok: false }>> {
+  // v0.43 — marco de frescor: item licitado EDITADO depois disto (ajuste
+  // fino salvo no meio da corrida) não tem price/licitName regravados pelo
+  // sync — só os saldos, que são do contratos (ver update 4 abaixo)
+  const syncStartedAt = new Date();
   // 1 consulta agregada só — empenhos ativos agrupados por (produto, contrato),
   // mesmas regras do /api/saldos do contratos (deleted_at nulo nos dois lados)
   interface ContratoRow {
@@ -594,14 +598,29 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       nameByRealId.set(created.id, np.name);
     }
     // 4) updates dos pares que já existem (v0.22: junto, quando faltava, o
-    //    nome cru no licitName — o seguro do nome livre)
+    // nome cru no licitName — o seguro do nome livre)
+    // v0.43 — frescor DENTRO da transação: item editado durante a corrida
+    // (updatedAt >= syncStartedAt) mantém o price/licitName de quem editou —
+    // o sync só refresca os saldos. Antes a leitura era toda lá fora: um
+    // ajuste fino salvo no meio da corrida era pisado pelo sync que nunca o
+    // viu (a corrida seguinte reconcilia com o contratos, se divergir).
+    const touchedNow = toUpdate.length > 0
+      ? new Set(
+          (await tx.licitation.findMany({
+            where: { id: { in: toUpdate.map((u) => u.id) } },
+            select: { id: true, updatedAt: true },
+          }))
+            .filter((l) => l.updatedAt >= syncStartedAt)
+            .map((l) => l.id),
+        )
+      : new Set<string>();
     await Promise.all(toUpdate.map((u) =>
       tx.licitation.update({
         where: { id: u.id },
         data: {
           balance: u.saldo, balanceMoney: u.saldoRs, balanceTotal: u.licitado,
-          ...(u.price > 0 ? { price: u.price } : {}),
-          ...(u.licitName ? { licitName: u.licitName } : {}),
+          ...(u.price > 0 && !touchedNow.has(u.id) ? { price: u.price } : {}),
+          ...(u.licitName && !touchedNow.has(u.id) ? { licitName: u.licitName } : {}),
         },
       }),
     ));

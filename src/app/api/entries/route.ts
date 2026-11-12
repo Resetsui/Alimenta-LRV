@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { stockLayers } from "@/lib/estoque";
@@ -14,6 +15,19 @@ import { resolveUserNames } from "@/lib/usernames";
 // POST { action: "check" }   — entrega da 2ª digitação cega de UMA escola (tudo de uma vez)
 // POST { action: "resolve" } — resolução das divergências (valor final por item)
 const NO_STORE = { "Cache-Control": "no-store" };
+
+// v0.43 — reserva a semana ANTES de escrever nela: trava a linha da semana
+// (UPDATE pega o lock de linha do Postgres) e CONFIRMA que ainda está ABERTA
+// dentro da MESMA transação que grava o lançamento. O fechamento também grava
+// a semana (status), então quem chega segundo espera o lock — sem isso, um
+// lançamento em voo no instante do fechamento entrava numa semana FECHADA
+// (o status era conferido lá fora, antes da escrita: corrida TOCTOU).
+class WeekClosedError extends Error {}
+async function reserveOpenWeek(tx: Prisma.TransactionClient, weekId: string, note: string | null): Promise<void> {
+  await tx.week.update({ where: { id: weekId }, data: { note } });
+  const fresh = await tx.week.findUnique({ where: { id: weekId }, select: { status: true } });
+  if (fresh?.status !== "ABERTA") throw new WeekClosedError();
+}
 
 export async function GET(req: Request) {
   const me = await requireSession();
@@ -181,26 +195,34 @@ export async function POST(req: Request) {
       // v0.17 — a conferência inteira em UMA transação: criações em 1 lote,
       // resets/limpezas em massa e updates juntos — ou tudo muda, ou nada muda
       // (antes cada gravação era um comando isolado; uma queda no meio deixava
-      // a conferência PELA METADE)
-      await db.$transaction(async (tx) => {
-        if (toCreate.length > 0) {
-          await tx.weekEntry.createMany({
-            data: toCreate.map(([pid, v]) => ({
-              weekId: wkId, schoolId: scId, productId: pid,
-              quantity: 0, quantity2: v, checkedBy: me.id, checkedAt: now, createdBy: me.id,
-            })),
-          });
+      // a conferência PELA METADE). v0.43: reserva a semana dentro dela.
+      try {
+        await db.$transaction(async (tx) => {
+          await reserveOpenWeek(tx, wkId, week.note);
+          if (toCreate.length > 0) {
+            await tx.weekEntry.createMany({
+              data: toCreate.map(([pid, v]) => ({
+                weekId: wkId, schoolId: scId, productId: pid,
+                quantity: 0, quantity2: v, checkedBy: me.id, checkedAt: now, createdBy: me.id,
+              })),
+            });
+          }
+          await Promise.all(toUpdate.map(([pid, v]) =>
+            tx.weekEntry.update({ where: { id: byProduct.get(pid)!.id }, data: { quantity2: v, checkedBy: me.id, checkedAt: now } }),
+          ));
+          if (resetIds.length > 0) {
+            await tx.weekEntry.updateMany({ where: { id: { in: resetIds } }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
+          }
+          if (deleteIds.length > 0) {
+            await tx.weekEntry.deleteMany({ where: { id: { in: deleteIds } } });
+          }
+        }, { timeout: 30000, maxWait: 15000 });
+      } catch (e) {
+        if (e instanceof WeekClosedError) {
+          return NextResponse.json({ error: "Semana fechada — a conferência cega só acontece com a semana aberta" }, { status: 409 });
         }
-        await Promise.all(toUpdate.map(([pid, v]) =>
-          tx.weekEntry.update({ where: { id: byProduct.get(pid)!.id }, data: { quantity2: v, checkedBy: me.id, checkedAt: now } }),
-        ));
-        if (resetIds.length > 0) {
-          await tx.weekEntry.updateMany({ where: { id: { in: resetIds } }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
-        }
-        if (deleteIds.length > 0) {
-          await tx.weekEntry.deleteMany({ where: { id: { in: deleteIds } } });
-        }
-      }, { timeout: 30000, maxWait: 15000 });
+        throw e;
+      }
 
       // resultado por item (pelos valores que já temos — sem reler o banco)
       const conferidos: { productId: string; name: string }[] = [];
@@ -230,14 +252,22 @@ export async function POST(req: Request) {
     // senão a tela mostra "Tudo confere" para uma conferência que não houve
     const resetIdsVazio = rows.filter((r) => r.quantity > 0).map((r) => r.id);
     const deleteIdsVazio = rows.filter((r) => r.quantity === 0).map((r) => r.id);
-    await db.$transaction(async (tx) => {
-      if (resetIdsVazio.length > 0) {
-        await tx.weekEntry.updateMany({ where: { id: { in: resetIdsVazio } }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
+    try {
+      await db.$transaction(async (tx) => {
+        await reserveOpenWeek(tx, wkId, week.note);
+        if (resetIdsVazio.length > 0) {
+          await tx.weekEntry.updateMany({ where: { id: { in: resetIdsVazio } }, data: { quantity2: null, checkedBy: null, checkedAt: null } });
+        }
+        if (deleteIdsVazio.length > 0) {
+          await tx.weekEntry.deleteMany({ where: { id: { in: deleteIdsVazio } } });
+        }
+      });
+    } catch (e) {
+      if (e instanceof WeekClosedError) {
+        return NextResponse.json({ error: "Semana fechada — a conferência cega só acontece com a semana aberta" }, { status: 409 });
       }
-      if (deleteIdsVazio.length > 0) {
-        await tx.weekEntry.deleteMany({ where: { id: { in: deleteIdsVazio } } });
-      }
-    });
+      throw e;
+    }
     const faltaramVazios: { productId: string; name: string; unit: string; q1: number }[] = rows
       .filter((r) => r.quantity > 0)
       .map((r) => ({ productId: r.productId, name: prodName(r.productId), unit: prodUnit(r.productId), q1: r.quantity }));
@@ -279,17 +309,25 @@ export async function POST(req: Request) {
       if (f.final === 0) delIds.push(row.id);
       else updFixes.push({ id: row.id, final: f.final });
     }
-    await db.$transaction(async (tx) => {
-      if (delIds.length > 0) {
-        await tx.weekEntry.deleteMany({ where: { id: { in: delIds } } });
+    try {
+      await db.$transaction(async (tx) => {
+        await reserveOpenWeek(tx, body.weekId!, week.note);
+        if (delIds.length > 0) {
+          await tx.weekEntry.deleteMany({ where: { id: { in: delIds } } });
+        }
+        await Promise.all(updFixes.map((u) =>
+          tx.weekEntry.update({
+            where: { id: u.id },
+            data: { quantity: u.final, quantity2: u.final, updatedBy: me.id, checkedBy: me.id, checkedAt: now },
+          }),
+        ));
+      }, { timeout: 30000, maxWait: 15000 });
+    } catch (e) {
+      if (e instanceof WeekClosedError) {
+        return NextResponse.json({ error: "Semana fechada — reabra para corrigir (ou use lançamento extra)" }, { status: 409 });
       }
-      await Promise.all(updFixes.map((u) =>
-        tx.weekEntry.update({
-          where: { id: u.id },
-          data: { quantity: u.final, quantity2: u.final, updatedBy: me.id, checkedBy: me.id, checkedAt: now },
-        }),
-      ));
-    }, { timeout: 30000, maxWait: 15000 });
+      throw e;
+    }
     const applied = updFixes.length;
     const removed = delIds.length;
     await sign({
@@ -312,27 +350,43 @@ export async function POST(req: Request) {
   const q = Number(body.quantity);
   if (!Number.isFinite(q) || q < 0) return NextResponse.json({ error: "Quantidade inválida" }, { status: 422 });
 
-  if (q === 0) {
-    await db.weekEntry.deleteMany({ where: { weekId: body.weekId, schoolId: body.schoolId, productId: body.productId } });
-    return NextResponse.json({ ok: true, deleted: true });
+  // v0.43 — apagar/editar/criar numa transação só, com a semana RESERVADA
+  // dentro dela (antes: cada escrita solta, status conferido lá em cima —
+  // o fechamento no meio entrava numa semana FECHADA sem ninguém ver)
+  const wkId1 = body.weekId;   // narrowing p/ o callback da transação
+  const scId1 = body.schoolId;
+  const pdId1 = body.productId;
+  try {
+    await db.$transaction(async (tx) => {
+      await reserveOpenWeek(tx, wkId1, week.note);
+      if (q === 0) {
+        await tx.weekEntry.deleteMany({ where: { weekId: wkId1, schoolId: scId1, productId: pdId1 } });
+        return;
+      }
+      const existing = await tx.weekEntry.findUnique({
+        where: { weekId_schoolId_productId: { weekId: wkId1, schoolId: scId1, productId: pdId1 } },
+      });
+      if (existing) {
+        // editar a 1ª digitação invalida a conferência daquele item
+        await tx.weekEntry.update({
+          where: { id: existing.id },
+          data: {
+            quantity: q, updatedBy: me.id,
+            ...(existing.quantity !== q ? { quantity2: null, checkedBy: null, checkedAt: null } : {}),
+          },
+        });
+      } else {
+        await tx.weekEntry.create({
+          data: { weekId: wkId1, schoolId: scId1, productId: pdId1, quantity: q, createdBy: me.id },
+        });
+      }
+    }, { timeout: 30000, maxWait: 15000 });
+  } catch (e) {
+    if (e instanceof WeekClosedError) {
+      return NextResponse.json({ error: "Semana fechada — reabra para editar (ou use lançamento extra)" }, { status: 409 });
+    }
+    throw e;
   }
-
-  const existing = await db.weekEntry.findUnique({
-    where: { weekId_schoolId_productId: { weekId: body.weekId, schoolId: body.schoolId, productId: body.productId } },
-  });
-  if (existing) {
-    // editar a 1ª digitação invalida a conferência daquele item
-    await db.weekEntry.update({
-      where: { id: existing.id },
-      data: {
-        quantity: q, updatedBy: me.id,
-        ...(existing.quantity !== q ? { quantity2: null, checkedBy: null, checkedAt: null } : {}),
-      },
-    });
-  } else {
-    await db.weekEntry.create({
-      data: { weekId: body.weekId, schoolId: body.schoolId, productId: body.productId, quantity: q, createdBy: me.id },
-    });
-  }
+  if (q === 0) return NextResponse.json({ ok: true, deleted: true });
   return NextResponse.json({ ok: true, quantity: q });
 }

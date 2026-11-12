@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, fmtQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
@@ -241,7 +241,12 @@ export function RelatoriosView() {
   }, []);
 
   const selKey = [...sel].sort().join(",");
+  // v0.43 — same seqRef as the dashboard: quick change of period/filter while
+  // the previous response is in flight → the OLD one (from the previous period)
+  // is discarded; only the response of the CURRENT selection updates the screen.
+  const loadSeq = useRef(0);
   const load = async () => {
+    const mySeq = ++loadSeq.current;
     setLoading(true);
     try {
       const q = new URLSearchParams({ type, year: String(year) });
@@ -249,11 +254,13 @@ export function RelatoriosView() {
       if (type === "semester") q.set("semester", String(semester));
       if (sel.size > 0) q.set("schoolIds", selKey);
       const r = await api<ReportData>(`/api/reports?${q.toString()}`);
+      if (mySeq !== loadSeq.current) return; // the selection has already changed
       setData(r);
     } catch (e) {
+      if (mySeq !== loadSeq.current) return;
       toast.error((e as Error).message);
     } finally {
-      setLoading(false);
+      if (mySeq === loadSeq.current) setLoading(false);
     }
   };
   useEffect(() => {
@@ -372,9 +379,12 @@ export function RelatoriosView() {
         ...(isYear ? [r.sem1, r.sem2] : []), Number(r.value.toFixed(2)), Number(r.avgPrice.toFixed(3)),
       ]),
       // rodapé: só o R$ soma (quantidades não somam kg com un — mesma regra
-      // do Estoque CD); uma célula de custo por coluna de tempo
+      // do Estoque CD); uma célula de custo por coluna de tempo. v0.43: a
+      // célula do TOTAL entra como vazia ANTES dos semestres — sem ela o R$
+      // geral caía na coluna "1º sem" e tudo deslocava uma coluna à esquerda
       ["CUSTO ESTIMADO (R$)", "", "",
         ...data.timeCols.map((tc) => Number(tc.custo.toFixed(2))),
+        "",
         ...(isYear ? [Number(data.totals.custoSem1.toFixed(2)), Number(data.totals.custoSem2.toFixed(2))] : []),
         Number(data.totals.custo.toFixed(2)), ""],
     ]);
@@ -401,9 +411,11 @@ export function RelatoriosView() {
           ...data.schools.map((s) => r.bySchool[s.id] ?? 0),
           r.total, Number(r.value.toFixed(2)),
         ]),
+        // v0.43: célula vazia na coluna TOTAL antes do R$ geral — o custo
+        // caía na coluna TOTAL e o rodapé ficava deslocado uma coluna
         ["CUSTO ESTIMADO (R$)", "",
           ...data.schools.map((s) => Number((data.bySchool.find((x) => x.schoolId === s.id)?.custo ?? 0).toFixed(2))),
-          Number(data.totals.custo.toFixed(2)), ""],
+          "", Number(data.totals.custo.toFixed(2))],
       ]);
       ws2["!cols"] = [{ wch: 32 }, { wch: 5 }, ...data.schools.map(() => ({ wch: 14 })), { wch: 11 }, { wch: 15 }];
       XLSX.utils.book_append_sheet(wb, ws2, "Produto × escola");

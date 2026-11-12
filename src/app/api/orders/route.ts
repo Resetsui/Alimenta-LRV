@@ -254,28 +254,43 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Produto inexistente ou inativo" }, { status: 422 });
   }
 
-  // versão única por (semana, fornecedor): maior versão entre TODAS as ordens
-  // (semanais e extras — o unique do schema não distingue)
-  const last = await db.supplierOrder.findFirst({
-    where: { weekId: b.weekId, supplierId: b.supplierId },
-    orderBy: { version: "desc" },
-  });
   // v0.17 — pedido + itens em UMA transação com createMany (antes: 1 insert
-  // por item; uma queda no meio deixava o pedido criado SEM os itens dele)
+  // por item; uma queda no meio deixava o pedido criado SEM os itens dele).
+  // v0.43 — a versão é lida DENTRO da transação e com retry: dois extras
+  // simultâneos do mesmo (semana, fornecedor) liam o mesmo máximo fora da
+  // transação e criavam a MESMA versão — o unique do schema devolvia P2002
+  // cru (500 na tela). Agora o unique é o árbitro: quem perde a corrida
+  // relê o máximo já com o vencedor commitado e tenta a versão seguinte.
   const wkId = b.weekId;   // string (guard acima) — narrowing não atravessa
   const supId = b.supplierId; // o callback da transação
-  const order = await db.$transaction(async (tx) => {
-    const created = await tx.supplierOrder.create({
-      data: { weekId: wkId, supplierId: supId, version: (last?.version ?? 0) + 1, isExtra: true, perSchool: true, reason, destination, createdBy: me.id },
-    });
-    await tx.supplierOrderItem.createMany({
-      data: wanted.map((it) => ({
-        orderId: created.id, productId: it.productId, schoolId: it.schoolId, quantity: it.quantity,
-        unit: prods.find((x) => x.id === it.productId)!.unit,
-      })),
-    });
-    return created;
-  }, { timeout: 30000, maxWait: 15000 });
+  const isP2002 = (e: unknown) => (e as { code?: string })?.code === "P2002";
+  let order: Awaited<ReturnType<typeof db.supplierOrder.create>> | null = null;
+  for (let attempt = 0; attempt < 3 && !order; attempt++) {
+    try {
+      order = await db.$transaction(async (tx) => {
+        const last = await tx.supplierOrder.findFirst({
+          where: { weekId: wkId, supplierId: supId },
+          orderBy: { version: "desc" },
+        });
+        const created = await tx.supplierOrder.create({
+          data: { weekId: wkId, supplierId: supId, version: (last?.version ?? 0) + 1, isExtra: true, perSchool: true, reason, destination, createdBy: me.id },
+        });
+        await tx.supplierOrderItem.createMany({
+          data: wanted.map((it) => ({
+            orderId: created.id, productId: it.productId, schoolId: it.schoolId, quantity: it.quantity,
+            unit: prods.find((x) => x.id === it.productId)!.unit,
+          })),
+        });
+        return created;
+      }, { timeout: 30000, maxWait: 15000 });
+    } catch (e) {
+      if (isP2002(e) && attempt < 2) continue; // versão concorrente — refaz com a próxima
+      throw e;
+    }
+  }
+  if (!order) {
+    return NextResponse.json({ error: "Pedido não gerado — versão em disputa, tente de novo" }, { status: 503 });
+  }
   await sign({
     userId: me.id, userName: me.name, action: "CREATE", entity: "pedido extra", entityId: order.id,
     detail: { fornecedor: supplier.name, itens: new Set(wanted.map((i) => i.productId)).size, linhas: wanted.length, motivo: reason, destino: destination },
