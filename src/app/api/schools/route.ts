@@ -33,6 +33,10 @@ export async function POST(req: Request) {
   const studentsPartial = Math.max(0, Number(b?.studentsPartial ?? 0) || 0);
   const studentsIntegral = Math.max(0, Number(b?.studentsIntegral ?? 0) || 0);
   const phase = typeof b?.phase === "string" && b.phase ? b.phase : "REGULAR";
+  // v0.50 — nome de escola é único na rede: sem a checagem, o POST criava
+  // duplicado (mesma escola 2× em toda lista, pendência e guia)
+  const dup = await db.school.findFirst({ where: { name: { equals: name, mode: "insensitive" } }, select: { id: true } });
+  if (dup) return NextResponse.json({ error: "Já existe escola com este nome" }, { status: 422 });
   const s = await db.school.create({
     data: {
       name,

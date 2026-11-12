@@ -49,8 +49,8 @@ model Week {
   year         Year      @relation(fields: [yearId], references: [id])
   startDate    DateTime // data de início (segunda, ou terça pós-feriado) — o rótulo "Semana 27/10" deriva daqui
   endDate      DateTime // início + 4 dias
-  semester     Int // 1 | 2  (1 = fev-jul, 2 = ago-dez)
-  monthIndex   Int // 2..12
+  semester     Int // 1 | 2  (1 = fev-jul, 2 = ago-JAN — regra única do calendar.ts)
+  monthIndex   Int // 1..12 (janeiro do ano seguinte fecha o 2º semestre)
   weekIndex    Int // sequência dentro do ano
   status       String    @default("ABERTA") // ABERTA | FECHADA | ENVIADA
   closeDue     DateTime // prazo de fechamento (default: startDate - 10d, 15h de Cuiabá = 19:00 UTC) — sex de W-2
@@ -79,7 +79,7 @@ model Week {
 model School {
   id              String  @id @default(cuid())
   name            String
-  phase           String  @default("FUNDAMENTAL") // INFANTIL | FUNDAMENTAL | PRODUCAO
+  phase           String  @default("FUNDAMENTAL") // REGULAR | CRECHE | INFANTIL | INTEGRAL | INTERIOR | PRODUCAO (FUNDAMENTAL é legado — phaseOf exibe como Regular)
   route           String? // "A" | "B" — rota das vans do CD (agrupar guias por motorista)
   isProduction    Boolean @default(false) // Padaria = unidade de produção, sem alunos
   studentsPartial Int     @default(0)
@@ -375,7 +375,7 @@ model AuditLog {
   id        String   @id @default(cuid())
   userId    String?
   userName  String
-  action    String // LOGIN | CREATE | UPDATE | DELETE | CLOSE | REOPEN | SEND | DISTRIBUTe | DISPATCH | SUPPLEMENT | INVENTORY ...
+  action    String // LOGIN | CREATE | UPDATE | DELETE | CLOSE | REOPEN | SEND | DISTRIBUIR | DISPATCH | SUPPLEMENT | INVENTORY ...
   entity    String
   entityId  String?
   detail    String? // JSON string

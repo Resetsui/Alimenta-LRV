@@ -119,6 +119,8 @@ function withCatGroups(rs: Row[]): { cat: string; rows: Row[] }[] {
 // valores por unidade (R$/aluno-dia, R$/refeição) pedem mais casas que money comum
 const fmtMoney3 = (n: number) =>
   n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 3 });
+// v0.50 — este helper local de 3 casas é DELIBERADO: custo por aluno/dia é
+// centavo pequeno e o fmtMoney do store (2 casas) arredondava a régua
 
 // ── ordenação por coluna (v0.12) ─────────────────────────────────────────────
 // clique no título: 1º clique ordena (números = maior primeiro, nomes = A→Z),
@@ -348,8 +350,8 @@ export function RelatoriosView() {
         ["Custo 2º semestre (R$)", Number(data.totals.custoSem2.toFixed(2))],
       ] : []),
       [`Custo médio por ${mediaLabel} (R$)`, Number(custoMedio.toFixed(2))],
-      ["Custo por aluno/dia (R$)", data.totals.custoAlunoDia === null ? "—" : Number(data.totals.custoAlunoDia.toFixed(3))],
-      ["Custo por refeição (R$)", data.totals.custoRefeicao === null ? "—" : Number(data.totals.custoRefeicao.toFixed(3))],
+      ["Custo por aluno/dia (R$)", data.totals.custoAlunoDia === null ? null : Number(data.totals.custoAlunoDia.toFixed(3))],
+      ["Custo por refeição (R$)", data.totals.custoRefeicao === null ? null : Number(data.totals.custoRefeicao.toFixed(3))],
       ["Refeições no período", data.totals.refeicoes],
       ["Alunos (unidades com lançamento)", data.totals.alunos],
       ["Semanas com lançamento", data.period.semanasComDados],
@@ -426,8 +428,8 @@ export function RelatoriosView() {
         i + 1, s.name, s.phase, s.students, s.mealsPerDay, s.dias, s.itens,
         ...(isYear ? [Number(s.custoSem1.toFixed(2)), Number(s.custoSem2.toFixed(2))] : []),
         Number(s.custo.toFixed(2)),
-        s.custoAlunoDia === null ? "—" : Number(s.custoAlunoDia.toFixed(3)),
-        s.custoRefeicao === null ? "—" : Number(s.custoRefeicao.toFixed(3)),
+        s.custoAlunoDia === null ? null : Number(s.custoAlunoDia.toFixed(3)),
+        s.custoRefeicao === null ? null : Number(s.custoRefeicao.toFixed(3)),
         Number(((data.totals.custo > 0 ? s.custo / data.totals.custo : 0) * 100).toFixed(1)),
       ]),
     ]);

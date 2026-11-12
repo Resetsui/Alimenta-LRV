@@ -55,6 +55,10 @@ const fmtBR = (dt: Date): string =>
 // ─── 0. Limpar ───────────────────────────────────────────────────────────────
 async function wipe() {
   await db.auditLog.deleteMany();
+  // v0.50 — o seed não limpava estas duas: restaurar por cima deixava
+  // Recebimentos órfãos (re-sincronizar duplicava ENTRADA) e Settings velhos
+  await db.recebimento.deleteMany();
+  await db.setting.deleteMany();
   await db.supplierOrderItem.deleteMany();
   await db.supplierOrder.deleteMany();
   await db.dispatchGuideItem.deleteMany();

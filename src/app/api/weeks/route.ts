@@ -272,7 +272,10 @@ export async function POST(req: Request) {
       await lockWeek(tx, week.id);
       const lock = await tx.week.updateMany({
         where: { id: week.id, status: { not: "ABERTA" } },
-        data: { status: "ABERTA" },
+        // v0.50 — reabrir LIMPA o fechamento: closedAt/closedBy de uma semana
+        // ABERTA era metadado órfão (o painel só exibe para FECHADA, mas o
+        // banco mentia — e uma 2ª conferência regravaria por cima sem saber)
+        data: { status: "ABERTA", closedAt: null, closedBy: null },
       });
       if (lock.count === 0) return { already: true as const, n: 0 };
       // v0.45 — re-checagem DENTRO da transação: o count fora dela era corrida

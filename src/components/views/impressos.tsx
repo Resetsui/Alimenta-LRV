@@ -365,7 +365,7 @@ export function ImpressosView() {
       const key = g.route ?? "—";
       map.set(key, [...(map.get(key) ?? []), g]);
     }
-    return [...map.entries()].map(([route, list]) => ({ route, list: list.sort((a, b) => a.number - b.number) })).sort((a, b) => a.route.localeCompare(b.route));
+    return [...map.entries()].map(([route, list]) => ({ route, list: list.sort((a, b) => a.number - b.number) })).sort((a, b) => a.route.localeCompare(b.route, "pt-BR", { numeric: true })); // v0.50 — natural: "Rota 2" antes de "Rota 10"
   }, [guides]);
 
   if (!activeWeekId) {
@@ -1305,6 +1305,14 @@ function PrintExtraOrderLegacy({ x, week }: { x: ExtraOrder; week: OrderData["we
 function PrintGuide({ guides, onlyId, route, weekLabel }: { guides: Guide[]; onlyId: string | null; route?: string; weekLabel?: string }) {
   let list = onlyId ? guides.filter((g) => g.id === onlyId) : guides;
   if (route) list = list.filter((g) => (g.route ?? "—") === route);
+  // v0.50 — impressão em lote respeita a ordenação da tela: rota (natural,
+  // "Rota 2" antes de "Rota 10") e nº da guia dentro dela — antes saía na
+  // ordem do banco e a pasta do motorista embaralhava
+  if (!onlyId) {
+    list = [...list].sort((a, b) =>
+      (a.route ?? "—").localeCompare(b.route ?? "—", "pt-BR", { numeric: true }) || a.number - b.number,
+    );
+  }
   const today = new Date().toLocaleDateString("pt-BR");
   return (
     <div>
@@ -1357,7 +1365,10 @@ function PrintGuide({ guides, onlyId, route, weekLabel }: { guides: Guide[]; onl
                     {g.items.map((it) => (
                       <tr key={it.productId}>
                         <td className="t-strong">{it.licitCode ?? "—"}</td>
-                        <td>{it.product}</td>
+                        {/* v0.50 — a marca aprovada já vinha carregada da API e
+                            nunca saía no papel: o conferente do CD precisa dela
+                            para conferir o item certo */}
+                        <td>{it.product}{it.approvedBrand ? ` · marca aprovada: ${it.approvedBrand}` : ""}</td>
                         <td className="t-strong" style={{ textAlign: "right" }}>{fmtQty(it.quantity)}</td>
                         <td style={{ textAlign: "center" }}>{it.unit}</td>
                         <td style={{ textAlign: "center" }}>☐</td>

@@ -343,12 +343,17 @@ export async function applyPlan(
       }
     }
 
-    // Semana avança para ENVIADA (pedidos enviados aos fornecedores) — só na
-    // 1ª vez: re-distribuição preserva a data de envio original
-    await tx.week.updateMany({
-      where: { id: weekId, status: { not: "ENVIADA" } },
-      data: { status: "ENVIADA", sentAt: new Date() },
-    });
+    // Semana avança para ENVIADA (pedidos enviados aos fornecedores). O
+    // comentário sempre prometeu preservar a 1ª envia, mas o código quebrava
+    // a própria promessa: após REABRIR (status ABERTA) o filtro
+    // `not ENVIADA` casava de novo e o sentAt era SOBRESCRITO — a
+    // "enviada em" do painel passava a mentir.
+    // v0.50 — COALESCE mantém a data original quando ela já existe.
+    await tx.$executeRaw`
+      UPDATE controle."Week"
+      SET "status" = 'ENVIADA', "sentAt" = COALESCE("sentAt", now())
+      WHERE "id" = ${weekId} AND "status" <> 'ENVIADA'
+    `;
 
     return { orders, guides };
   }, { timeout: 60000, maxWait: 15000 });

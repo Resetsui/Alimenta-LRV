@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { stockLayers } from "@/lib/estoque";
 import { sign } from "@/lib/audit";
+import { fmtBR } from "@/lib/calendar";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
 import { resolveUserNames } from "@/lib/usernames";
 import { estimateRef, licitPrice } from "@/lib/pricing";
@@ -371,6 +372,7 @@ export async function POST(req: Request) {
   const wkId1 = body.weekId;   // narrowing p/ o callback da transação
   const scId1 = body.schoolId;
   const pdId1 = body.productId;
+  let firstLaunch = false;
   try {
     await db.$transaction(async (tx) => {
       await reserveOpenWeek(tx, wkId1, week.note);
@@ -391,6 +393,13 @@ export async function POST(req: Request) {
           },
         });
       } else {
+        // v0.50 — a 1ª digitação não deixava rastro na auditoria (conferência
+        // e resolução tinham). Marca o INÍCIO do lançamento da escola na
+        // semana: UMA linha por escola/semana — não por tecla (o auto-save é
+        // por item e encheria a auditoria).
+        firstLaunch = (await tx.weekEntry.count({
+          where: { weekId: wkId1, schoolId: scId1, quantity: { gt: 0 } },
+        })) === 0;
         await tx.weekEntry.create({
           data: { weekId: wkId1, schoolId: scId1, productId: pdId1, quantity: q, createdBy: me.id },
         });
@@ -401,6 +410,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Semana fechada — reabra para editar (ou use lançamento extra)" }, { status: 409 });
     }
     throw e;
+  }
+  if (firstLaunch) {
+    const school = await db.school.findUnique({ where: { id: scId1 }, select: { name: true } });
+    await sign({
+      userId: me.id, userName: me.name, action: "LANÇAR", entity: "lancamento",
+      entityId: `${wkId1}:${scId1}`,
+      detail: { escola: school?.name ?? scId1, semana: fmtBR(week.startDate), inicio: true },
+    });
   }
   if (q === 0) return NextResponse.json({ ok: true, deleted: true });
   return NextResponse.json({ ok: true, quantity: q });

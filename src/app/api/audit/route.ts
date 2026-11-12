@@ -15,7 +15,10 @@ export async function GET(req: Request) {
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const url = new URL(req.url);
-  const take = Math.min(Number(url.searchParams.get("take") ?? 300), 500);
+  // v0.50 — take inválido ("abc") virava NaN e o findMany derrubava a rota
+  // com 500; agora cai no default com validação
+  const takeRaw = Number(url.searchParams.get("take") ?? 300);
+  const take = Math.min(Number.isFinite(takeRaw) && takeRaw > 0 ? Math.floor(takeRaw) : 300, 500);
   const action = url.searchParams.get("action") ?? "";
   const user = url.searchParams.get("user") ?? "";
   const entity = url.searchParams.get("entity") ?? "";

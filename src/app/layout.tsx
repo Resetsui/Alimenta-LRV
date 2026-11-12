@@ -38,6 +38,11 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="pt-BR" suppressHydrationWarning>
+      <head>
+        {/* v0.50 — tema aplicado ANTES do primeiro paint: o localStorage só era
+            lido no mount (main-app) e quem usa escuro via um flash claro */}
+        <script dangerouslySetInnerHTML={{ __html: 'try{if(localStorage.getItem("lrv-theme")==="dark"){document.documentElement.classList.add("dark")}}catch(e){}' }} />
+      </head>
       <body
         className={`${inter.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
       >

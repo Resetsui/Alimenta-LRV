@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, useApp, fmtBR, dateOnly, parseQty } from "@/store/app-store";
+import { api, useApp, fmtBR, dateOnly, parseQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
@@ -679,7 +679,7 @@ function ProdutosTab() {
                       {!p.active && <Badge variant="outline" className="ml-2 h-4 text-[10px]">inativo</Badge>}
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
-                      {p.unit} · ref. {(p.price || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                      {p.unit} · ref. {fmtMoney(p.price || 0)}
                       {p.licitations.length > 0 && ` · ${p.licitations.map((l) => l.supplier).join(", ")}`}
                     </div>
                   </div>

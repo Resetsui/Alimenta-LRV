@@ -99,8 +99,12 @@ export async function DELETE(req: Request) {
     if (admins === 0) return NextResponse.json({ error: "Precisa existir ao menos um Adm ativo" }, { status: 422 });
   }
 
-  await db.assignment.deleteMany({ where: { userId: id } });
-  await db.user.delete({ where: { id } });
+  // v0.50 — remoção em UMA transação: atribuições apagadas + conta não
+  // deletada (queda no meio) = usuário fantasma sem vínculo nenhum
+  await db.$transaction(async (tx) => {
+    await tx.assignment.deleteMany({ where: { userId: id } });
+    await tx.user.delete({ where: { id } });
+  });
   await sign({ userId: me.id, userName: me.name, action: "DELETE", entity: "usuário", entityId: id, detail: { nome: target.name, email: target.email } });
   return NextResponse.json({ ok: true });
 }

@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.49
+# LRV Alimenta · v0.50
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,74 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.50 (higiene — os baixos da auditoria; no Codespace, ~3 min + deploy)
+
+> **A última leva da auditoria** — os itens "baixo" (higiene) que ficaram
+> para depois. Nada disso quebra dado; cada um era um atrito ou um rastro
+> faltando. Validado: tsc, ESLint e build verdes; a SQL nova do
+> `distribuicao` testada contra Postgres real (9/9).
+
+**O que mudou, em resumo:**
+
+- **1ª digitação deixa rastro**: a auditoria registrava conferência e
+  resolução, mas o INÍCIO do lançamento da escola não aparecia — agora
+  marca "LANÇAR" uma vez por escola/semana (não por tecla).
+- **Reabrir limpa o fechamento**: `closedAt`/`closedBy` de semana ABERTA
+  era metadado órfão no banco.
+- **"Enviada em" volta a dizer a verdade**: o comentário prometia preservar
+  a 1ª envia, mas reabrir → re-distribuir SOBRESCREVIA o `sentAt` (o filtro
+  só protegia quem ainda estava ENVIADA). Agora `COALESCE` mantém a data
+  original.
+- **Guia impressa leva a marca aprovada** (ela já vinha da API e nunca saía
+  no papel — o conferente do CD precisa dela) e o **lote A4 sai na
+  ordenação da tela**: rota natural ("Rota 2" antes de "Rota 10" — que
+  também vale para a lista em tela) e nº da guia dentro da rota.
+- **XLSX numérico de verdade**: "Custo por aluno/dia" e "por refeição" sem
+  valor agora saem com a célula VAZIA (antes ia texto "—" misturado com
+  números e a coluna virava texto no Excel).
+- **Escola não nasce duplicada**: POST de escola confere nome (ignorando
+  maiúsculas) e recusa repetido.
+- **Sem flash claro no escuro**: o tema é aplicado ANTES do primeiro paint
+  (o localStorage só era lido depois de montar a página).
+- **Dinheiro numa receita só** no cadastro (o `ref.` usava formatação
+  própria; relatórios mantém 3 casas de propósito — custo por aluno/dia é
+  centavo pequeno).
+- **Auditoria não derruba com `take=abc`** (cai no default), **excluir
+  usuário é transacional** (atribuições + conta juntos) e **o seed limpa
+  Recebimentos e Settings** (restaurar por cima não deixa órfão que
+  re-duplica ENTRADA na próxima sincronização).
+- **Comentários do schema em dia**: semestre é ago–JAN (não ago–dez),
+  `monthIndex` inclui janeiro, fases atuais, fim do typo "DISTRIBUTe".
+- **"Prefeitura" não é Infantil**: o reconhecedor de fase por nome exigia
+  "Pré" SEM "escola" — `pr[eé]` pegava o "Pre" de "Prefeitura".
+
+**Verificados e já corretos (sem mudança):** `parseQty` já trava quantidade
+negativa (v0.45); a busca da conferência cega já casa `licitName` (v0.45);
+o fail-open do auth com banco caído segue como tradeoff documentado.
+
+1. Faça upload do `Alimenta-LRV-v0.50-patch.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.50-patch.zip
+   ```
+2. **SEM passo de banco** (só comentários mudaram no schema).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.50: higiene da auditoria — 1ª digitação na auditoria, reopen limpa fechamento, sentAt preservado, marca aprovada na guia, ordenação natural do lote, XLSX numérico, escola sem duplicado, tema sem flash, take=abc, delete de usuário transacional, seed completo, comentários do schema" && git push
+   ```
+4. Conferência rápida:
+   - Primeiro lançamento de uma escola na semana aparece na Auditoria
+     (ação LANÇAR, uma linha por escola).
+   - Reabra uma semana fechada: o detalhe no painel não mostra mais
+     "fechou X por Y" (ela está aberta de novo).
+   - Reabra → re-distribua → envie: "enviada em" mantém a DATA ORIGINAL.
+   - Imprima "Todas as guias": sai ordenado por rota natural e a marca
+     aprovada aparece no item (quando cadastrada).
+   - Exporte o XLSX do relatório: colunas de custo vazias em vez de "—".
+   - Com o tema escuro, dê Ctrl+F5: sem flash claro.
 
 ---
 

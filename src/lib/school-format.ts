@@ -34,7 +34,7 @@ export function phaseSeqOf(school: string, phase: string | null | undefined): nu
   const n = school.trim();
   if (/^padaria/i.test(n)) return 5;
   if (/^creche/i.test(n)) return 0;
-  if (/^(cei|pr[eé]|apae)/i.test(n)) return 1;
+  if (/^(cei|pr[eé][- ]?escola|apae)\b/i.test(n)) return 1; // v0.50 — "pré" exigia escola: "Prefeitura…" não é Infantil
   if (/integral/i.test(n)) return 3;
   if (/interior/i.test(n)) return 4;
   const i = PHASE_ORDER.indexOf((phase ?? "").toUpperCase());
