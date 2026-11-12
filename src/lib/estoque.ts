@@ -90,6 +90,9 @@ export async function releaseWeekReservations(tx: Prisma.TransactionClient, week
 // v0.16 — transação única com TRAVA atômica: o updateMany só marca a guia se
 // confirmedAt ainda for nulo. Clique duplo ou 2 abas: quem chegar primeiro
 // confirma, o outro recebe already=true (a rota devolve 409 "já confirmada").
+// v0.44 — userId é o ID DO USUÁRIO (o nome é resolvido na leitura, na rota
+// de guias): confirmedBy guarda sempre ID — antes a confirmação gravava nome
+// e o suplemento gravava ID, metade do histórico não casava com a outra.
 export interface ConfirmGuideResult {
   already: boolean;          // true = alguém confirmou antes (ou guia não existe)
   itens: number;

@@ -21,6 +21,14 @@ export const authOptions: NextAuthOptions = {
       },
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) return null;
+        // v0.44 — banco fora do ar NÃO é "Email ou senha inválidos" (o
+        // usuário mudava a senha achando que tinha errado). O catch-cego
+        // antigo engolia o erro do banco e devolvia null = credencial ruim.
+        // Agora: falha de banco lança um erro com MARCADOR estável — o
+        // NextAuth entrega authorize-thrown como error=<mensagem> na
+        // resposta (401), e a tela de login mostra "falha de conexão" em
+        // vez de "senha inválida". Só retorna null o que É falha de
+        // autenticação (conta inexistente, desativada, senha errada).
         try {
           const user = await db.user.findUnique({ where: { email: credentials.email } });
           if (!user || !user.active) return null;
@@ -31,8 +39,9 @@ export const authOptions: NextAuthOptions = {
             detail: user.role,
           });
           return { id: user.id, email: user.email, name: user.name, role: user.role } as never;
-        } catch {
-          return null;
+        } catch (e) {
+          console.error("[auth] login falhou fora da autenticação (banco?):", e);
+          throw new Error("SERVICO_INDISPONIVEL");
         }
       },
     }),

@@ -4,7 +4,7 @@
 // contas de demonstração (não existem mais) e sem texto de venda no painel
 // lateral. Mostrar/ocultar senha incluído.
 
-import { useState, useEffect } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { signIn } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,16 +16,19 @@ export function LoginView() {
   const [pass, setPass] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [err, setErr] = useState("");
-  const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
 
   // v0.16 — quando a sessão expira (ou a conta é desativada no meio do uso),
-  // o app volta para cá com ?sessao=expirada — explica em vez de só “sumir”
-  useEffect(() => {
-    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("sessao") === "expirada") {
-      setInfo("Sua sessão terminou. Entre novamente.");
-    }
-  }, []);
+  // o app volta para cá com ?sessao=expirada — explica em vez de só “sumir”.
+  // v0.44 — lido SEM efeito (o set-state-in-effect do ESLint/React 19): a
+  // URL é um estado externo, o useSyncExternalStore lê o snapshot do cliente
+  // DEPOIS da hidratação (o servidor vê false — sem mismatch); não há
+  // assinatura porque a URL não muda sem navegação.
+  const sessaoExpirou = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get("sessao") === "expirada",
+    () => false,
+  );
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,7 +36,17 @@ export function LoginView() {
     setLoading(true);
     try {
       const r = await signIn("credentials", { email, password: pass, redirect: false });
-      if (r?.error) setErr("Email ou senha inválidos");
+      // v0.44 — o marcador vem do authorize (auth.ts): banco fora não é
+      // "senha errada". Qualquer outro erro de credencial segue o aviso usual.
+      if (r?.error === "SERVICO_INDISPONIVEL") {
+        setErr("Falha de conexão com o servidor — tente novamente em instantes");
+      } else if (r?.error) {
+        setErr("Email ou senha inválidos");
+      }
+    } catch {
+      // v0.44 — signIn que REJEITA (rede fora do navegador): mensagem
+      // honesta, não botão mudo
+      setErr("Falha de conexão com o servidor — tente novamente em instantes");
     } finally {
       // v0.43 — o finally sempre solta o loading: se o signIn REJEITA (rede
       // fora, servidor fora do ar), o botão ficava "Entrando…" para sempre
@@ -84,9 +97,9 @@ export function LoginView() {
 
           <h2 className="text-xl font-semibold tracking-tight">Entrar</h2>
 
-          {info && (
+          {sessaoExpirou && (
             <div className="flex items-start gap-2 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 text-sky-800 dark:text-sky-300 text-sm px-3 py-2">
-              <Info className="w-4 h-4 shrink-0" /> {info}
+              <Info className="w-4 h-4 shrink-0" /> Sua sessão terminou. Entre novamente.
             </div>
           )}
           {err && (

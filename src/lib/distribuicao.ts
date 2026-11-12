@@ -53,12 +53,20 @@ export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
     arr.push(e);
     byProduct.set(e.productId, arr);
   }
+  const productIds = [...byProduct.keys()];
 
-  // histórico de rodízio: último fornecedor por (produto, escola) em semanas anteriores
+  // histórico de rodízio: último fornecedor por (produto, escola) em semanas
+  // anteriores. v0.44 — só os produtos DESTA semana: o fit.findMany trazia o
+  // ano inteiro (45 semanas × 26 escolas × todos os produtos) para usar um
+  // punhado de chaves — a tela de distribuição abria mais devagar a cada
+  // semana de histórico.
   const week = await db.week.findUnique({ where: { id: weekId } });
   const pastFits = week
     ? await db.fit.findMany({
-        where: { week: { yearId: week.yearId, startDate: { lt: week.startDate } } },
+        where: {
+          productId: { in: productIds },
+          week: { yearId: week.yearId, startDate: { lt: week.startDate } },
+        },
         include: { week: true },
       })
     : [];
@@ -67,14 +75,29 @@ export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
     lastSupplierAll.set(`${f.productId}:${f.schoolId}`, f.supplierId);
   }
 
+  // v0.44 — TODAS as licitações dos produtos da semana em UMA consulta (era
+  // 1 findMany por produto dentro do loop — N+1 clássico: 40 perecíveis =
+  // 40 idas ao banco antes de desenhar a tela). Ordenação por nome do
+  // fornecedor feita em memória, igual ao orderBy antigo.
+  const licitsAll = productIds.length
+    ? await db.licitation.findMany({
+        where: { productId: { in: productIds }, active: true, supplier: { active: true } },
+        include: { supplier: true },
+      })
+    : [];
+  const licitsByProduct = new Map<string, typeof licitsAll>();
+  for (const l of licitsAll) {
+    const arr = licitsByProduct.get(l.productId) ?? [];
+    arr.push(l);
+    licitsByProduct.set(l.productId, arr);
+  }
+
   const plans: PlanProduct[] = [];
   for (const [productId, list] of byProduct) {
     const product = list[0].product;
-    const licits = await db.licitation.findMany({
-      where: { productId, active: true, supplier: { active: true } },
-      include: { supplier: true },
-      orderBy: { supplier: { name: "asc" } },
-    });
+    const licits = (licitsByProduct.get(productId) ?? [])
+      .slice()
+      .sort((a, b) => a.supplier.name.localeCompare(b.supplier.name, "pt-BR"));
     const schools: SplitSchool[] = list.map((e) => ({
       schoolId: e.schoolId, schoolName: e.school.name, quantity: e.quantity,
     }));
@@ -92,7 +115,7 @@ export async function suggestPlan(weekId: string): Promise<PlanProduct[]> {
     const suppliers: PlanSupplier[] = licits.map((l) => ({
       licitId: l.id, supplierId: l.supplierId, supplierName: l.supplier.name,
       licitName: l.licitName, balance: l.balance, balanceTotal: l.balanceTotal,
-      price: l.price,
+      price: Number(l.price), // v0.44 — Decimal(12,2) → number na borda
     }));
     const lastSupplier: Record<string, string> = {};
     for (const s of schools) {

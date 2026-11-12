@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
 import { PHASE_ORDER } from "@/lib/phases";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
+import { estimateRef, plainPrice } from "@/lib/pricing";
 
 // /api/reports — v0.12 (repaginação v0.11 + ajustes do gestor)
 //
@@ -117,18 +118,29 @@ export async function GET(req: Request) {
   // mesma ordem de categorias do Cadastros/grade (Setting catOrder — v0.14)
   const rankCat = catRankFn(await orderedCategories());
 
-  // preço estimado por produto × semestre: MÉDIA das licitações ativas do
-  // produto (determinístico — antes era "a primeira que viesse"); sem
-  // licitação → preço de referência do cadastro (price / price2)
+  // v0.44 — preço estimado pela RECEITA ÚNICA do pricing.ts (estimateRef):
+  // média das licitações ativas do produto NO SEMESTRE (determinístico —
+  // antes era "a primeira que viesse"); sem licitação com preço → preço de
+  // referência do cadastro (price/price2) no semestre. É a MESMA fórmula da
+  // grade do lançamento — a mesma semana dá o mesmo total nas duas telas.
+  // (Pedido impresso/bandeja usam o preço do próprio fornecedor: licitPrice
+  // no mesmo módulo — diferença entre ele e a média é informação real.)
+  // Decimal(12,2) do banco vira number nas bordas.
+  const licitsByProduct = new Map<string, typeof licits>();
+  for (const l of licits) {
+    const arr = licitsByProduct.get(l.productId) ?? [];
+    arr.push(l);
+    licitsByProduct.set(l.productId, arr);
+  }
   const priceOf = (pid: string, sem: number): number => {
-    const ls = licits.filter((l) => l.productId === pid);
-    if (ls.length) {
-      const vals = ls.map((l) => (sem === 2 ? (l.price2 ?? l.price) : l.price)).filter((v) => v > 0);
-      if (vals.length) return vals.reduce((a, b) => a + b, 0) / vals.length;
-    }
+    const ls = licitsByProduct.get(pid) ?? [];
     const p = prodById.get(pid);
-    if (!p) return 0;
-    return sem === 2 ? (p.price2 ?? p.price) : p.price;
+    if (!p && ls.length === 0) return 0;
+    return estimateRef(
+      ls.map((l) => plainPrice(l)),
+      p ? plainPrice(p) : { price: 0 },
+      sem,
+    );
   };
 
   // ── 4. colunas de tempo (canônicas — o fix do desalinhamento) ────────────
@@ -275,6 +287,6 @@ export async function GET(req: Request) {
     byCategory,
     bySchool,
     rows,
-    rodape: "Valores estimados: quantidade × preço licitado (média das licitações ativas; referência do cadastro quando não licitado).",
+    rodape: "Valores estimados: quantidade × preço do semestre — média das licitações ativas (referência do cadastro quando não licitado); pedidos por fornecedor usam o preço próprio dele (receita única do sistema).",
   });
 }

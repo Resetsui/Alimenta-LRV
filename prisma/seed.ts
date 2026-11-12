@@ -49,7 +49,8 @@ const num = (v: string | number | null | undefined): number => {
 const d = (y: number, m: number, day: number, hh = 0): Date => new Date(y, m - 1, day, hh, 0, 0);
 const addDays = (dt: Date, n: number): Date => new Date(dt.getTime() + n * 86400000);
 const fmtBR = (dt: Date): string =>
-  `${String(dt.getDate()).padStart(2, "0")}/${String(dt.getMonth() + 1).padStart(2, "0")}`;
+  // v0.44 — datas puras vivem à meia-noite UTC: ler pela data UTC
+  `${String(dt.getUTCDate()).padStart(2, "0")}/${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
 
 // ─── 0. Limpar ───────────────────────────────────────────────────────────────
 async function wipe() {
@@ -298,11 +299,13 @@ async function main() {
   interface Wk { start: Date; sem: number; month: number; idx: number; status: string }
   const mkWeeks = (y: number, fromM: number, fromD: number, toM: number, toD: number, yearId: string, firstIdx: number) => {
     const out: Wk[] = [];
-    let dt = new Date(y, fromM - 1, fromD);
-    const end = new Date(y, toM - 1, toD);
+    // v0.44 — semanas à meia-noite UTC (convenção das datas puras): o
+    // new Date(y, m, d) LOCAL nascia deslocado fora do fuso UTC
+    let dt = new Date(Date.UTC(y, fromM - 1, fromD));
+    const end = new Date(Date.UTC(y, toM - 1, toD));
     let idx = firstIdx;
     while (dt <= end) {
-      const month = dt.getMonth() + 1;
+      const month = dt.getUTCMonth() + 1;
       out.push({
         start: new Date(dt),
         sem: month >= 2 && month <= 7 ? 1 : 2,

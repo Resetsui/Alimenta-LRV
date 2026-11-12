@@ -2,11 +2,16 @@ import { PHASE_ORDER } from "@/lib/phases";
 
 // ─── Formatação de nomes de escola (compartilhado) · v0.42 ───────────────────
 // Tirado de impressos.tsx (era local): o mesmo código agora serve ao diálogo
-// de pedido extra (Impressos e Lançamento) e ao motor de impressão — uma
-// receita só, para o mesmo nome abreviar SEMPRE igual.
+// de pedido extra (Impressos e Lançamento), ao motor de impressão e, desde a
+// v0.44, também aos Relatórios — uma receita só, para o mesmo nome abreviar
+// SEMPRE igual (antes o Relatórios tinha uma cópia própria e divergente: a
+// mesma escola abreviava de um jeito no impresso e de outro no relatório).
 
 // nome curto p/ coluna vertical e grade de assinatura (prefixos abreviados)
 const SCHOOL_ABBR: [RegExp, string][] = [
+  [/^EMEF /i, ""], // EMEF/CMEI: a sigla já é curta — o nome que importa
+  [/^CMEI /i, ""],
+  [/^Escola Municipal /i, "EM "],
   [/^Fund\. Integral /i, "F.Int. "],
   [/^Fund\. Regular /i, "F.Reg. "],
   [/^Pré[- ]Escola /i, "Pré-Esc. "],

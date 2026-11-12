@@ -99,8 +99,16 @@ export const fmtBR = (dt: Date | string): string => {
   return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
 
-export const fmtQty = (n: number): string =>
-  Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
+// v0.44 — 2 casas decimais: quantidades da merenda andam em múltiplos de
+// 0,25 e o toFixed(1) ARREDONDAVA o 2,25 para "2,3" no documento oficial —
+// pior, a soma das células EXIBIDAS não batia com o TOTAL (cada célula perdia
+// até 0,05 no arredondamento). Agora: inteiro sem casas, o resto com até 2
+// casas (zero à direita não aparece: 2,3 continua "2,3"; 2,25 vira "2,25").
+export const fmtQty = (n: number): string => {
+  const r = Math.round(n * 100) / 100;
+  if (Number.isInteger(r)) return String(r);
+  return r.toFixed(2).replace(/0+$/, "").replace(".", ",");
+};
 
 export const fmtMoney = (n: number): string =>
   n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });

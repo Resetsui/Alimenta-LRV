@@ -655,7 +655,10 @@ export function ImpressosView() {
             <div className="space-y-1.5">
               <Label>Itens estocáveis</Label>
               <div className="grid grid-cols-2 gap-1.5">
-                {stockProducts.slice(0, 40).map((p) => (
+                {/* v0.44 — sem slice(0,40): o catálogo de estocáveis passou de
+                    40 itens e o resto SUMIA do suplemento (o próprio diálogo
+                    já rola — max-h-[52vh] overflow-y-auto lá em cima) */}
+                {stockProducts.map((p) => (
                   <div key={p.id} className="flex items-center gap-2 rounded-lg border px-2 h-9">
                     <span className="text-xs truncate flex-1">{p.name}</span>
                     <Input

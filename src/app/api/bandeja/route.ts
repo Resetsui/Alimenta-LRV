@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { WEEK_LABEL, fmtBR } from "@/lib/calendar";
+import { licitPrice, plainPrice } from "@/lib/pricing";
 
 // /api/bandeja — v0.28: envia os pedidos PERECÍVEIS da semana (distribuição
 // fechada, ENVIADA) para a "bandeja" do sistema de contratos, que propõe os
@@ -45,8 +46,14 @@ interface BandejaItem {
   estimatedPrice: number;
 }
 
-// leitura tolerante da tabela: antes do SQL rodar no Supabase a tabela não
-// existe — o chip do impressos mostra nada em vez de estourar erro
+// v0.44 — a leitura tolera SÓ "a tabela ainda não existe no Supabase" (o
+// SQL da ponte pode não ter rodado ainda — o chip do impressos mostra nada).
+// Qualquer OUTRO erro (banco fora do ar, permissão, SQL) agora PROPAGA: um
+// catch-cego devolvia [] e o chip dizia "nada enviado" com o banco caído.
+const isMissingTable = (e: unknown): boolean => {
+  const msg = e instanceof Error ? e.message : String(e);
+  return msg.includes("does not exist") || msg.includes("não existe");
+};
 async function bandejaRows(weekId: string): Promise<{ semana: string; version: number; status: string; total: number; reason: string | null }[]> {
   try {
     return await db.$queryRaw<{ semana: string; version: number; status: string; total: number; reason: string | null }[]>`
@@ -54,8 +61,9 @@ async function bandejaRows(weekId: string): Promise<{ semana: string; version: n
       FROM public.bandeja_pedidos
       WHERE week_id = ${weekId}
     `;
-  } catch {
-    return [];
+  } catch (e) {
+    if (isMissingTable(e)) return [];
+    throw e;
   }
 }
 
@@ -130,7 +138,9 @@ export async function POST(req: Request) {
     db.product.findMany({ where: { id: { in: [...new Set(items.map((i) => i.productId))] } } }),
     db.licitation.findMany({
       where: { productId: { in: [...new Set(items.map((i) => i.productId))] }, active: true },
-      select: { supplierId: true, productId: true, licitName: true, price: true },
+      // v0.44 — price2 junto: a estimativa usa o preço DO SEMESTRE da
+      // semana (receita única do pricing.ts, igual ao pedido impresso)
+      select: { supplierId: true, productId: true, licitName: true, price: true, price2: true },
     }),
   ]);
   const prodById = new Map(products.map((p) => [p.id, p]));
@@ -156,7 +166,9 @@ export async function POST(req: Request) {
       // só perecíveis: estocável é compra direta/CD e não sai para a bandeja
       if (!p || p.isStockable || !p.active) { estocaveisIgnorados += 1; continue; }
       const licit = licitBy.get(`${o.supplierId}|${pid}`);
-      const price = licit?.price ?? 0;
+      // preço DO PRÓPRIO fornecedor no semestre da semana (v0.44 — antes
+      // sempre o do 1º sem; Decimal vira number na borda)
+      const price = licit ? licitPrice(plainPrice(licit), week.semester) : 0;
       payload.push({
         licitName: licit?.licitName ?? p.name,
         productName: p.name,
@@ -181,7 +193,7 @@ export async function POST(req: Request) {
     // essa versão já virou pedido lá? então esta corrida é re-envio velho — não mexe
     const existing = await db.$queryRaw<{ status: string }[]>`
       SELECT status FROM public.bandeja_pedidos WHERE chave_externa = ${p.chave}
-    `.catch(() => [] as { status: string }[]);
+    `.catch((e: unknown) => (isMissingTable(e) ? [] as { status: string }[] : Promise.reject(e)));
     const cur = existing[0];
     if (cur && (cur.status === "CONFIRMADO" || cur.status === "REJEITADO")) {
       enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} já ${cur.status === "CONFIRMADO" ? "confirmada" : "recusada"} lá — nada alterado` });

@@ -42,10 +42,15 @@ export async function GET() {
     catOrder,
     products: products.map((p) => ({
       ...p,
+      // v0.44 — dinheiro (Decimal 12,2 no banco) vira number no JSON
+      price: Number(p.price),
+      price2: p.price2 == null ? null : Number(p.price2),
       usage: { entries: ue.get(p.id) ?? 0, movements: um.get(p.id) ?? 0, licits: ul.get(p.id) ?? 0, fits: uf.get(p.id) ?? 0 },
       licitations: (licitsByProduct.get(p.id) ?? []).map((l) => ({
         id: l.id, supplier: l.supplier.name, supplierId: l.supplierId, isAF: l.supplier.isAF,
-        licitName: l.licitName, price: l.price, price2: l.price2, balance: l.balance, capacity: l.capacity,
+        licitName: l.licitName, price: Number(l.price),
+        price2: l.price2 == null ? null : Number(l.price2),
+        balance: l.balance, capacity: l.capacity,
       })),
     })),
   });

@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { fmtBR } from "@/lib/calendar";
+import { licitPrice, plainPrice } from "@/lib/pricing";
 
 // /api/orders — pedidos por fornecedor (A4) com versões REV + pedidos EXTRA
 // GET: pedidos semanais (matriz escolas) e extras (itens agrupados por produto
@@ -62,7 +63,10 @@ export async function GET(req: Request) {
     // (mesmo produto com 2 fornecedores = 2 valores diferentes)
     db.licitation.findMany({
       where: { productId: { in: productIds }, active: true },
-      select: { supplierId: true, productId: true, licitName: true, price: true },
+      // v0.44 — price2 junto: o pedido do 2º semestre usa o preço DO
+      // semestre (antes só o do 1º — o impresso de agosto ainda saía com o
+      // preço de fevereiro)
+      select: { supplierId: true, productId: true, licitName: true, price: true, price2: true },
     }),
   ]);
 
@@ -70,8 +74,13 @@ export async function GET(req: Request) {
   const schoolById = new Map(schools.map((s) => [s.id, s]));
   const licitBy = new Map(licits.map((l) => [`${l.supplierId}|${l.productId}`, l]));
   const licitNameOf = (supplierId: string, productId: string) => licitBy.get(`${supplierId}|${productId}`)?.licitName ?? null;
-  // preço licitado DESTE fornecedor para o produto (0 = sem preço cadastrado)
-  const priceOf = (supplierId: string, productId: string) => licitBy.get(`${supplierId}|${productId}`)?.price ?? 0;
+  // preço licitado DESTE fornecedor para o produto NO SEMESTRE DA SEMANA
+  // (v0.44 — receita única do pricing.ts; 0 = sem preço cadastrado). Decimal
+  // do banco vira number aqui — o JSON só carrega number.
+  const priceOf = (supplierId: string, productId: string) => {
+    const l = licitBy.get(`${supplierId}|${productId}`);
+    return l ? licitPrice(plainPrice(l), week.semester) : 0;
+  };
 
   // agrupar por fornecedor, mantendo apenas a MAIOR versão (a atual; anteriores = histórico REV)
   const bySupplier = new Map<string, {

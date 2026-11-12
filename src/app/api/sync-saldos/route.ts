@@ -510,11 +510,13 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       const licit = currentById.get(id);
       if (!licit) continue;
       const price = priceOf(p);
+      // v0.44 — price/balanceMoney são Decimal(12,2) no banco: Number() na
+      // comparação (o JSON e as contas continuam number)
       const same =
         Math.abs(licit.balance - p.saldo) < 0.001 &&
-        Math.abs((licit.balanceMoney ?? -1) - p.saldoRs) < 0.001 &&
+        Math.abs((Number(licit.balanceMoney) || -1) - p.saldoRs) < 0.001 &&
         Math.abs((licit.balanceTotal ?? -1) - p.licitado) < 0.001 &&
-        (price <= 0 || Math.abs(licit.price - price) < 0.005);
+        (price <= 0 || Math.abs(Number(licit.price) - price) < 0.005);
       // v0.22 — o seguro do nome livre para itens ANTIGOS: casou pelo nome
       // do produto e o campo está vazio → grava o nome cru junto (nunca
       // sobrescreve; item que já tem licitName, manual ou de sync, não é
@@ -774,7 +776,20 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   }[] = [];
 
   if (pedidosOk) {
-    const existingRec = await db.recebimento.findMany();
+    // v0.44 — o espelho lia a tabela INTEIRA a cada sync (cresce para
+    // sempre). Só duas fatias importam: (a) recebimentos ATIVOS (quantity>0
+    // — os únicos que podem virar cancelamento/baixa se o pedido sumir LÁ)
+    // e (b) os itens que vieram NESTA corrida (qualquer um deles pode ter
+    // mudado). O resto (zerados que continuam zerados) fica no banco sem
+    // viajar — a carga por corrida para de crescer com o histórico.
+    const existingRec = await db.recebimento.findMany({
+      where: {
+        OR: [
+          { quantity: { gt: 0 } },
+          { orderItemId: { in: pedidos.map((r) => r.order_item_id) } },
+        ],
+      },
+    });
     const recByItem = new Map(existingRec.map((r) => [r.orderItemId, r]));
     const asDate = (d: Date | string | null): Date | null =>
       d ? (d instanceof Date ? d : new Date(d)) : null;
@@ -896,6 +911,14 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   // recebidos por inteiro, com entrega prevista ≥ hoje−14d — o que o CD
   // espera chegar (para se programar). Só leitura, sai no relatório e no
   // Estoque CD (Setting saldoSync).
+  // v0.44 — ordenação por DATA DE VERDADE: era a.localeCompare(b) na string
+  // "dd/mm" já formatada — "01/12" vinha antes de "31/10" (o mês é o último
+  // na string, o primeiro na ordem lexicográfica). A data crua decide; sem
+  // data vai para o fim. O map preserva a ordem (sort ANTES de formatar).
+  const entregaTs = (p: PedidoRow): number => {
+    const d = p.delivery ? new Date(p.delivery) : null;
+    return d && Number.isFinite(d.getTime()) ? d.getTime() : Number.POSITIVE_INFINITY;
+  };
   const emTransito = pedidosOk
     ? pedidos
         .filter((p) => {
@@ -905,6 +928,11 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
           const d = p.delivery ? new Date(p.delivery) : null;
           return !d || d.getTime() >= Date.now() - TRANSITO_JANELA_MS;
         })
+        .sort((a, b) =>
+          entregaTs(a) - entregaTs(b) ||
+          a.product_name.localeCompare(b.product_name, "pt-BR") ||
+          a.contract_name.localeCompare(b.contract_name, "pt-BR"))
+        .slice(0, 100)
         .map((p) => {
           const pid = matchProduct2(p.product_name);
           const sid = matchSupplier2(p.contract_name);
@@ -919,8 +947,6 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
             status: p.order_status,
           };
         })
-        .sort((a, b) => a.entrega.localeCompare(b.entrega) || a.produto.localeCompare(b.produto, "pt-BR"))
-        .slice(0, 100)
     : [];
 
   const summary = {

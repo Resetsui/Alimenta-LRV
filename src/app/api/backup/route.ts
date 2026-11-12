@@ -59,16 +59,28 @@ export async function GET() {
     recebimentos: recebimentos.length,
   };
 
+  // v0.44 — dinheiro em Decimal(12,2) no banco: o JSON.stringify de um
+  // Decimal vira STRING ("12.50"). O backup é para RECONSTRUÇÃO — os valores
+  // gravados como número (o formato que o Prisma aceita de volta), não como
+  // string. Campos de quantidade continuam number nativos (Float).
+  const numMoney = <T extends { price: unknown; price2?: unknown; balanceMoney?: unknown }>(r: T) => ({
+    ...r,
+    price: r.price == null ? null : Number(r.price),
+    ...(r.price2 !== undefined ? { price2: r.price2 == null ? null : Number(r.price2) } : {}),
+    ...(r.balanceMoney !== undefined ? { balanceMoney: r.balanceMoney == null ? null : Number(r.balanceMoney) } : {}),
+  });
   const payload = {
     _aviso:
       "Backup completo do LRV Alimenta — guarde em local seguro (contém senhas criptografadas e dados da rede). Para restaurar, envie ao suporte; não edite este arquivo.",
     app: "lrv-alimenta",
-    versao: "v0.42",
+    versao: "v0.44",
     geradoEm: new Date().toISOString(),
     geradoPor: me.name,
     counts,
     dados: {
-      users, years, weeks, schools, products, suppliers, licitations, assignments,
+      users, years, weeks, schools,
+      products: products.map(numMoney), suppliers,
+      licitations: licitations.map(numMoney), assignments,
       weekEntries, fits, supplierOrders, supplierOrderItems, dispatchGuides,
       dispatchGuideItems, stockMovements, auditLogs, settings, recebimentos,
     },

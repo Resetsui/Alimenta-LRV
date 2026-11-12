@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.43
+# LRV Alimenta · v0.44
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,141 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.44 (patch — no Codespace, ~4 min + 1 passo de banco + deploy)
+
+> **Consistência de ponta a ponta.** Oito inconsistências que davam números
+> diferentes para a MESMA semana em telas diferentes (custo estimado com 3
+> fórmulas, abreviação de escola divergente, 2,25 impresso como "2,3", fuso e
+> semestre com regras duplicadas), e uma leva de melhorias de higiene
+> (dinheiro em Decimal, N+1s, whitelist, ESLint limpo).
+
+**O que mudou, em resumo:**
+
+- **"Custo estimado" com UMA fórmula** (`src/lib/pricing.ts`, novo): antes a
+  grade do lançamento usava a média das licitações do 1º semestre (ignorava o
+  preço do 2º), o relatório usava a média por semestre e o pedido impresso /
+  bandeja usavam o preço do próprio fornecedor — a mesma semana dava totais
+  diferentes em cada tela. Agora: contexto COM fornecedor usa o preço DELE
+  no semestre; SEM fornecedor (grade e relatórios) usa a média das licitações
+  ativas no semestre; sem licitação com preço, o de referência do cadastro
+  (price/price2). Grade e relatório da mesma semana agora dão o MESMO total;
+  pedido por fornecedor pode diferir da média — é o preço real dele.
+- **Abreviação de escola numa receita só**: o Relatórios mantinha uma cópia
+  própria (e divergente) da tabela de abreviações — a mesma escola abreviava
+  de um jeito no impresso e de outro no relatório. As duas receitas foram
+  fundidas no `school-format.ts` (EMEF/CMEI saem, "Escola Municipal" vira
+  "EM", "Fund. Integral" vira "F.Int." etc.).
+- **Quantidade com 2 casas**: `fmtQty` arredondava a 1 casa — o 2,25 kg saía
+  "2,3" no documento oficial e a soma das células exibidas podia não bater
+  com o TOTAL. Agora até 2 casas (zero à direita não aparece: 2,3 segue
+  "2,3"; 2,25 sai "2,25").
+- **`confirmedBy` sempre ID**: a confirmação de despacho gravava o NOME e a
+  guia suplementar gravava o ID — metade do histórico não casava com a
+  outra. Grava-se ID sempre; o nome continua resolvido na leitura.
+- **Fuso único (UTC)**: o calendário lia datas com o ano/mês LOCAIS do
+  servidor e mandava horas sem "Z" — funciona no deploy UTC da Vercel, mas
+  quebra o dia em qualquer outro fuso (off-by-one latente). Todas as datas
+  puras nascem e são lidas em UTC (`mondaysOf`, recorte do ano, semestre,
+  mês; o diálogo de datas manda "yyyy-mm-dd" e o servidor grava meia-noite
+  UTC).
+- **Semestre numa regra só**: `semesterOf` do `calendar.ts` (fev–jul = 1º,
+  ago–jan = 2º) usada pelo servidor E pelo cliente — antes o cliente dizia
+  1º semestre em janeiro e o servidor 2º (a semana sumia da lista certa).
+- **"Em trânsito" por data de verdade**: ordenava pela STRING "dd/mm"
+  formatada ("01/12" vinha antes de "31/10"). Agora a data crua decide.
+- **README em dia**: título v0.44 + retrospectiva v0.27–v0.41 abaixo.
+- **Dinheiro em Decimal(12,2)**: preços e saldo em R$ saíram do Float (ponto
+  flutuante binário não representa centavos exatamente). Quantidades
+  (kg/un/L) continuam Float. **Muda o banco** — passo 3 abaixo.
+- **N+1s e full-scans**: a tela de distribuição buscava 1 consulta de
+  licitações POR produto e o ano INTEIRO de encaixes para o rodízio (agora 1
+  consulta com os produtos da semana); a ponte de recebimentos lia o espelho
+  completo toda sincronização (agora só recebimentos ativos + itens da
+  corrida).
+- **GET não escreve mais**: a correção única do closeDue legado (v0.19) saiu
+  dos GETs de semanas/dashboard — os dados já foram corrigidos
+  progressivamente pelas próprias telas desde a v0.19; o código que
+  re-executava a cada leitura foi removido.
+- **Erro de banco não é "vazio"**: o chip da bandeja devolvia "nada
+  enviado" com o banco caído (catch-cego → `[]`) — agora tolera SÓ "tabela
+  ainda não criada" e propaga o resto; o login com banco fora não diz mais
+  "Email ou senha inválidos" (diz "falha de conexão").
+- **Fornecedor com whitelist**: POST e PATCH de fornecedores gravavam o
+  corpo inteiro (`as never`) — agora só os campos conhecidos, como nos
+  demais cadastros.
+- **Ajustes menores**: suplemento lista TODOS os estocáveis (o `slice(0,40)`
+  cortava o resto do catálogo); botões de ano do calendário vêm do banco
+  (não mais `[2026, 2027, 2028]` fixos); ESLint sem os 2 erros
+  `set-state-in-effect` (login e dashboard); `package-lock.json` removido (o
+  projeto é gerenciado pelo `bun.lock`); scaffold morto `api/route.ts`
+  ("Hello, world!") removido.
+
+1. Faça upload do `lrv-alimenta-patch-v0.44.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o lrv-alimenta-patch-v0.44.zip
+   ```
+2. **Apague os arquivos que saíram** (zip não apaga arquivo — 3 linhas):
+   ```bash
+   rm -f package-lock.json src/app/api/route.ts src/lib/close-due.ts
+   ```
+3. **Aplique o schema** (dinheiro Float → Decimal(12,2) em 5 colunas; nada é
+   apagado, os valores existentes são preservados com 2 casas):
+   ```bash
+   bun run db:push
+   ```
+4. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.44: custo estimado numa fórmula só, escola/semestre/fuso/quantidade consistentes, dinheiro em Decimal, N+1s e higiene (whitelist, ESLint, scaffolds)" && git push
+   ```
+   No Vercel: aguarde **Ready** e abra com `Ctrl+F5`.
+5. Conferência rápida: abra **Relatórios** num mês e compare o "Custo
+   estimado" com o rodapé do **Lançamento** da mesma semana — o total é o
+   MESMO agora. No **Cadastros › Calendário**, os botões de ano são os que
+   existem no banco. `bun run lint` sai sem erros.
+
+---
+
+## O que mudou nas v0.27–v0.41 (retrospectiva — o período sem changelog)
+
+> O README parou de ser atualizado na v0.26 e o código seguiu. Em vez de
+> reconstruir 15 seções de passo a passo (os patches já foram aplicados),
+> fica o registro resumido do que cada versão trouxe, na ordem.
+
+- **v0.27 — Rotas de impressão do pedido**: cada fornecedor ganhou rotas
+  configuráveis (unidades × produtos); o pedido impresso sai em blocos por
+  rota, página própria no mesmo documento.
+- **v0.28 — Bandeja do contratos**: os pedidos perecíveis da semana ENVIADA
+  vão para a bandeja do sistema de contratos (empenhos) com chip de situação
+  por fornecedor; envio só admin, idempotente por versão.
+- **v0.29 — Redistribuição limpa + login novo**: a redistribuição reconstrói
+  os pedidos da semana (fim do "pedido fantasma" de quem saiu do plano);
+  login repaginado; seletor de semana em Popover.
+- **v0.30 — Dashboard com pipeline**: o fluxo da semana em 4 tiles clicáveis,
+  divisão proporcional ao vivo na distribuição, skeletons no lugar do
+  spinner.
+- **v0.31 — Modo foco (1)**: Esc fecha, preview da semana com véu de busy,
+  tiles mais baixos.
+- **v0.32 — Fix de grid do dashboard** (display:grid explícito das colunas).
+- **v0.33 — Modo foco (2)**: recolhe o menu lateral a ícones.
+- **v0.34 — Detalhe do item** no dashboard: item × quem entrega × quantidade
+  em coluna fixa à direita.
+- **v0.35 — Master-detalhe**: visão ativa (escolas/fornecedores) com seleção
+  que reseta ao trocar de semana.
+- **v0.36 — Aba "Fornecedores"** consolidada a partir dos itens lançados;
+  painel remontado por key; seletor no idioma visual do lançamento.
+- **v0.37 — Ajustes intermediários de tela** (sem rastro no código).
+- **v0.38 — Cabeçalho do detalhe**: ações da semana subiram para o
+  cabeçalho; detalhe com scroll próprio no desktop.
+- **v0.39 — Rótulos e cor estável**: seções FLUXO da semana, bolinha da cor
+  da categoria por produto, rodapé da sidebar em cartão (usuário/papel).
+- **v0.40 — Topbar das views de semana**: cabeçalho despoluído, presença e
+  tema na sidebar.
+- **v0.41 — Topbar só onde tem semana**: faixa de seção volta a rolar com a
+  tabela.
 
 ---
 

@@ -597,10 +597,17 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
   // troca nunca pega carona em estado obsoleto — o painel sempre reflete a
   // linha clicada
   const [selFornIdx, setSelFornIdx] = useState(0);
-  useEffect(() => {
+  // v0.44 — reset DURANTE o render (o "adjust state when props change" do
+  // React), não mais em useEffect: setState sincrono dentro de efeito é o
+  // set-state-in-effect do ESLint/React 19 e forçava uma renderização extra
+  // por troca de semana. Renderizar com o estado já ajustado é o padrão
+  // recomendado — o React descarta a saída imediatamente e re-renderiza.
+  const [prevWeekId, setPrevWeekId] = useState(detail.week.id);
+  if (prevWeekId !== detail.week.id) {
+    setPrevWeekId(detail.week.id);
     setSelSchool(null);
     setSelFornIdx(0);
-  }, [detail.week.id]);
+  }
 
   // filtro de busca (sem acento) — alimenta as três abas
   const nq = norm(q.trim());

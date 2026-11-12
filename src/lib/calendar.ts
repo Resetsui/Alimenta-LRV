@@ -96,20 +96,29 @@ export function pipelineOf(w: {
   ];
 }
 
+// A regra de semestre do sistema inteiro (v0.44 — fonte única): 1º semestre
+// = fevereiro a julho, 2º = agosto a janeiro. Antes existiam 3 cópias
+// divergentes (weeks usava mês 2–7, o cliente usava mês ≤7 e o padrão do
+// filtro de Relatórios usava mês ≥8 — em JANEIRO cada uma dizia uma coisa).
+// Cliente e servidor importam DAQUI; qualquer ajuste futuro é um lugar só.
 export function semesterOf(month: number): 1 | 2 {
   return month >= 2 && month <= 7 ? 1 : 2;
 }
 
-// Gera todas as segundas de um intervalo (calendário do ano)
+// Gera todas as segundas de um intervalo (calendário do ano). v0.44 — opera
+// em UTC: datas "puras" do sistema vivem à meia-noite UTC (ver fmtBR) e o
+// getDay/setDate LOCAIS deslocavam o dia em servidor fora do fuso UTC — a
+// semana podia nascer na domingo/meia-noite-e-um-minuto de outro dia.
 export function mondaysOf(from: Date, to: Date): Date[] {
   const out: Date[] = [];
   // alinhar para segunda
-  const d = new Date(from);
-  const dow = (d.getDay() + 6) % 7; // 0=segunda
-  if (dow !== 0) d.setDate(d.getDate() - dow);
-  while (d <= to) {
+  const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
+  const dow = (d.getUTCDay() + 6) % 7; // 0=segunda
+  if (dow !== 0) d.setUTCDate(d.getUTCDate() - dow);
+  const end = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
+  while (d.getTime() <= end) {
     out.push(new Date(d));
-    d.setDate(d.getDate() + 7);
+    d.setUTCDate(d.getUTCDate() + 7);
   }
   return out;
 }

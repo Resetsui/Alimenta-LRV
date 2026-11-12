@@ -5,6 +5,7 @@ import { api, useApp, fmtBR, dateOnly } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
+import { semesterOf } from "@/lib/calendar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1555,6 +1556,9 @@ function CalendarioTab() {
   const setWeek = useApp((s) => s.setWeek);
   const [year, setYear] = useState(new Date().getFullYear());
   const [weeks, setWeeks] = useState<WeekRow[] | null>(null);
+  // v0.44 — anos dos botões vêm do banco (o que existe + o próximo), não
+  // mais de uma lista fixa [2026, 2027, 2028] no código
+  const [years, setYears] = useState<number[]>([]);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
   const [reopenOf, setReopenOf] = useState<WeekRow | null>(null);
@@ -1563,7 +1567,12 @@ function CalendarioTab() {
   const [shiftFollowing, setShiftFollowing] = useState(false);
 
   const load = (y: number) => {
-    api<{ weeks: WeekRow[] }>(`/api/weeks?year=${y}`).then((r) => setWeeks(r.weeks)).catch((e) => toast.error(e.message));
+    api<{ weeks: WeekRow[]; years?: number[] }>(`/api/weeks?year=${y}`)
+      .then((r) => {
+        setWeeks(r.weeks);
+        if (r.years && r.years.length > 0) setYears(r.years);
+      })
+      .catch((e) => toast.error(e.message));
   };
   useEffect(() => { load(year); }, [year]);
 
@@ -1571,13 +1580,18 @@ function CalendarioTab() {
     if (!editId) return;
     try {
       const body: Record<string, unknown> = { id: editId, shiftFollowing };
-      if (form.startDate) body.startDate = `${form.startDate}T12:00:00`;
+      // v0.44 — datas "puras" viajam SEM hora (yyyy-mm-dd): o servidor grava
+      // à meia-noite UTC (a convenção das datas do sistema, ver calendar.ts).
+      // Antes o cliente mandava T12:00:00/T08:00:00… sem Z — o servidor
+      // interpretava na hora LOCAL dele e a data nascia deslocada em
+      // qualquer fuso que não fosse o da Vercel.
+      if (form.startDate) body.startDate = form.startDate;
       // v0.19 — 15h de Cuiabá = 19:00 UTC (horário único do fechamento;
       // o Z é intencional: independe do fuso do servidor)
       if (form.closeDue) body.closeDue = `${form.closeDue}T19:00:00Z`;
-      if (form.dispatchFrom) body.dispatchFrom = `${form.dispatchFrom}T08:00:00`;
-      if (form.dispatchTo) body.dispatchTo = `${form.dispatchTo}T16:00:00`;
-      if (form.deliveryDate) body.deliveryDate = `${form.deliveryDate}T07:00:00`;
+      if (form.dispatchFrom) body.dispatchFrom = form.dispatchFrom;
+      if (form.dispatchTo) body.dispatchTo = form.dispatchTo;
+      if (form.deliveryDate) body.deliveryDate = form.deliveryDate;
       if (form.note !== undefined) body.note = form.note || null;
       const r = await api<{ moved: number; deltaDays: number }>("/api/weeks", { method: "PATCH", body: JSON.stringify(body) });
       toast.success(
@@ -1613,12 +1627,15 @@ function CalendarioTab() {
   };
 
   if (!weeks) return <Loading />;
-  const bySemester = [1, 2].map((sem) => ({ sem, list: weeks.filter((w) => (dateOnly(w.startDate).getMonth() + 1 <= 7 ? 1 : 2) === sem) }));
+  // v0.44 — semestre pela regra ÚNICA do calendar.ts (fev–jul = 1º, ago–jan
+  // = 2º). A regra local "mês ≤ 7" divergia do servidor em JANEIRO (aqui era
+  // 1º semestre, lá 2º — a semana sumia da lista certa).
+  const bySemester = [1, 2].map((sem) => ({ sem, list: weeks.filter((w) => semesterOf(dateOnly(w.startDate).getMonth() + 1) === sem) }));
 
   return (
     <>
       <div className="flex flex-wrap gap-2 items-center">
-        {[2026, 2027, 2028].map((y) => (
+        {(years.length > 0 ? years : [year]).map((y) => (
           <Button key={y} size="sm" variant={y === year ? "default" : "outline"} onClick={() => setYear(y)}>{y}</Button>
         ))}
         <Button size="sm" variant="outline" onClick={() => setPrepareYear(true)}>

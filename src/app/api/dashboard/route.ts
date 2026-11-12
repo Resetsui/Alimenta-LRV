@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
 import { fmtBR } from "@/lib/calendar";
-import { fixLegacyCloseDue } from "@/lib/close-due";
 import { stockLayers } from "@/lib/estoque";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
 
@@ -14,11 +13,9 @@ export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  // v0.19 — antes de qualquer leitura de semana: sobe o closeDue legado
-  // (17:00 UTC = 13h de Cuiabá) para 19:00 UTC = 15h de Cuiabá. Idempotente
-  // e atômico — ver src/lib/close-due.ts. É aqui e no GET /api/weeks que as
-  // telas de prazo (Iniciar, calendário, Cadastros) buscam os dados.
-  await fixLegacyCloseDue();
+  // v0.44 — a correção única do closeDue legado (v0.19) saiu dos GETs (efeito
+  // colateral de escrita escondido em toda leitura): virou o passo de banco
+  // do patch v0.44 (db-v044.sql), idempotente — roda uma vez e pronto.
 
   const url = new URL(req.url);
   const detailId = url.searchParams.get("weekId");

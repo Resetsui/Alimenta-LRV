@@ -3,8 +3,7 @@ import type { Week } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
-import { fmtBR, pipelineDefaults, mondaysOf } from "@/lib/calendar";
-import { fixLegacyCloseDue } from "@/lib/close-due";
+import { fmtBR, pipelineDefaults, mondaysOf, semesterOf } from "@/lib/calendar";
 import { reserveWeek, releaseWeekReservations } from "@/lib/estoque";
 import { closeCheck } from "@/lib/fechamento";
 
@@ -13,24 +12,38 @@ export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  // v0.19 — antes de listar: sobe closeDue legado (17:00 UTC) para a regra
-  // nova (19:00 UTC = 15h de Cuiabá). Idempotente — ver close-due.ts.
-  await fixLegacyCloseDue();
-
+  // v0.44 — a correção única de closeDue legado (17:00→19:00 UTC, v0.19) saiu
+  // daqui e virou o passo de banco do patch (db-v044.sql): escrever dentro de
+  // um GET era efeito colateral escondido em toda listagem.
   const url = new URL(req.url);
   const year = Number(url.searchParams.get("year") ?? 0);
 
+  // v0.44 — recorte do ano em UTC (datas "puras" vivem à meia-noite UTC —
+  // getFullYear/setMonth LOCAIS deslocam o limite em servidor fora do fuso
+  // UTC: a semana de 29/dez aparecia no ano seguinte)
   const weeks = await db.week.findMany(
-    year ? { where: { startDate: { gte: new Date(year, 0, 1), lt: new Date(year + 1, 0, 1) } } } : undefined
+    year
+      ? { where: { startDate: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } } }
+      : undefined
   );
   weeks.sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
   return NextResponse.json({
+    // v0.44 — years: os anos que EXISTEM no banco (+ o próximo p/ "Preparar")
+    // — são os botões do calendário do Cadastros, que eram uma lista fixa
+    // hardcoded (chegava 2029 e os botões acabavam antes do sistema).
+    years: await db.year.findMany({
+      select: { value: true },
+      orderBy: { value: "asc" },
+    }).then((ys) => {
+      const next = new Date().getUTCFullYear() + 1;
+      return [...new Set([...ys.map((y) => y.value), next])].sort((a, b) => a - b);
+    }),
     weeks: weeks.map((w) => ({
       id: w.id, label: `Semana ${fmtBR(w.startDate)}`, status: w.status,
       startDate: w.startDate, endDate: w.endDate, semester: w.semester,
       monthIndex: w.monthIndex, weekIndex: w.weekIndex, closeDue: w.closeDue,
       dispatchFrom: w.dispatchFrom, dispatchTo: w.dispatchTo, deliveryDate: w.deliveryDate,
-      note: w.note, closedAt: w.closedAt, sentAt: w.sentAt, year: w.startDate.getFullYear(),
+      note: w.note, closedAt: w.closedAt, sentAt: w.sentAt, year: w.startDate.getUTCFullYear(),
     })),
   });
 }
@@ -58,8 +71,8 @@ export async function PATCH(req: Request) {
     data.dispatchFrom = body.dispatchFrom ? new Date(body.dispatchFrom) : def.dispatchFrom;
     data.dispatchTo = body.dispatchTo ? new Date(body.dispatchTo) : def.dispatchTo;
     data.deliveryDate = body.deliveryDate ? new Date(body.deliveryDate) : def.deliveryDate;
-    data.semester = sd.getMonth() + 1 >= 2 && sd.getMonth() + 1 <= 7 ? 1 : 2;
-    data.monthIndex = sd.getMonth() + 1;
+    data.semester = semesterOf(sd.getUTCMonth() + 1); // v0.44 — regra única (calendar.ts); mês em UTC
+    data.monthIndex = sd.getUTCMonth() + 1;
   } else {
     for (const k of ["closeDue", "dispatchFrom", "dispatchTo", "deliveryDate"] as const) {
       const v = (body as unknown as Record<string, string | undefined>)[k];
@@ -227,11 +240,14 @@ export async function POST(req: Request) {
   }
 
   if (body.action === "prepareYear") {
-    const value = body.value ?? new Date().getFullYear() + 1;
+    const value = body.value ?? new Date().getUTCFullYear() + 1;
     const exists = await db.year.findUnique({ where: { value } });
     if (exists) return NextResponse.json({ error: `Ano ${value} já existe` }, { status: 409 });
-    const from = new Date(value, 1, 1);
-    const to = new Date(value, 11, 21);
+    // v0.44 — 1º/fev a 21/dez em UTC (datas puras à meia-noite UTC — ver
+    // calendar.ts; o new Date(ano, mês, dia) LOCAL nascia noutro dia fora
+    // do fuso UTC e a monday seguinte podia cair na semana "de antes")
+    const from = new Date(Date.UTC(value, 1, 1));
+    const to = new Date(Date.UTC(value, 11, 21));
     const mondays = mondaysOf(from, to);
     // v0.16 — ano inteiro numa transação, semanas num INSERT só (antes: 45
     // creates 1-a-1 sem transação — uma queda no meio deixava o ano PELA
@@ -242,8 +258,8 @@ export async function POST(req: Request) {
         const def = pipelineDefaults(sd);
         return {
           yearId: y.id, startDate: sd, endDate: def.endDate,
-          semester: sd.getMonth() + 1 >= 2 && sd.getMonth() + 1 <= 7 ? 1 : 2,
-          monthIndex: sd.getMonth() + 1, weekIndex: i + 1,
+          semester: semesterOf(sd.getUTCMonth() + 1), // v0.44 — regra única, mês em UTC
+          monthIndex: sd.getUTCMonth() + 1, weekIndex: i + 1,
           closeDue: def.closeDue, dispatchFrom: def.dispatchFrom, dispatchTo: def.dispatchTo,
           deliveryDate: def.deliveryDate,
         };

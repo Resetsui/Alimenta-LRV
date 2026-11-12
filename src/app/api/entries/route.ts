@@ -6,6 +6,7 @@ import { stockLayers } from "@/lib/estoque";
 import { sign } from "@/lib/audit";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
 import { resolveUserNames } from "@/lib/usernames";
+import { estimateRef, licitPrice } from "@/lib/pricing";
 
 // /api/entries — o lançamento (digitação contínua) e a grade de conferência
 // GET ?weekId[&schoolId][&matrix=1]
@@ -55,10 +56,16 @@ export async function GET(req: Request) {
     where: { active: true, supplier: { active: true } },
     include: { supplier: true },
   });
-  const licitByProduct = new Map<string, { balance: number; balanceMoney: number | null; price: number; licitName: string | null; supplier: string }[]>();
+  const licitByProduct = new Map<string, { balance: number; balanceMoney: number | null; price: number; price2: number | null; licitName: string | null; supplier: string }[]>();
   for (const l of licits) {
     const arr = licitByProduct.get(l.productId) ?? [];
-    arr.push({ balance: l.balance, balanceMoney: l.balanceMoney, price: l.price, licitName: l.licitName, supplier: l.supplier.name });
+    // v0.44 — Decimal(12,2) do banco vira number aqui (o cliente só vê number)
+    arr.push({
+      balance: l.balance,
+      balanceMoney: l.balanceMoney == null ? null : Number(l.balanceMoney),
+      price: Number(l.price), price2: l.price2 == null ? null : Number(l.price2),
+      licitName: l.licitName, supplier: l.supplier.name,
+    });
     licitByProduct.set(l.productId, arr);
   }
   const licitTotal = (pid: string) => (licitByProduct.get(pid) ?? []).reduce((s, l) => s + l.balance, 0);
@@ -73,18 +80,26 @@ export async function GET(req: Request) {
     // relatórios — nunca "o primeiro que vier"); a grade mostra a FAIXA
     // (mín–máx) quando os preços divergem, e o tooltip traz o preço de cada
     // fornecedor. Sem licitação → preço de referência do cadastro.
-    const licitPrices = licitsP.map((l) => l.price).filter((v) => v > 0);
-    const priceRef = licitPrices.length
-      ? licitPrices.reduce((s, v) => s + v, 0) / licitPrices.length
-      : p.price;
+    // v0.44 — a média é NO SEMESTRE DA SEMANA (estimateRef do pricing.ts —
+    // a receita única do custo estimado): antes usava só o preço do 1º sem
+    // e a mesma grade dava outro total que o relatório da mesma semana.
+    const priceRef = estimateRef(
+      licitsP.map((l) => ({ price: l.price, price2: l.price2 })),
+      { price: Number(p.price), price2: p.price2 == null ? null : Number(p.price2) },
+      week.semester,
+    );
     return {
       id: p.id, name: p.name, unit: p.unit, category: p.category, origin: p.origin,
       isStockable: p.isStockable, approvedBrand: p.approvedBrand,
       licitName: licitsP.length ? licitsP[0].licitName : null,
       suppliers: licitsP.map((l) => l.supplier),
       // v0.20 — saldo E preço por fornecedor (o lançamento mostra a SOMA do
-      // saldo e a composição: "COOPERLAF 6.250 + M.A.E 6.250" no tooltip)
-      saldos: licitsP.map((l) => ({ supplier: l.supplier, balance: l.balance, balanceMoney: l.balanceMoney, price: l.price })),
+      // saldo e a composição: "COOPERLAF 6.250 + M.A.E 6.250" no tooltip);
+      // v0.44 — preço DO SEMESTRE da semana (price2 vale a partir de agosto)
+      saldos: licitsP.map((l) => ({
+        supplier: l.supplier, balance: l.balance, balanceMoney: l.balanceMoney,
+        price: licitPrice(l, week.semester),
+      })),
       price: priceRef,
       balance: p.isStockable
         ? (layers.get(p.id)?.available ?? 0)

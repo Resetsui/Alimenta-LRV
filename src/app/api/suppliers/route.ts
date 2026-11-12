@@ -35,10 +35,14 @@ export async function GET() {
           .sort((a, b) => a.product.name.localeCompare(b.product.name))
           .map((l) => ({
             id: l.id, productId: l.productId, product: l.product.name, unit: l.product.unit,
-            licitName: l.licitName, price: l.price, price2: l.price2, balance: l.balance, capacity: l.capacity,
+            // v0.44 — Decimal(12,2) do banco vira number (o cliente só
+            // conhece number; sem isso o JSON levaria string)
+            licitName: l.licitName, price: Number(l.price),
+            price2: l.price2 == null ? null : Number(l.price2),
+            balance: l.balance, capacity: l.capacity,
             // v0.20 — saldo em R$ (empenhos.saldo_disponivel espelhado do
             // contratos; null = ainda não sincronizado)
-            balanceMoney: l.balanceMoney,
+            balanceMoney: l.balanceMoney == null ? null : Number(l.balanceMoney),
             // v0.42 — estocável ou perecível: o diálogo de pedido extra usa
             // para o modo estocável (só itens de CD) filtrar a lista
             active: l.active,
@@ -53,9 +57,23 @@ export async function POST(req: Request) {
   const me = await requireSession();
   if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
   const b = await req.json() as Record<string, unknown>;
-  if (!b?.name) return NextResponse.json({ error: "name obrigatório" }, { status: 422 });
-  const s = await db.supplier.create({ data: b as never });
-  await sign({ userId: me.id, userName: me.name, action: "CREATE", entity: "fornecedor", entityId: s.id, detail: { nome: b.name } });
+  // v0.44 — whitelist como nos demais cadastros (o corpo ia INTEIRO para o
+  // create com "as never": qualquer campo estranho entrava no banco)
+  const name = typeof b?.name === "string" ? b.name.trim() : "";
+  if (!name) return NextResponse.json({ error: "name obrigatório" }, { status: 422 });
+  const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const s = await db.supplier.create({
+    data: {
+      name,
+      isAF: Boolean(b.isAF),
+      cnpj: clean(b.cnpj),
+      email: clean(b.email),
+      phone: clean(b.phone),
+      contractNumber: clean(b.contractNumber),
+      active: b.active === undefined ? true : Boolean(b.active),
+    },
+  });
+  await sign({ userId: me.id, userName: me.name, action: "CREATE", entity: "fornecedor", entityId: s.id, detail: { nome: name } });
   return NextResponse.json({ ok: true, id: s.id });
 }
 
@@ -64,7 +82,7 @@ export async function PATCH(req: Request) {
   if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
   const b = await req.json() as Record<string, unknown>;
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
-  const { id, ...rest } = b as { id: string };
+  const id = String(b.id);
 
   // item licitado: atualizar saldo/capacidade/preço (sincroniza com contratos quando integrado)
   if (b.licit) {
@@ -132,8 +150,22 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
-  const s = await db.supplier.update({ where: { id }, data: rest as never });
-  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "fornecedor", entityId: id, detail: { ...rest } });
+  // v0.44 — whitelist no PATCH simples também (antes "rest as never":
+  // qualquer campo do corpo virava coluna). Só o que a tela manda: contrato
+  // nº inline, switch ativo, e os campos do diálogo que não passam pelo PUT.
+  const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const data: Record<string, unknown> = {};
+  if (typeof b.name === "string" && b.name.trim()) data.name = b.name.trim();
+  if ("isAF" in b) data.isAF = Boolean(b.isAF);
+  if ("active" in b) data.active = Boolean(b.active);
+  for (const k of ["cnpj", "email", "phone", "contractNumber"] as const) {
+    if (k in b) data[k] = clean(b[k]);
+  }
+  if (Object.keys(data).length === 0) {
+    return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
+  }
+  const s = await db.supplier.update({ where: { id }, data });
+  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "fornecedor", entityId: id, detail: { ...data } });
   return NextResponse.json({ ok: true, active: s.active });
 }
 

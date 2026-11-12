@@ -106,8 +106,10 @@ model Product {
   adminOrder    Int     @default(0) // ordem das linhas nos impressos (ajustável no cadastro)
   approvedBrand String? // marca aprovada (impressa na guia)
   licitCode     String? // código do item estocável (planilha do CD)
-  price         Float   @default(0) // preço de referência 1º sem (planilha) — UI prioriza o preço do item licitado
-  price2        Float? // preço de referência 2º sem
+  // v0.44 — dinheiro em Decimal(12,2) (antes Float: ponto flutuante binário
+  // não representa centavos exatamente). Quantidades (kg/un/L) seguem Float.
+  price         Decimal @default(0) @db.Decimal(12, 2) // preço de referência 1º sem (planilha) — UI prioriza o preço do item licitado
+  price2        Decimal? @db.Decimal(12, 2) // preço de referência 2º sem
   active        Boolean @default(true)
 
   entries    WeekEntry[]
@@ -158,11 +160,13 @@ model Licitation {
   supplierId String
   supplier  Supplier @relation(fields: [supplierId], references: [id])
   licitName String? // nome do item na licitação/contrato (DE_PARA)
-  price     Float    @default(0) // 1º semestre
-  price2    Float? // 2º semestre
+  // v0.44 — preço/saldo em R$ em Decimal(12,2) (antes Float); balance e
+  // capacity são QUANTIDADES e continuam Float
+  price     Decimal @default(0) @db.Decimal(12, 2) // 1º semestre
+  price2    Decimal? @db.Decimal(12, 2) // 2º semestre
   balance   Float    @default(0) // saldo DISPONÍVEL para pedir (empenhado) — a trava dura
   balanceTotal Float? // teto LICITADO do contrato (referência; null = não informado)
-  balanceMoney Float? // saldo em R$ (empenhos.saldo_disponivel) — v0.20, só leitura do contratos
+  balanceMoney Decimal? @db.Decimal(12, 2) // saldo em R$ (empenhos.saldo_disponivel) — v0.20, só leitura do contratos
   capacity  Float? // null = sem limite além do saldo
   active    Boolean  @default(true)
   createdAt DateTime @default(now())

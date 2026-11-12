@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { api, fmtQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { PHASE_ORDER, phaseOf } from "@/lib/phases";
+import { shortSchool } from "@/lib/school-format";
+import { semesterOf } from "@/lib/calendar";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -89,20 +91,9 @@ interface ReportData {
 
 const MESES = ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 
-// abreviações das unidades (mesma receita do pedido impresso)
-const SCHOOL_ABBR: [RegExp, string][] = [
-  [/^EMEF /i, ""],
-  [/^CMEI /i, ""],
-  [/^Escola Municipal /i, "EM "],
-  [/^Creche /i, "Cr. "],
-  [/^Interior /i, "Int. "],
-];
-function shortSchool(name: string, max: number): string {
-  let n = name.replace(/\s+/g, " ").trim();
-  for (const [re, rep] of SCHOOL_ABBR) n = n.replace(re, rep);
-  if (n.length <= max) return n;
-  return n.slice(0, max - 1).trimEnd() + "…";
-}
+// v0.44 — shortSchool agora vem do school-format.ts (receita ÚNICA de
+// abreviação): a cópia daqui divergia do pedido impresso e a mesma escola
+// abreviava diferente no relatório e no impresso.
 
 // ordem da rede: Creche → Infantil → Regular → Integral → Interior → Produção
 const phaseRank = (p: string) => {
@@ -201,7 +192,10 @@ export function RelatoriosView() {
   const [type, setType] = useState<"month" | "semester" | "year">("month");
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(() => (now.getMonth() + 1 === 1 ? 2 : now.getMonth() + 1));
-  const [semester, setSemester] = useState(() => ((now.getMonth() + 1) >= 8 ? 2 : 1));
+  // v0.44 — semestre default pela regra única (fev–jul = 1º, ago–jan = 2º):
+  // o "mês ≥ 8" local dizia 1º semestre em JANEIRO, o servidor classificava
+  // a semana como 2º — o filtro abria num semestre sem dados
+  const [semester, setSemester] = useState(() => semesterOf(now.getMonth() + 1));
   const [sel, setSel] = useState<Set<string>>(new Set()); // vazio = todas as unidades
   const [schools, setSchools] = useState<SchoolLite[]>([]);
   const [years, setYears] = useState<number[]>([now.getFullYear()]);
@@ -504,7 +498,7 @@ export function RelatoriosView() {
             </Select>
           )}
           {type === "semester" && (
-            <Select value={String(semester)} onValueChange={(v) => setSemester(Number(v))}>
+            <Select value={String(semester)} onValueChange={(v) => setSemester(Number(v) === 2 ? 2 : 1)}>
               <SelectTrigger className="w-40 h-9"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="1">1º semestre (fev–jul)</SelectItem>
