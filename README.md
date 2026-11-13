@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.52
+# LRV Alimenta · v0.53
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,78 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.53 (lote M1–M14 da auditoria: TODOS os médios; no Codespace, ~5 min + deploy)
+
+> Fecha os **14 médios** restantes da auditoria 100% — o projeto fica sem
+> nenhum item crítico ou médio aberto (sobram só os baixos, catalogados no
+> relatório). Validado: tsc, ESLint e build verdes (21 rotas).
+
+**O que mudou, em resumo:**
+
+- **Atribuições (M1)**: substituição agora é transação única com IDs
+  validados — antes, um ID inválido estourava FK DEPOIS de apagar as
+  atribuições antigas: sobravam pela metade, num 500 sem rollback.
+- **Inventário (M2)**: a checagem de "já tem inventário em 24h" e o create
+  viraram atômicos (advisory lock por produto) — duplo-clique gravava
+  físico dobrado exatamente como a regra dizia combater.
+- **2ª digitação (M3)**: duplo-clique em "Concluir" devolve 409 com
+  mensagem amigável em vez de 500 genérico (dados íntegros).
+- **Distribuição (M4)**: os % são revalidados contra licitações FRESCAS
+  dentro da transação — o sync-saldos podia atualizar saldos no meio e a
+  trava validava contra valores velhos.
+- **Último admin (M5)**: guarda atômica (advisory lock) no rebaixar e no
+  excluir — dois admins agindo no mesmo instante não deixam mais a rede
+  sem admin.
+- **Sync contratos (M6)**: fase 2 com janela de 18 meses + cancelamentos
+  só dos itens espelhados — cada corrida carregava o histórico inteiro de
+  pedidos do sistema vizinho, crescendo para sempre.
+- **Login (M12)**: trava de força-bruta — 5 tentativas falhadas por e-mail
+  em 15 min bloqueiam a 6ª (fail-open: se o contador cair, o login segue).
+- **Lançamento (M7)**: a célula em digitação não é mais perdida ao trocar
+  de tela — os drafts restantes são reenviados no unmount com keepalive.
+- **Teclado (M14)**: cabeçalhos "relançar escola" (grade e conferência) e
+  linhas do ranking de unidades agora alcançáveis por Tab + Enter/Espaço.
+- **Estoque (M10)**: diálogo de movimento migrou para a régua de digitação
+  unificada (`type="text" inputMode="decimal"` + parseQty) — vírgula
+  decimal em teclado en-US não é mais devorada.
+- **Bandeja (M13)**: chip da situação ganhou seq-guard — trocar de semana
+  com a resposta em voo não exibe mais contagem da semana anterior.
+- **PWA (M11)**: ícone maskable dedicado (fundo opaco, logo na safe zone
+  de 80%) + `id` e `lang` no manifest.
+- **Banco (M8+M9)**: índices para as consultas de usage do Cadastros
+  (groupBy por escola/fornecedor sem seq scan) + **unique (weekId, number)**
+  em DispatchGuide endurecendo a numeração de guias no banco.
+
+1. Faça upload do `Alimenta-LRV-v0.53-patch.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.53-patch.zip
+   ```
+2. **PASSO DE BANCO (novidade deste patch)** — duas formas, o resultado é o
+   mesmo:
+   - **Preferida (`db push`)**: no Codespace, rode `bun run db:push` —
+     tudo do passo (4 índices + unique de numeração de guia) está espelhado
+     no `prisma/schema.prisma` e o push aplica exatamente isso, nada mais.
+   - **Alternativa (SQL Editor do Supabase)**: rode o conteúdo do
+     `db-v053.sql` (idempotente). ⚠️ As tabelas do app vivem no schema
+     **`controle`** e o editor abre no `public` — o arquivo já foi corrigido
+     (v0.53.1) com o prefixo `controle.` em todas as referências. O SELECT
+     de verificação no topo deve voltar **0 linhas** antes do CREATE UNIQUE
+     — se voltar algo, não rode o resto e me avise.
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.53: lote M1-M14 — atribuições transacionais, inventário atômico, 409 amigável na conferência, revalidação de % na tx, guarda de admin atômica, janela no sync, rate-limit de login, drafts no unmount, teclado nos relançar/ranking, input decimal no estoque, seq-guard no chip, ícone maskable, índices + unique de guia" && git push
+   ```
+4. Conferência rápida:
+   - Cadastros: abrir a tela continua normal (índices novos por baixo).
+   - Login: errar a senha 5× seguidas bloqueia por 15 min, com os minutos
+     restantes na mensagem.
+   - Lançamento: digitar numa célula e TROCAR de tela imediatamente — ao
+     voltar, o valor está lá (era perdido antes).
+   - PWA: reinstalar o app no celular — ícone sem cantos cortados.
 
 ---
 

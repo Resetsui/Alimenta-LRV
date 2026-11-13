@@ -708,6 +708,15 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   let pedidos: PedidoRow[] = [];
   let pedidosOk = true;
   try {
+    // v0.53 — JANELA de 18 meses + cancelamentos pelos espelhados: a query
+    // trazia TODO o histórico de order_items do contratos (cresce para
+    // sempre, cada corrida carregava tudo). Agora: (1) pedidos recentes —
+    // o que pode nascer novo ou ter recebido atualização; (2) pedidos
+    // ANTIGOS que JÁ temos espelhados aqui (via recebimento local, que é
+    // limitado) — só para manter a detecção de cancelamento tardio e o
+    // complemento de conferência de item velho. Cancelamento de pedido
+    // nunca-espelhado fora da janela não nos interessa: nunca gerou
+    // movimento aqui.
     pedidos = await db.$queryRaw<PedidoRow[]>`
       SELECT oi.id AS order_item_id, o.id AS order_id, o.status AS order_status,
              o.semana_referencia AS semana, o.delivery_date AS delivery,
@@ -719,6 +728,10 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       JOIN public.products p ON p.id = oi.product_id
       JOIN public.contracts c ON c.id = o.contract_id
       WHERE o.status <> 'CANCELADO'
+        AND (
+          o.created_at >= now() - interval '18 months'
+          OR oi.id IN (SELECT "orderItemId" FROM "Recebimento" WHERE "orderItemId" IS NOT NULL)
+        )
     `;
   } catch {
     pedidosOk = false; // sem orders/order_items neste banco — ponte desligada

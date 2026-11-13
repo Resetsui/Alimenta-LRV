@@ -210,6 +210,32 @@ export async function applyPlan(
       });
     }
 
+    // v0.53 — reler licitações frescas DENTRO da transação e revalidar os
+    // mesmos ranges: os saldos usados acima vieram de um suggestPlan lido
+    // FORA, e o sync-saldos (que atualiza balance sem lockWeek) pode ter
+    // corrido no meio — a trava dura validava % contra saldos velhos e o
+    // pedido ia além do empenhado real. O lockWeek abaixo serializa contra
+    // fechar/reabrir/despachar, mas não contra o sync; esta re-checagem
+    // cobre a janela. Erro alto (throw) = rollback total, como as outras
+    // re-checagens.
+    await db.$transaction(async (tx) => {
+      const licits = await tx.licitation.findMany({
+        where: { productId: p.productId, supplierId: { in: plan.suppliers.map((s) => s.supplierId) }, active: true, supplier: { active: true } },
+        select: { supplierId: true, balance: true },
+      });
+      const freshBalances = plan.suppliers.map((s) => licits.find((l) => l.supplierId === s.supplierId)?.balance ?? s.balance);
+      if (!isDeficit(freshBalances, plan.total)) {
+        const freshRanges = pctRanges(freshBalances, plan.total);
+        pcts.forEach((v, i) => {
+          if (v < freshRanges[i].min - 0.5 || v > freshRanges[i].max + 0.5) {
+            throw new Error(
+              `${plan.productName}: ${Math.round(v)}% está fora do que o saldo do fornecedor permite (saldo atualizado) — recarregue a distribuição`,
+            );
+          }
+        });
+      }
+    });
+
     // encaixe por escola inteira — mesma função que a tela usa para a prévia
     const targets = pcts.map((v) => (v / 100) * plan.total);
     const fit = fitSchools(

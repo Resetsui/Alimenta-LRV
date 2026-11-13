@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, fmtQty, useApp } from "@/store/app-store";
+import { api, fmtQty, parseQty, useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -74,7 +74,7 @@ export function EstoqueView() {
   const submit = async () => {
     if (!dlg) return;
     if (!form.productId) return toast.error("Escolha o produto");
-    const q = Number(form.quantity);
+    const q = parseQty(form.quantity); // v0.53 — régua v0.45: vírgula decimal em teclado en-US
     if (!(q > 0)) return toast.error("Quantidade inválida");
     setBusy(true);
     try {
@@ -114,7 +114,7 @@ export function EstoqueView() {
   const postMovement = (force: boolean) =>
     api("/api/stock", {
       method: "POST",
-      body: JSON.stringify({ productId: form.productId, type: dlg, quantity: Number(form.quantity), nf: form.nf || undefined, note: form.note || undefined, force: force || undefined }),
+      body: JSON.stringify({ productId: form.productId, type: dlg, quantity: parseQty(form.quantity), nf: form.nf || undefined, note: form.note || undefined, force: force || undefined }),
     });
 
   if (!data) {
@@ -398,7 +398,7 @@ export function EstoqueView() {
             <div className="space-y-1.5">
               <Label>Quantidade</Label>
               <Input
-                type="number" min={0} step="any" className="qty-input h-10"
+                type="text" inputMode="decimal" className="qty-input h-10"
                 value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
               />
             </div>

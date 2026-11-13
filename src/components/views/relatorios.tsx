@@ -766,6 +766,9 @@ export function RelatoriosView() {
                           <tr
                             key={s.schoolId}
                             onClick={() => setSel(new Set([s.schoolId]))}
+                            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(new Set([s.schoolId])); } }}
+                            tabIndex={0}
+                            role="button"
                             className="border-b hover:bg-accent/50 cursor-pointer"
                             title={`Ver relatório detalhado de ${s.name}`}
                           >

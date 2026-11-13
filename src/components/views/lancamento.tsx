@@ -212,6 +212,33 @@ export function LancamentoView() {
   useEffect(() => { closeOpenRef.current = closeOpen; }, [closeOpen]);
   useEffect(() => { activeWeekIdRef.current = activeWeekId; }, [activeWeekId]);
 
+  // v0.53 — M7: a célula em DIGITAÇÃO era perdida ao trocar de view — o
+  // auto-save acontece no onBlur, e remover um input focado (desmonte da
+  // view) não dispara o blur do React de forma confiável. No unmount, todo
+  // draft restante com valor > 0 e DIFERENTE do já salvo é reenviado com
+  // keepalive (o fetch sobrevive à navegação interna; sem await — a view
+  // já foi). O merge de 15s/abertura traz o resultado quando voltar.
+  const draftsRef = useRef<Record<string, string>>({});
+  useEffect(() => { draftsRef.current = drafts; }, [drafts]);
+  const cellsRef = useRef<Record<string, Record<string, number>>>({});
+  useEffect(() => { cellsRef.current = data?.cells ?? {}; }, [data?.cells]);
+  useEffect(() => () => {
+    const weekId = activeWeekIdRef.current;
+    if (!weekId) return;
+    for (const [key, raw] of Object.entries(draftsRef.current)) {
+      const [schoolId, productId] = key.split(":");
+      const v = parseQty(raw);
+      const prev = cellsRef.current[schoolId]?.[productId] ?? 0;
+      if (v <= 0 || v === prev) continue;
+      void fetch("/api/entries", {
+        method: "POST",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ weekId, schoolId, productId, quantity: v }),
+      }).catch(() => { /* best-effort: o badge de failedSaves cobre erros visíveis */ });
+    }
+  }, []);
+
   const silentRefresh = useCallback(async () => {
     const weekId = activeWeekIdRef.current;
     if (!weekId || !dataRef.current) return;
@@ -805,6 +832,9 @@ export function LancamentoView() {
                             <th
                               key={s.id}
                               onClick={() => isAberta && chk.state !== "vazia" && openBlind(s)}
+                              onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && isAberta && chk.state !== "vazia") { e.preventDefault(); openBlind(s); } }}
+                              tabIndex={isAberta && chk.state !== "vazia" ? 0 : undefined}
+                              role={isAberta && chk.state !== "vazia" ? "button" : undefined}
                               title={`${s.name} — ${label}`}
                               className={cn(
                                 "relative px-1.5 py-1 border-r border-b text-xs whitespace-nowrap select-none",
@@ -1411,6 +1441,9 @@ function ConferenceTab({
                           isAberta ? "cursor-pointer" : "cursor-default",
                         )}
                         onClick={() => isAberta && onRelaunch(s)}
+                        onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && isAberta) { e.preventDefault(); onRelaunch(s); } }}
+                        tabIndex={isAberta ? 0 : undefined}
+                        role={isAberta ? "button" : undefined}
                         title={`${s.name} — ${label}${isAberta ? " · clique para relançar (2ª digitação)" : ""}`}
                       >
                         <div className={cn("absolute top-0 inset-x-0 h-[3px] rounded-t", phaseOf(s.phase).bar)} />

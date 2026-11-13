@@ -134,12 +134,25 @@ export async function POST(req: Request) {
   // v0.17 — inventário repetido em menos de 24h: o sistema DEVOLVE antes de
   // gravar (2ª contagem por engano dobrava o físico — o erro clássico). A UI
   // mostra a confirmação e reenvia com force: true se for contagem nova.
+  // v0.53 — a checagem e o create agora são ATÔMICOS: duplo-clique disparava
+  // 2 POSTs que passavam AMBOS no findFirst (nenhum inventário ainda) e
+  // gravavam 2 inventários — físico dobrado exatamente como o v0.17 dizia
+  // combater. Advisory lock por produto serializa os dois POSTs; o 2º já
+  // encontra o inventário do 1º e devolve o 409.
   if (body.type === "INVENTARIO" && body.force !== true) {
     const since = new Date(Date.now() - 24 * 3600 * 1000);
-    const lastInv = await db.stockMovement.findFirst({
-      where: { productId: body.productId, type: "INVENTARIO", createdAt: { gte: since } },
-      orderBy: { createdAt: "desc" },
-    });
+    const lastInv = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"inv:" + body.productId})::bigint)`;
+      const existing = await tx.stockMovement.findFirst({
+        where: { productId: body.productId, type: "INVENTARIO", createdAt: { gte: since } },
+        orderBy: { createdAt: "desc" },
+      });
+      if (existing) return existing;
+      await tx.stockMovement.create({
+        data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
+      });
+      return null;
+    }, { timeout: 15000, maxWait: 10000 });
     if (lastInv) {
       const quando = lastInv.createdAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })
         + " " + lastInv.createdAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
@@ -149,11 +162,11 @@ export async function POST(req: Request) {
         last: { at: lastInv.createdAt.toISOString(), quantity: lastInv.quantity, unit: prod.unit },
       }, { status: 409 });
     }
+  } else {
+    await db.stockMovement.create({
+      data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
+    });
   }
-
-  await db.stockMovement.create({
-    data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
-  });
   await sign({
     userId: me.id, userName: me.name, action: "ESTOQUE", entity: "produto", entityId: body.productId,
     detail: { tipo: body.type, quantidade: q, nf: body.nf, nota: body.note, produto: prod.name },

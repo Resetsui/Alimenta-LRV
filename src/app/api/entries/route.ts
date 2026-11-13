@@ -237,6 +237,16 @@ export async function POST(req: Request) {
         if (e instanceof WeekClosedError) {
           return NextResponse.json({ error: "Semana fechada — a conferência cega só acontece com a semana aberta" }, { status: 409 });
         }
+        // v0.53 — duplo-clique no "Concluir" disparava 2 conferências
+        // idênticas: a 2ª colidia na unique (weekId, schoolId, productId) do
+        // createMany e explodia num 500 genérico. Dados íntegros (a 1ª
+        // commitou), então o certo é 409 com recarregar — não assustar com 500.
+        if ((e as { code?: string })?.code === "P2002") {
+          return NextResponse.json(
+            { error: "Conferência já registrada nesta escola — recarregando os dados dela" },
+            { status: 409 },
+          );
+        }
         throw e;
       }
 

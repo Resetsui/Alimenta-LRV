@@ -256,10 +256,16 @@ export function ImpressosView() {
   // A tabela da ponte pode não existir ainda (SQL do Supabase pendente) — o
   // chip só fica vazio, nunca estoura erro na tela.
   const [bandejaChip, setBandejaChip] = useState("");
+  // v0.53 — seq-guard, o mesmo do load() principal: trocar de semana com a
+  // resposta em voo deixava o chip exibir a contagem da semana ANTERIOR na
+  // nova. A resposta velha é descartada.
+  const chipSeq = useRef(0);
   const loadBandejaChip = (weekId: string) => {
+    const mySeq = ++chipSeq.current;
     if (!weekId) { setBandejaChip(""); return; }
     api<{ counts: { pendentes: number; confirmados: number; rejeitados: number } }>(`/api/bandeja?weekId=${weekId}`)
       .then((r) => {
+        if (mySeq !== chipSeq.current) return; // semana trocou — resposta velha
         const c = r.counts;
         const parts: string[] = [];
         if (c.pendentes) parts.push(`${c.pendentes} na bandeja do contratos`);
@@ -267,7 +273,7 @@ export function ImpressosView() {
         if (c.rejeitados) parts.push(`${c.rejeitados} recusado${c.rejeitados > 1 ? "s" : ""} lá`);
         setBandejaChip(parts.join(" · "));
       })
-      .catch(() => setBandejaChip(""));
+      .catch(() => { if (mySeq === chipSeq.current) setBandejaChip(""); });
   };
   useEffect(() => { if (activeWeekId) loadBandejaChip(activeWeekId); else setBandejaChip(""); }, [activeWeekId]);
 

@@ -21,6 +21,28 @@ export const authOptions: NextAuthOptions = {
       },
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) return null;
+        // v0.53 — trava de força-bruta no login (o endpoint público da
+        // Vercel aceitava tentativas ilimitadas): 5 tentativas falhadas por
+        // e-mail em 15 min bloqueiam a 6ª. Fail-open de propósito — se o
+        // contador (banco) não responder, o login SEGUE: a indisponibilidade
+        // do banco já tem o tratamento próprio do v0.44 abaixo, e travar a
+        // rede inteira por causa do anti-abuso seria pior que o risco.
+        // Conta legítima raramente erra 5× seguidas; quem errar, espera a
+        // janela cair (ou pede ao Adm para conferir a senha).
+        const emailKey = credentials.email.toLowerCase();
+        const WINDOW_MS = 15 * 60 * 1000;
+        const MAX_TRIES = 5;
+        try {
+          const raw = await db.setting.findUnique({ where: { key: `login-tries:${emailKey}` } });
+          const tries = raw ? (JSON.parse(raw.value) as { n: number; first: number }) : null;
+          if (tries && tries.n >= MAX_TRIES && Date.now() - tries.first < WINDOW_MS) {
+            const restam = Math.ceil((tries.first + WINDOW_MS - Date.now()) / 60000);
+            throw new Error(`Muitas tentativas — aguarde ${restam} min ou peça ao Adm para conferir a senha`);
+          }
+        } catch (e) {
+          if (e instanceof Error && e.message.startsWith("Muitas tentativas")) throw e;
+          // contador indisponível → segue (fail-open documentado acima)
+        }
         // v0.44 — banco fora do ar NÃO é "Email ou senha inválidos" (o
         // usuário mudava a senha achando que tinha errado). O catch-cego
         // antigo engolia o erro do banco e devolvia null = credencial ruim.
@@ -31,9 +53,24 @@ export const authOptions: NextAuthOptions = {
         // autenticação (conta inexistente, desativada, senha errada).
         try {
           const user = await db.user.findUnique({ where: { email: credentials.email } });
-          if (!user || !user.active) return null;
-          const ok = await compare(credentials.password, user.password);
-          if (!ok) return null;
+          const ok = user?.active ? await compare(credentials.password, user.password) : false;
+          // registra a tentativa (fail-open: falha do contador não derruba o login)
+          try {
+            const cur = await db.setting.findUnique({ where: { key: `login-tries:${emailKey}` } });
+            const tries = cur ? (JSON.parse(cur.value) as { n: number; first: number }) : null;
+            const inWindow = tries && Date.now() - tries.first < WINDOW_MS;
+            if (ok) {
+              if (tries) await db.setting.delete({ where: { key: `login-tries:${emailKey}` } }).catch(() => {});
+            } else {
+              const next = { n: inWindow ? tries!.n + 1 : 1, first: inWindow ? tries!.first : Date.now() };
+              await db.setting.upsert({
+                where: { key: `login-tries:${emailKey}` },
+                create: { key: `login-tries:${emailKey}`, value: JSON.stringify(next) },
+                update: { value: JSON.stringify(next) },
+              });
+            }
+          } catch { /* contador fora — o login decide sozinho */ }
+          if (!user || !user.active || !ok) return null;
           await sign({
             userId: user.id, userName: user.name, action: "LOGIN", entity: "sessão",
             detail: user.role,

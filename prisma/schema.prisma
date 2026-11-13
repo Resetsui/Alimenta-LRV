@@ -208,6 +208,7 @@ model WeekEntry {
   @@unique([weekId, schoolId, productId])
   @@index([weekId, schoolId])
   @@index([productId, weekId])
+  @@index([schoolId]) // v0.53 — usage do Cadastros (groupBy schoolId) sem seq scan
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -232,6 +233,7 @@ model Fit {
   @@unique([weekId, productId, schoolId])
   @@index([productId, schoolId]) // histórico p/ rodízio
   @@index([weekId, supplierId])
+  @@index([schoolId]) // v0.53 — usage do Cadastros (groupBy schoolId) sem seq scan
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -265,6 +267,7 @@ model SupplierOrder {
   items SupplierOrderItem[]
 
   @@unique([weekId, supplierId, version])
+  @@index([supplierId]) // v0.53 — usage do Cadastros (groupBy supplierId) sem seq scan
 }
 
 model SupplierOrderItem {
@@ -296,6 +299,13 @@ model DispatchGuide {
   route        String?
 
   items DispatchGuideItem[]
+
+  // v0.53 — numeração de guia ÚNICA por semana: até aqui a garantia era só
+  // o lockWeek da geração (applyPlan/guia suplementar). O unique endurece:
+  // qualquer regressão/nação de rota fora do lock esbarra no banco, não no
+  // silêncio de um UPDATE duplicado.
+  @@unique([weekId, number])
+  @@index([schoolId]) // v0.53 — usage do Cadastros (groupBy schoolId) sem seq scan
 }
 
 model DispatchGuideItem {

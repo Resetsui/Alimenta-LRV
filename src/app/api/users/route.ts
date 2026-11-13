@@ -67,15 +67,23 @@ export async function PATCH(req: Request) {
   if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
 
   // garantir que nunca fique a rede sem um adm ativo
+  // v0.53 — guarda ATÔMICA: o count+update soltos deixavam dois admins
+  // rebaixando-se mutuamente ao mesmo tempo passarem AMBOS no count e a
+  // rede ficava sem admin. Advisory lock fixo serializa as mutações de
+  // admin; dentro dele, re-confere o alvo (papel pode ter mudado) e conta.
   if (data.active === false || (data.role && data.role !== "ADMIN")) {
-    const target = await db.user.findUnique({ where: { id: body.id } });
-    if (target?.role === "ADMIN") {
+    const guard = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('lrv:admins')::bigint)`;
+      const target = await tx.user.findUnique({ where: { id: body.id }, select: { role: true } });
+      if (target?.role !== "ADMIN") return false;
       const willStayAdmin = data.active !== false && (!data.role || data.role === "ADMIN");
       if (!willStayAdmin) {
-        const admins = await db.user.count({ where: { role: "ADMIN", active: true, NOT: { id: body.id } } });
-        if (admins === 0) return NextResponse.json({ error: "Precisa existir ao menos um Adm ativo" }, { status: 422 });
+        const admins = await tx.user.count({ where: { role: "ADMIN", active: true, NOT: { id: body.id } } });
+        if (admins === 0) return true;
       }
-    }
+      return false;
+    }, { timeout: 15000, maxWait: 10000 });
+    if (guard) return NextResponse.json({ error: "Precisa existir ao menos um Adm ativo" }, { status: 422 });
   }
 
   const user = await db.user.update({ where: { id: body.id }, data });
@@ -95,8 +103,14 @@ export async function DELETE(req: Request) {
   const target = await db.user.findUnique({ where: { id } });
   if (!target) return NextResponse.json({ error: "Conta não encontrada" }, { status: 404 });
   if (target.role === "ADMIN") {
-    const admins = await db.user.count({ where: { role: "ADMIN", active: true, NOT: { id } } });
-    if (admins === 0) return NextResponse.json({ error: "Precisa existir ao menos um Adm ativo" }, { status: 422 });
+    // v0.53 — mesma guarda atômica do PATCH: count e delete em MUTAÇÕES
+    // separadas deixavam dois admins excluindo-se mutuamente passarem no
+    // count. O lock serializa; o delete na MESMA tx da contagem.
+    const guard = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('lrv:admins')::bigint)`;
+      return (await tx.user.count({ where: { role: "ADMIN", active: true, NOT: { id } } })) === 0;
+    }, { timeout: 15000, maxWait: 10000 });
+    if (guard) return NextResponse.json({ error: "Precisa existir ao menos um Adm ativo" }, { status: 422 });
   }
 
   // v0.50 — remoção em UMA transação: atribuições apagadas + conta não
