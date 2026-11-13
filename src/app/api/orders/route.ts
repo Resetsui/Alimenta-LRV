@@ -211,6 +211,13 @@ export async function POST(req: Request) {
   }
   const week = await db.week.findUnique({ where: { id: b.weekId } });
   if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
+  // v0.52 — pedido extra só em semana FECHADA/ENVIADA: com a semana ABERTA
+  // o pedido é feito na PRÓPRIA grade (o extra nasce para o que a grade não
+  // alcança depois de fechada). A UI já esconde os botões, mas o servidor
+  // re-confere — esconder botão não é controle de acesso.
+  if (week.status === "ABERTA") {
+    return NextResponse.json({ error: "Semana ainda aberta — pedido extra só após o fechamento" }, { status: 409 });
+  }
   const supplier = await db.supplier.findUnique({ where: { id: b.supplierId } });
   if (!supplier) return NextResponse.json({ error: "Fornecedor inexistente" }, { status: 404 });
   // v0.16 — fornecedor inativado (com histórico) não recebe pedido novo

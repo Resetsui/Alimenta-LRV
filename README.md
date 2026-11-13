@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.51
+# LRV Alimenta · v0.52
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,64 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.52 (auditoria 100%: 3 críticos corrigidos + 2 mudanças de produção; no Codespace, ~4 min + deploy)
+
+> **Auditoria completa do projeto** (rotas, libs, schema, seed, frontend —
+> relatório em `download/Auditoria-v052-relatorio.md`): 3 críticos, ~14
+> médios, ~25 baixos. Este patch entrega os 3 críticos, 4 médios e as
+> **2 mudanças pedidas para produção**. Os médios restantes estão
+> catalogados no relatório para os próximos patches. Validado: tsc, ESLint
+> e build verdes (21 rotas).
+
+**O que mudou, em resumo:**
+
+- **Mudança 1 — popup de relançamento não repete mais**: a memória de
+  "já convidei esta escola" agora vive em sessionStorage **por semana** —
+  sai da tela de Lançamento, volta, e o popup NÃO volta a listar as
+  pendentes que você já dispensou (morre só ao fechar a aba; no dia
+  seguinte o lembrete retorna). E o convite passa a mirar **só a escola
+  que você acabou de editar**, não mais "a primeira pendente da grade" —
+  escola intocada não recebe popup do nada. O badge de pendente na
+  coluna continua como sempre.
+- **Mudança 2 — Pedido Extra só com a semana FECHADA**: "Extra fornecedor"
+  e "Extra estocável" (Lançamento e Impressos) só aparecem com semana
+  FECHADA/ENVIADA — e a **API re-confere** (409 em semana ABERTA):
+  esconder botão não é controle de acesso.
+- **CRÍTICO — reabrir semana não commita mais estado inválido**: na
+  corrida reabrir × confirmar despacho, o banco podia ficar com semana
+  ABERTA + despacho físico confirmado + reservas não devolvidas,
+  commitadas e sem saída. Agora a re-checagem interna DESFAZ a transação.
+- **CRÍTICO — tema escuro sobrevive ao reload**: o next-themes lia uma
+  chave que ninguém escrevia e aplicava "light" DEPOIS do script
+  pré-paint — o dark sumia no reload e todo toast era claro. Uma linha
+  (`storageKey="lrv-theme"`).
+- **CRÍTICO — Calendário mostrava datas na véspera**: semana de 26/10
+  aparecia 25/10 na lista e no XLSX (fuso UTC-4 sobre data meia-noite
+  UTC). O formulário ao lado mostrava o dia certo — lista e edição
+  divergiam.
+- **Nutricionista não vê mais botões de movimento no Estoque** (a API já
+  barrava com 403; a UI não deveria oferecer).
+
+1. Faça upload do `Alimenta-LRV-v0.52-patch.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.52-patch.zip
+   ```
+2. **SEM passo de banco**.
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.52: auditoria 100% — reopen transacional (throw), tema dark no reload, datas do calendário sem véspera, popup de relançamento 1x por escola (sessionStorage), pedido extra só com semana fechada (UI+API), estoque sem botões para nutricionista" && git push
+   ```
+4. Conferência rápida:
+   - Lançamento: lance numa escola, dispense o popup, SAIA da tela e
+     volte — o popup não reaparece; o badge da coluna segue lá.
+   - Semana ABERTA: os botões "Extra fornecedor/estocável" não aparecem
+     (aparecem após fechar).
+   - Tema escuro: F5 — continua escuro, e o toast também.
+   - Calendário: datas da lista = datas do formulário de edição.
 
 ---
 

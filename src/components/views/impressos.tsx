@@ -397,7 +397,10 @@ export function ImpressosView() {
             {weekLabel} · pedidos por fornecedor (A4) e guias de despacho do CD (2 vias lado a lado no A4 paisagem)
           </>
         } className="w-full">
-          {me?.role === "ADMIN" && (
+          {/* v0.52 — mesma regra do Lançamento: extra de fornecedor só com a
+              semana FECHADA/ENVIADA (a API recusa ABERTA com 409 — a UI não
+              deveria oferecer o clique que o servidor nega). */}
+          {me?.role === "ADMIN" && orders.week.status !== "ABERTA" && (
             <Button size="sm" variant="outline" onClick={() => setXOpen(true)}>
               <FilePlus2 className="w-3.5 h-3.5" /> Pedido Extra Fornecedor
             </Button>

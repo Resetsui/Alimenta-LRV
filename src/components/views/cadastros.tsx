@@ -78,7 +78,11 @@ interface WeekRow {
 }
 
 const toInputDate = (iso: string | null) => (iso ? new Date(iso).toISOString().slice(0, 10) : "");
-const fmtDate = (iso: string | null) => (iso ? fmtBR(new Date(iso)) : "—");
+// v0.52 — passa a STRING, não Date: startDate/dispatch/entrega são gravados
+// à meia-noite UTC e new Date(iso) em MT (UTC-4) cai na VÉSPERA — a lista
+// do calendário e o XLSX mostravam 25/10 para semana que começa 26/10.
+// O ramo string do fmtBR já detecta meia-noite e não desloca.
+const fmtDate = (iso: string | null) => (iso ? fmtBR(iso) : "—");
 
 export function CadastrosView() {
   const me = useApp((s) => s.me);

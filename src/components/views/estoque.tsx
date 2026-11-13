@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, fmtQty } from "@/store/app-store";
+import { api, fmtQty, useApp } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -48,6 +48,8 @@ const TYPE_CLS: Record<string, string> = {
 };
 
 export function EstoqueView() {
+  const me = useApp((s) => s.me);
+  const canMove = me?.role === "ADMIN" || me?.role === "ESTOQUE"; // v0.52 — POST /api/stock exige Adm/estoquista
   const [data, setData] = useState<{ products: StockRow[]; movements: Movement[]; recebimentos: RecebimentoRow[]; emTransito: TransitoRow[]; syncAt: string | null } | null>(null);
   const [dlg, setDlg] = useState<null | "ENTRADA" | "INVENTARIO" | "PERDA" | "BAIXA" | "DEVOLUCAO">(null);
   const [form, setForm] = useState({ productId: "", quantity: "", nf: "", note: "" });
@@ -150,12 +152,14 @@ export function EstoqueView() {
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
       <PageHeader icon={Boxes} title="Estoque CD" desc="4 camadas por evento — físico, comprometido (reservas das semanas fechadas), a despachar e disponível. Nunca converge sozinho." className="w-full">
-        <div className="flex flex-wrap gap-2">
+        {/* v0.52 — botões só para quem pode gravar movimento (ADMIN|ESTOQUE —
+            a API barra com 403; nutricionista via a oferta e levava erro). */}
+        {canMove && <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => openDlg("INVENTARIO")}><ClipboardList className="w-3.5 h-3.5" /> Inventário</Button>
           <Button size="sm" variant="outline" onClick={() => openDlg("DEVOLUCAO")}><ArrowDownUp className="w-3.5 h-3.5" /> Devolução</Button>
           <Button size="sm" variant="outline" onClick={() => openDlg("PERDA")}><PackageMinus className="w-3.5 h-3.5" /> Perda / baixa</Button>
           <Button size="sm" onClick={() => openDlg("ENTRADA")}><PackagePlus className="w-3.5 h-3.5" /> Entrada</Button>
-        </div>
+        </div>}
       </PageHeader>
 
       {negativos.length > 0 && (

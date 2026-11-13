@@ -147,8 +147,26 @@ export function LancamentoView() {
   // v0.43 — o convite é POR SEMANA: trocou de semana no topo, a memória zera
   // (antes o Set vivia para sempre — escola convidada numa semana nunca era
   // convidada de novo nas seguintes, sem conferência nenhuma)
+  // v0.52 — e agora sobrevive a SAIR da tela: o Set vivia só no mount do
+  // componente, então sair de Lançamento e voltar zerava a memória e o
+  // popup voltava a listar TODAS as pendentes — inclusive escolas que o
+  // usuário já tinha dispensado e nunca tocou. A memória agora é
+  // sessionStorage (por semana): dura a sessão da aba, morre ao fechar —
+  // no dia seguinte o lembrete volta, que é o combinado.
   const promptedRef = useRef<Set<string>>(new Set());
-  useEffect(() => { promptedRef.current = new Set(); }, [activeWeekId]);
+  const promptedKey = (w: string) => `lrv-prompted:${w}`;
+  const promptedLoad = (w: string): Set<string> => {
+    try {
+      const raw = sessionStorage.getItem(promptedKey(w));
+      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch { return new Set(); }
+  };
+  const promptedSave = (w: string) => {
+    try { sessionStorage.setItem(promptedKey(w), JSON.stringify([...promptedRef.current])); } catch { /* modo privado cheio — segue só em memória */ }
+  };
+  useEffect(() => {
+    promptedRef.current = activeWeekId ? promptedLoad(activeWeekId) : new Set<string>();
+  }, [activeWeekId]);
   const promptTimer = useRef<number | null>(null);
   const blindOpenRef = useRef(false);
   const dataRef = useRef<MatrixData | null>(null);
@@ -463,17 +481,24 @@ export function LancamentoView() {
   const isAberta = data?.week.status === "ABERTA";
 
   // prompt pós-lançamento: ao focar célula de OUTRA escola, a anterior "terminou"
+  // v0.52 — o convite passa a mirar SÓ a escola que o usuário acabou de
+  // editar (a que estava em foco antes de trocar): a versão anterior varria
+  // TODAS as colunas da grade e convidava a 1ª pendente que encontrasse —
+  // escola que ninguém tocou nesse turno recebia popup "relançar?" do nada.
+  // O estado pendente de todas continua VISÍVEL na coluna (badge), como sempre.
   const onCellFocus = (pid: string, sid: string) => {
     setFocusCell({ pid, sid });
+    const prevKey = lastCellRef.current;
     lastCellRef.current = `${sid}:${pid}`;
     if (!data || !isAberta || blindOpenRef.current) return;
-    for (const sc of selSchools) {
-      if (sc.id === sid || promptedRef.current.has(sc.id)) continue;
-      const st = checkInfo(sc.id);
+    const prevSid = prevKey?.split(":")[0];
+    if (prevSid && prevSid !== sid && !promptedRef.current.has(prevSid)) {
+      const st = checkInfo(prevSid);
       if (st.itens > 0 && st.state !== "conferida") {
-        promptedRef.current.add(sc.id);
-        setPromptSchool(sc);
-        break; // um convite por vez
+        promptedRef.current.add(prevSid);
+        if (activeWeekId) promptedSave(activeWeekId);
+        const sc = selSchools.find((x) => x.id === prevSid);
+        if (sc) setPromptSchool(sc);
       }
     }
   };
@@ -501,6 +526,7 @@ export function LancamentoView() {
       const sc = d.schools.find((x) => x.id === schoolId);
       if (sc && !promptedRef.current.has(schoolId)) {
         promptedRef.current.add(schoolId);
+        if (activeWeekId) promptedSave(activeWeekId);
         setPromptSchool(sc);
       }
     }, 1600);
@@ -598,7 +624,11 @@ export function LancamentoView() {
             <Split className="w-4 h-4" /> Ir para a distribuição
           </Button>
         )}
-        {isAdmin && (
+        {/* v0.52 — pedido extra só com a semana FECHADA (ou já ENVIADA):
+            com a semana aberta o pedido entra pela PRÓPRIA grade — o extra
+            existe para o que a grade não alcança depois do fechamento.
+            A API re-confere o status (esconder botão não é controle). */}
+        {!isAberta && isAdmin && (
           <>
             <Button variant="outline" onClick={() => setExtraMode("fornecedor")}>
               <FilePlus2 className="w-4 h-4" /> Extra fornecedor

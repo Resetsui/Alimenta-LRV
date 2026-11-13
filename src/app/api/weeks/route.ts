@@ -278,9 +278,13 @@ export async function POST(req: Request) {
         data: { status: "ABERTA", closedAt: null, closedBy: null },
       });
       if (lock.count === 0) return { already: true as const, n: 0 };
-      // v0.45 — re-checagem DENTRO da transação: o count fora dela era corrida
+      // v0.52 — re-checagem DENTRO da transação: o count fora dela era corrida.
+      // IMPORTANTE: lança (não return!) — no $transaction interativo o return
+      // COMMITA, e o updateMany acima já tinha aberto a semana: uma guia
+      // confirmada no meio da corrida deixaria semana ABERTA com despacho
+      // físico e reservas não devolvidas, commitadas. O throw desfaz tudo.
       const confirmedNow = await tx.dispatchGuide.count({ where: { weekId: week.id, confirmedAt: { not: null } } });
-      if (confirmedNow > 0) return { already: false as const, n: 0, despachada: true as const };
+      if (confirmedNow > 0) throw new Error("SEM_DESPACHADA");
       // v0.45 — guias NÃO confirmadas saem junto: eram o documento do plano
       // antigo e, com a semana em reedição, mentiam (quantidades velhas) — e a
       // re-distribuição só as recriava quando a semana estava zerada de guias.
@@ -290,7 +294,13 @@ export async function POST(req: Request) {
       await tx.dispatchGuide.deleteMany({ where: { weekId: week.id, isSupplement: false, confirmedAt: null } });
       const n = await releaseWeekReservations(tx, week.id, me.id);
       return { already: false as const, n };
-    }, { timeout: 60000, maxWait: 15000 });
+    }, { timeout: 60000, maxWait: 15000 }).catch((e: Error) => {
+      // v0.52 — a re-checagem interna agora desfaz (throw) em vez de commitar
+      if (e.message === "SEM_DESPACHADA") {
+        return { already: false as const, n: 0, despachada: true as const } as const;
+      }
+      throw e;
+    });
     if (r.already) {
       return NextResponse.json({ error: "Semana já está aberta" }, { status: 409 });
     }
