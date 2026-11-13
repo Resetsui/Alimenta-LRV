@@ -59,8 +59,11 @@ const priceLabel = (p: ProductCol): string => {
   }
   return `ref. ${fmtMoney(min)}–${fmtMoney(max).replace("R$", "").trim()}`;
 };
+// v0.54 — SchoolCol afinado ao que a grade lê de fato (id/name/phase): a
+// matriz não envia mais os campos de cadastro (totalStudents, mealsPerDay,
+// isProduction) nem o checkMeta morto.
 interface SchoolCol {
-  id: string; name: string; phase: string; isProduction: boolean; totalStudents: number; mealsPerDay: number;
+  id: string; name: string; phase: string;
 }
 interface MatrixData {
   week: { id: string; label: string; status: string };
@@ -68,7 +71,6 @@ interface MatrixData {
   schools: SchoolCol[];
   cells: Record<string, Record<string, number>>;
   cells2: Record<string, Record<string, number>>;
-  checkMeta: Record<string, { checkedAt: string | null; checkedBy: string | null }>;
 }
 
 const MAX_SCHOOLS = 7;

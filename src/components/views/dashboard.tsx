@@ -957,7 +957,9 @@ export function DashboardView() {
   };
 
   const goWeek = (w: LiveWeek, view: "lancamento" | "distribuicao" | "impressos") => {
-    setWeek(w.id, w.label);
+    // v0.54 — ano derivado do início da semana (o label não traz): trocar de
+    // semana pelo painel gravava o year VELHO no registro persistido
+    setWeek(w.id, w.label, new Date(w.startDate).getUTCFullYear());
     setView(view);
   };
 
@@ -1096,9 +1098,9 @@ export function DashboardView() {
                 {data.pendencias.length === 0 && (
                   <p className="text-sm text-muted-foreground">Nada pendente. Tudo no lugar. 🌿</p>
                 )}
-                {data.pendencias.map((p, i) => (
+                {data.pendencias.map((p) => (
                   <button
-                    key={i}
+                    key={`${p.kind}|${p.weekId ?? ""}|${p.label}`}
                     onClick={() => {
                       const wk = data.weeks.find((x) => x.id === p.weekId);
                       if (wk) goWeek(wk, p.kind === "lancamento" || p.kind === "conferencia" ? "lancamento" : p.kind === "distribuir" ? "distribuicao" : "impressos");

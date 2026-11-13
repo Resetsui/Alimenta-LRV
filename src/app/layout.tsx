@@ -30,7 +30,10 @@ export const viewport: Viewport = {
   ],
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  // v0.54 — maximumScale removido: travar o zoom em 1 é falha de
+  // acessibilidade (WCAG 1.4.4 — o usuário com visão baixa precisa poder
+  // ampliar a página no celular; iOS/Android ignoram o pinch quando há
+  // maximum-scale=1). A UI já suporta texto ampliado (layout flexível).
 };
 
 export default function RootLayout({

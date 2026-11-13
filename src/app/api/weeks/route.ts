@@ -69,6 +69,22 @@ export async function PATCH(req: Request) {
     dispatchTo?: string; deliveryDate?: string; note?: string | null;
     shiftFollowing?: boolean;
   };
+  // v0.54 — corpo validado ANTES de tocar o banco: id ausente virava P2002/
+  // P2025 cru (500) no findUnique, e data malformada ("xx" ou número)
+  // virava Invalid Date que explodia no update com mensagem indecifrável.
+  if (!body?.id || typeof body.id !== "string") {
+    return NextResponse.json({ error: "id da semana obrigatório" }, { status: 422 });
+  }
+  const dateField = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+  const badDate = (["startDate", "closeDue", "dispatchFrom", "dispatchTo", "deliveryDate"] as const)
+    .filter((k) => body[k] !== undefined && body[k] !== null)
+    .filter((k) => {
+      const d = new Date(body[k] as string);
+      return !dateField(body[k]) || Number.isNaN(d.getTime());
+    });
+  if (badDate.length > 0) {
+    return NextResponse.json({ error: `Data(s) inválida(s): ${badDate.join(", ")}` }, { status: 422 });
+  }
   const week = await db.week.findUnique({ where: { id: body.id } });
   if (!week) return NextResponse.json({ error: "Semana inexistente" }, { status: 404 });
 

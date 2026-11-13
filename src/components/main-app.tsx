@@ -131,7 +131,7 @@ export function MainApp() {
         // no ANO dela, então se ela não veio na lista do próprio ano, cai para
         // a default (em trocas de ano no seletor, a semana ativa é preservada)
         if (cand && (!activeWeekId || !r.weeks.some((w) => w.id === activeWeekId))) {
-          setWeek(cand.id, cand.label);
+          setWeek(cand.id, cand.label, cand.year);
         }
       }
       // v0.45 — o ano da semana ativa fica no registro persistido: recarregar
@@ -374,7 +374,7 @@ export function MainApp() {
                       return (
                         <button
                           key={w.id}
-                          onClick={() => { setWeek(w.id, w.label); setWeekOpen(false); }}
+                          onClick={() => { setWeek(w.id, w.label, w.year); setWeekOpen(false); }}
                           className={cn(
                             "w-full flex items-center gap-2 px-2.5 h-10 rounded-lg text-sm",
                             selected ? "bg-primary/10 text-primary font-semibold" : "hover:bg-accent"

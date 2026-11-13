@@ -61,7 +61,7 @@ interface AppState {
   sidebarMini: boolean;
   setMe: (me: Me | null) => void;
   setView: (v: ViewKey) => void;
-  setWeek: (id: string | null, label?: string) => void;
+  setWeek: (id: string | null, label?: string, year?: number | null) => void;
   setSchool: (id: string | null) => void;
   bumpWeeks: () => void;
   setSidebarMini: (v: boolean) => void;
@@ -81,10 +81,16 @@ export const useApp = create<AppState>((set) => ({
   sidebarMini: false,
   setMe: (me) => set({ me }),
   setView: (view) => set({ view }),
-  setWeek: (activeWeekId, weekLabel = "") => {
+  // v0.54 — o ano acompanha a troca: setWeek preservava o year VELHO do
+  // localStorage, então trocar de semana ativa em janeiro (ou num seletor de
+  // outro ano) gravava o ano errado — recarregar reabria o seletor no ano
+  // antigo. Quem chama passa o year quando o tem (main-app/dashboard); sem
+  // ele, deriva do próprio label ("Semana dd/mm" nunca traz ano, então a
+  // data referência vem por parâmetro — manter o anterior é o fallback).
+  setWeek: (activeWeekId, weekLabel = "", year) => {
     set({ activeWeekId, weekLabel });
     const prev = readStoredWeek();
-    writeStoredWeek({ id: activeWeekId, label: weekLabel, year: prev.year });
+    writeStoredWeek({ id: activeWeekId, label: weekLabel, year: year ?? prev.year });
   },
   setSchool: (activeSchoolId) => set({ activeSchoolId }),
   bumpWeeks: () => set((s) => ({ weeksRev: s.weeksRev + 1 })),

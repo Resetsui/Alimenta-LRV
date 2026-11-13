@@ -420,9 +420,17 @@ function EscolasTab() {
             </div>
             <div className="space-y-1.5">
               <Label>Rota das vans</Label>
-              <Select value={form.route ?? ""} onValueChange={(v) => setForm((f) => ({ ...f, route: v }))}>
+              {/* v0.54 — opção "sem rota": padaria/CEMEI sem entrega própria
+                  tinha que escolher A ou B na marra (não existia como nascer
+                  sem rota). value="" casa com o route null do banco. */}
+              <Select value={form.route ?? "__none__"} onValueChange={(v) => setForm((f) => ({ ...f, route: v === "__none__" ? null : v }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
+                  {/* v0.54 — value sentinel "__none__": o Radix SelectItem não
+                      aceita value="" (o item vira indistinguível do "sem
+                      seleção"), então a opção "Sem rota" usa sentinela que o
+                      onValueChange converte de volta para null. */}
+                  <SelectItem value="__none__">Sem rota</SelectItem>
                   <SelectItem value="A">A</SelectItem>
                   <SelectItem value="B">B</SelectItem>
                 </SelectContent>
@@ -952,6 +960,16 @@ function FornecedoresTab() {
       if (differs) changed[k] = b;
     }
     if (Object.keys(changed).length === 0) { setEditLicit(null); return; }
+    // v0.54 — zerar saldo pede confirmação: limpar o campo "Saldo licitado"
+    // (ou digitar 0) gravava 0 NA HORA — o item saía da distribuição sem
+    // chance de voltar atrás. Zerar de propósito existe (licitação
+    // encerrada), então pergunta antes; cancelar fecha o diálogo sem gravar.
+    if (changed.balance === 0 && (editLicit.balance ?? 0) > 0) {
+      const ok = window.confirm(
+        `Zerar o saldo de "${editLicit.product}"? Ele sai da distribuição desta semana em diante até o saldo ser reposto.`,
+      );
+      if (!ok) return;
+    }
     try {
       await api("/api/suppliers", {
         method: "PATCH",
@@ -1209,8 +1227,8 @@ function FornecedoresTab() {
               <details className="text-xs">
                 <summary className="font-semibold cursor-pointer">Mudanças de saldo ({syncReport!.mudancas.length}{syncReport!.mudancas.length >= 200 ? "+" : ""})</summary>
                 <div className="mt-1 space-y-0.5 text-muted-foreground max-h-40 overflow-y-auto thin-scroll">
-                  {syncReport!.mudancas.map((m, i) => (
-                    <div key={i} className="tabular-nums">
+                  {syncReport!.mudancas.map((m) => (
+                    <div key={`${m.product}|${m.fornecedor}`} className="tabular-nums">
                       {m.product} — {m.fornecedor}: {m.de.toLocaleString("pt-BR")} → {m.para.toLocaleString("pt-BR")}
                     </div>
                   ))}
@@ -1684,7 +1702,7 @@ function CalendarioTab() {
                 <div key={w.id} className={cn("flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2", w.id === activeWeekId && "bg-primary/5")}>
                   <button
                     className="font-bold tracking-tight hover:text-primary text-left min-w-28"
-                    onClick={() => setWeek(w.id, w.label)}
+                    onClick={() => setWeek(w.id, w.label, new Date(w.startDate).getUTCFullYear())}
                     title="Tornar semana ativa"
                   >
                     {w.label} →

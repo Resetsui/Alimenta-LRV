@@ -90,14 +90,18 @@ function ask(msg: string): Promise<string> {
 }
 
 async function confirmarWipe(): Promise<boolean> {
-  const [entries, movs, orders, guides, fits, logs] = await Promise.all([
+  // v0.54 — recebimentos contados no retrato do wipe: o deleteMany já os
+  // apagava, mas a contagem exibida (e o total que decide se pergunta)
+  // ignorava o espelho do contratos — banco "aparentemente vazio" com
+  // recebimentos órfãos pendentes de re-sync não era detectado.
+  const [entries, movs, orders, guides, fits, logs, recs] = await Promise.all([
     db.weekEntry.count(), db.stockMovement.count(), db.supplierOrder.count(),
-    db.dispatchGuide.count(), db.fit.count(), db.auditLog.count(),
+    db.dispatchGuide.count(), db.fit.count(), db.auditLog.count(), db.recebimento.count(),
   ]);
-  const total = entries + movs + orders + guides + fits;
+  const total = entries + movs + orders + guides + fits + recs;
   console.log(
     `O banco tem agora: ${entries} lançamentos · ${movs} movimentos de estoque · ` +
-    `${orders} pedidos · ${guides} guias · ${fits} encaixes · ${logs} registros de auditoria.`
+    `${orders} pedidos · ${guides} guias · ${fits} encaixes · ${recs} recebimentos · ${logs} registros de auditoria.`
   );
   if (total === 0) {
     console.log("Banco sem dados de trabalho — seed segue direto.");
@@ -224,7 +228,10 @@ async function main() {
       (estNames.has(name.toLowerCase()) && category !== "Gás");
     const licitCode =
       [...estNames].includes(name.toLowerCase())
-        ? String(num(estocaveis.find((e) => e.nome.toLowerCase().trim() === name.toLowerCase())?.linha[0]))
+        ? // v0.54 — código de linha extraído como STRING de dígitos: o num()
+          // antigo convertia "1.10" para 1.1 (float) e o String() de volta
+          // dava "1.1" — código de item licitado mutilado silenciosamente.
+          (estocaveis.find((e) => e.nome.toLowerCase().trim() === name.toLowerCase())?.linha[0] ?? "").toString().trim() || null
         : null;
     const p = await db.product.create({
       data: {
@@ -421,7 +428,10 @@ async function main() {
           });
         } else {
           // perecível: encaixe com rodízio (alternar fornecedor por escola entre semanas)
-          const licits = await db.licitation.findMany({ where: { productId: prod.id, active: true } });
+          // v0.54 — orderBy explícito: sem ele o Postgres não garante ordem de
+          // retorno, e o rodízio (candidates[0] vs último) podia alternar
+          // entre seeds diferentes do mesmo banco — demo não determinístico.
+          const licits = await db.licitation.findMany({ where: { productId: prod.id, active: true }, orderBy: { id: "asc" } });
           if (licits.length === 0) continue;
           let licit = licits[0];
           if (licits.length > 1) {

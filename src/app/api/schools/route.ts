@@ -85,6 +85,20 @@ export async function PATCH(req: Request) {
   }
   if (clean.phase === "PRODUCAO") clean.isProduction = true;
 
+  // v0.54 — dois buracos do PATCH fechados:
+  //   · id inexistente: o update estourava P2025 cru (500) — o POST já tinha
+  //     404 desde sempre, o DELETE idem; o PATCH confiava.
+  //   · nome duplicado: renomear para um nome que JÁ existe criava a mesma
+  //     duplicidade que o POST recusa (v0.50) — escola 2× em lista, pendência
+  //     e guia. A checagem olha o RESULTADO (ignora a própria escola), como
+  //     a regra de produtos do v0.23.
+  const patchTarget = await db.school.findUnique({ where: { id }, select: { id: true } });
+  if (!patchTarget) return NextResponse.json({ error: "Escola não encontrada" }, { status: 404 });
+  if (typeof clean.name === "string" && clean.name) {
+    const dup = await db.school.findFirst({ where: { name: { equals: clean.name, mode: "insensitive" }, id: { not: id } }, select: { id: true } });
+    if (dup) return NextResponse.json({ error: "Já existe escola com este nome" }, { status: 409 });
+  }
+
   const s = await db.school.update({ where: { id }, data: clean as never });
   await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "escola", entityId: id, detail: { ...clean } });
   return NextResponse.json({ ok: true, active: s.active });

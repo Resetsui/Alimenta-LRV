@@ -113,6 +113,66 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 
 ---
 
+## Atualizando para a v0.54 (lote B1–B18 da auditoria: TODOS os baixos; no Codespace, ~3 min + deploy)
+
+> Fecha o **backlog de baixos** inteiro da auditoria 100% — com este patch o
+> projeto fica com **zero itens abertos** (0 críticos, 0 médios, 0 baixos).
+> Sem passo de banco: nada do schema mudou. Validado: tsc, ESLint e build
+> verdes (21 rotas).
+
+**O que mudou, em resumo:**
+
+- **Erros amigáveis onde era 500 cru** (B1–B8): PATCH de semanas valida
+  corpo/datas (422); 1ª digitação valida produto e escola (422 em vez de
+  P2003); suplemento de guia normaliza quantidade (string não passa mais);
+  envio da bandeja avisa quando a tabela da ponte não existe (409); updates
+  de usuário/fornecedor/escola conferem o alvo (404 em vez de P2025);
+  renomear escola para nome existente é recusado (409); PATCH de produto
+  valida preço numericamente (aceita vírgula); ajuste de item licitado sem
+  id devolve 422 em vez de cair silenciosamente nos campos de fornecedor.
+- **Seed determinístico e honesto** (B9–B11): rodízio com `orderBy` fixo
+  (mesmo banco, mesmo resultado); contagem do wipe inclui recebimentos;
+  código de item estocável extraído como string ("1.10" não vira "1.1").
+- **Ano da semana ativa** (B12): trocar de semana pelo seletor/painel/
+  calendário grava o ano CERTO no registro persistido — recarregar abria o
+  seletor no ano velho quando a troca cruzava anos.
+- **Escola sem rota** (B13): o seletor de rota ganhou "Sem rota" — padaria
+  e unidades sem entrega própria não nascem mais com rota A na marra.
+- **Zerar saldo licitado pede confirmação** (B14): limpar o campo no diálogo
+  do item licitado pergunta antes de gravar 0 (o item sai da distribuição).
+- **Zoom liberado no celular** (B15): `maximumScale` removido — travar
+  pinch-zoom é falha WCAG 1.4.4 para quem enxerga pouco.
+- **~1.100 linhas de código morto removidas** (B16): toast/toaster/sidebar
+  do shadcn, use-toast, use-mobile, chart, carousel (o app usa sonner) +
+  deps `recharts` e `embla-carousel-react` fora do package.json.
+- **Payload da grade emagrecido** (B17): a matriz do Lançamento não envia
+  mais campos de cadastro das escolas nem o checkMeta nunca lido.
+- **Keys estáveis** (B18): trânsito do estoque, pendências do painel e
+  mudanças de sync usam chave composta (produto/fornecedor) em vez do índice.
+
+1. Faça upload do `Alimenta-LRV-v0.54-patch.zip` e descompacte por cima da
+   raiz **removendo antes os arquivos mortos** (o `unzip -o` só sobrepõe,
+   não apaga — e este patch DELETA componentes que ninguém importa):
+   ```bash
+   unzip -o Alimenta-LRV-v0.54-patch.zip
+   rm -f src/components/ui/toast.tsx src/components/ui/toaster.tsx src/components/ui/sidebar.tsx src/components/ui/chart.tsx src/components/ui/carousel.tsx src/hooks/use-toast.ts src/hooks/use-mobile.ts
+   rmdir src/hooks 2>/dev/null || true
+   ```
+2. Sem passo de banco — o schema não mudou nesta versão.
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.54: lote B1-B18 — validação 422/404/409 nas rotas, seed determinístico, year na semana ativa, escola sem rota, confirmar zerar saldo, zoom WCAG, -1.1k linhas mortas, matriz emagrecida, keys estáveis" && git push
+   ```
+4. Conferência rápida:
+   - Cadastros → editar escola: o seletor de rota mostra "Sem rota" para
+     quem não tem rota.
+   - Cadastros → item licitado: limpar o saldo e salvar pede confirmação.
+   - Celular: pinch-zoom funciona na PWA agora.
+   - Painel → clicar numa pendência de outra semana e recarregar: o seletor
+     abre no ano da semana nova.
+
+---
+
 ## Atualizando para a v0.53 (lote M1–M14 da auditoria: TODOS os médios; no Codespace, ~5 min + deploy)
 
 > Fecha os **14 médios** restantes da auditoria 100% — o projeto fica sem

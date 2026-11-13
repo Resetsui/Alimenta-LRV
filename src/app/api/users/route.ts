@@ -49,6 +49,11 @@ export async function PATCH(req: Request) {
 
   const body = await req.json() as { id: string; name?: string; email?: string; role?: string; active?: boolean; password?: string };
   if (!body?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  // v0.54 — o alvo é conferido ANTES de tudo: update em id inexistente
+  // estourava P2025 cru (500) — e pior, DEPOIS de passar pela guarda de
+  // admin, que consultava o banco com o mesmo id fantasma. 404 como no DELETE.
+  const targetUser = await db.user.findUnique({ where: { id: body.id }, select: { id: true } });
+  if (!targetUser) return NextResponse.json({ error: "Conta não encontrada" }, { status: 404 });
   const data: Record<string, unknown> = {};
   if (typeof body.name === "string" && body.name.trim()) data.name = body.name.trim();
   if (typeof body.email === "string" && body.email.trim()) {

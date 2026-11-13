@@ -194,6 +194,11 @@ export async function POST(req: Request) {
   // de fantasmas) — queda no meio deixava a bandeja pela metade (uns
   // enviados, outros não, fantasma pendente). Os INSERTs têm ON CONFLICT e o
   // envio é idempotente: re-enviar refaz o estado — agora de forma atômica.
+  // v0.54 — a transação inteira é cercada: se a tabela da ponte ainda não
+  // existe no contratos (SQL da ponte não rodado), o envio devolve aviso
+  // amigável em vez de 500 cru — o mesmo isMissingTable que o SELECT do
+  // chip já tratava, agora cobrindo INSERT/UPDATE também.
+  try {
   await db.$transaction(async (tx) => {
     for (const p of pendentes) {
       // essa versão já virou pedido lá? então esta corrida é re-envio velho — não mexe
@@ -259,6 +264,15 @@ export async function POST(req: Request) {
       `;
     }
   }, { timeout: 30000, maxWait: 15000 });
+  } catch (e) {
+    if (isMissingTable(e)) {
+      return NextResponse.json(
+        { error: "A tabela da bandeja ainda não existe no sistema do contratos — rode o SQL da ponte e tente enviar de novo." },
+        { status: 409, headers: NO_STORE },
+      );
+    }
+    throw e;
+  }
 
   await sign({
     userId: me.id, userName: me.name, action: "SEND_BANDEJA", entity: "bandeja",

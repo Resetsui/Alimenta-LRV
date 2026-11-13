@@ -133,14 +133,18 @@ export async function POST(req: Request) {
     // ENVIADO, não o que foi APLICADO). E guia suplementar CONFIRMADA não
     // nasce mais VAZIA: "nenhum item válido" criava a guia com confirmedAt
     // gravado e NADA dentro — documento fantasma para sempre.
-    const valid: { it: (typeof body.items)[number]; p: (typeof products)[number] }[] = [];
+    const valid: { it: (typeof body.items)[number]; qty: number; p: (typeof products)[number] }[] = [];
     const invalid: string[] = [];
     for (const it of body.items) {
       const p = products.find((x) => x.id === it.productId);
       if (!p) { invalid.push(`produto desconhecido (${it.productId})`); continue; }
       if (!p.isStockable) { invalid.push(`${p.name} (não é estocável)`); continue; }
-      if (!(it.quantity > 0)) { invalid.push(`${p.name} (quantidade ≤ 0)`); continue; }
-      valid.push({ it, p });
+      // v0.54 — quantidade normalizada ANTES do teste: string "5" passava no
+      // "it.quantity > 0" (comparação frouxa) e explodia no createMany do
+      // Prisma, que exige number. Agora vira 422 nomeado, como os demais.
+      const qty = Number(it.quantity);
+      if (!Number.isFinite(qty) || !(qty > 0)) { invalid.push(`${p.name} (quantidade ≤ 0)`); continue; }
+      valid.push({ it, qty, p });
     }
     if (invalid.length > 0) {
       return NextResponse.json(
@@ -184,11 +188,11 @@ export async function POST(req: Request) {
         },
       });
       await tx.dispatchGuideItem.createMany({
-        data: valid.map((v) => ({ guideId: guide.id, productId: v.it.productId, quantity: v.it.quantity, unit: v.p!.unit })),
+        data: valid.map((v) => ({ guideId: guide.id, productId: v.it.productId, quantity: v.qty, unit: v.p!.unit })),
       });
       await tx.stockMovement.createMany({
         data: valid.map((v) => ({
-          productId: v.it.productId, type: "DESPACHO" as const, quantity: v.it.quantity,
+          productId: v.it.productId, type: "DESPACHO" as const, quantity: v.qty,
           weekId: body.weekId!, schoolId: body.schoolId!, createdBy: me.id,
           note: `Suplemento: ${body.reason}`,
         })),

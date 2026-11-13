@@ -243,6 +243,24 @@ export async function PATCH(req: Request) {
   }
 
   if (clean.price2 === "") clean.price2 = null;
+  // v0.54 — preço validado numericamente: string "12,50" (ou lixo qualquer)
+  // passava inteira pela whitelist e explodia no Prisma com 500 indecifrável
+  // — o POST já convertia com Number() || 0, o PATCH confiava. Aceita
+  // vírgula (o mesmo parseQty da tela), recusa negativo; price2 pode ser
+  // nulo (só há preço no 1º semestre).
+  const toPrice = (v: unknown): number | null => {
+    if (v === null || v === undefined) return null;
+    const n = typeof v === "number" ? v : parseFloat(String(v).trim().replace(",", "."));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  if (clean.price !== undefined && clean.price !== null) clean.price = toPrice(clean.price) ?? -1; // -1 falha a guarda abaixo
+  if (clean.price !== undefined && (typeof clean.price !== "number" || !(clean.price >= 0))) {
+    return NextResponse.json({ error: "Preço inválido — use números (ex.: 12,50)" }, { status: 422 });
+  }
+  if (clean.price2 !== undefined && clean.price2 !== null) clean.price2 = toPrice(clean.price2);
+  if (clean.price2 !== undefined && clean.price2 !== null && (typeof clean.price2 !== "number" || !(clean.price2 >= 0))) {
+    return NextResponse.json({ error: "Preço do 2º semestre inválido — use números (ex.: 12,50)" }, { status: 422 });
+  }
   const p = await db.product.update({ where: { id }, data: clean as never });
   await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "produto", entityId: id, detail: { ...clean } });
   return NextResponse.json({ ok: true, active: p.active });

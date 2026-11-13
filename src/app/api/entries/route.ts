@@ -112,27 +112,24 @@ export async function GET(req: Request) {
 
   if (matrix) {
     // grade: todas as escolas lado a lado — 1ª e 2ª digitação + estado da conferência
-    const schools = await db.school.findMany({ where: { active: true }, orderBy: { name: "asc" } });
-    // v0.17 — checkedBy guarda o ID do usuário; nome resolvido em 1 consulta
-    // (linhas antigas com nome passam direto — resolução tolerante)
-    const checkers = await resolveUserNames(weekEntries.map((e) => e.checkedBy ?? ""));
+    // v0.54 — payload emagrecido: a matriz devolvia o objeto ESCOLA inteiro
+    // (totalStudents, mealsPerDay, isProduction, contatos, cookEmails…) e um
+    // checkMeta por escola — nenhum deles lido pela grade (SchoolCol usa id/
+    // name/phase; o estado de conferência vem por célula via cells2). Com
+    // ~30 escolas × refresh de 15s, era peso morto em toda carga.
+    const schoolsRaw = await db.school.findMany({ where: { active: true }, orderBy: { name: "asc" } });
+    const schools = schoolsRaw.map((s) => ({ id: s.id, name: s.name, phase: s.phase }));
     const cells: Record<string, Record<string, number>> = {};
     const cells2: Record<string, Record<string, number>> = {};
-    const checkMeta: Record<string, { checkedAt: string | null; checkedBy: string | null }> = {};
-    for (const s of schools) checkMeta[s.id] = { checkedAt: null, checkedBy: null };
     for (const e of weekEntries) {
       (cells[e.schoolId] ??= {})[e.productId] = e.quantity;
       if (e.quantity2 !== null && e.quantity2 !== undefined) {
         (cells2[e.schoolId] ??= {})[e.productId] = e.quantity2;
       }
-      const m = checkMeta[e.schoolId];
-      if (e.checkedAt && (!m.checkedAt || e.checkedAt > new Date(m.checkedAt))) {
-        checkMeta[e.schoolId] = { checkedAt: e.checkedAt.toISOString(), checkedBy: e.checkedBy ? (checkers.get(e.checkedBy) ?? e.checkedBy) : null };
-      }
     }
     return NextResponse.json({
       week: { id: week.id, label: `Semana ${week.startDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" })}`, status: week.status },
-      products: productInfo, schools, cells, cells2, checkMeta,
+      products: productInfo, schools, cells, cells2,
     }, { headers: NO_STORE });
   }
 
@@ -375,6 +372,17 @@ export async function POST(req: Request) {
   }
   const q = Number(body.quantity);
   if (!Number.isFinite(q) || q < 0) return NextResponse.json({ error: "Quantidade inválida" }, { status: 422 });
+
+  // v0.54 — FK validada ANTES da transação: productId inexistente (produto
+  // apagado com a grade aberta, ou requisição fora da UI) estourava P2003
+  // cru no create → 500. O mesmo para a escola, que só era checada nas
+  // ações check/resolve — o upsert da 1ª digitação confiou na FK até aqui.
+  const [prodExists, schoolExists] = await Promise.all([
+    db.product.findUnique({ where: { id: body.productId }, select: { id: true } }),
+    db.school.findUnique({ where: { id: body.schoolId }, select: { id: true } }),
+  ]);
+  if (!prodExists) return NextResponse.json({ error: "Produto inexistente — recarregue a grade" }, { status: 422 });
+  if (!schoolExists) return NextResponse.json({ error: "Escola inexistente — recarregue a grade" }, { status: 422 });
 
   // v0.43 — apagar/editar/criar numa transação só, com a semana RESERVADA
   // dentro dela (antes: cada escrita solta, status conferido lá em cima —

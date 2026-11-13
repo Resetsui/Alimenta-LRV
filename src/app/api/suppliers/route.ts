@@ -85,6 +85,12 @@ export async function PATCH(req: Request) {
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const id = String(b.id);
 
+  // v0.54 — o alvo é conferido UMA vez aqui: update em id inexistente
+  // estourava P2025 cru (500) em qualquer um dos 3 ramos de baixo (licit,
+  // routes, campos simples). 404 amigável como nos demais cadastros.
+  const supExists = await db.supplier.findUnique({ where: { id }, select: { id: true } });
+  if (!supExists) return NextResponse.json({ error: "Fornecedor não encontrado" }, { status: 404 });
+
   // item licitado: atualizar saldo/capacidade/preço (sincroniza com contratos quando integrado)
   if (b.licit) {
     const li = b.licit as Record<string, unknown>;
@@ -117,6 +123,12 @@ export async function PATCH(req: Request) {
       }
       return NextResponse.json({ ok: true });
     }
+    // v0.54 — b.licit SEM id caía no fall-through silencioso: a requisição
+    // descia para os ramos de baixo e gravava campos de FORNECEDOR com um
+    // corpo pensado para item licitado (nada acontecia de útil, e sem nenhum
+    // erro). Agora é 422 explícito — o diálogo de item licitado sem id é
+    // estado de tela inválido.
+    return NextResponse.json({ error: "Ajuste de item licitado sem id — reabra o diálogo" }, { status: 422 });
   }
 
   // v0.27 — rotas de impressão do pedido (ferramenta da aba Impressos, só
@@ -191,6 +203,9 @@ export async function PUT(req: Request) {
   if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const name = typeof b.name === "string" ? b.name.trim() : "";
   if (!name) return NextResponse.json({ error: "Nome do fornecedor obrigatório" }, { status: 422 });
+  // v0.54 — mesmo 404 do PATCH: PUT em id inexistente estourava P2025 (500)
+  const putTarget = await db.supplier.findUnique({ where: { id }, select: { id: true } });
+  if (!putTarget) return NextResponse.json({ error: "Fornecedor não encontrado" }, { status: 404 });
   const clean = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const s = await db.supplier.update({
     where: { id },

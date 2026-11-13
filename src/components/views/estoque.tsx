@@ -281,8 +281,8 @@ export function EstoqueView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {transito.map((t, i) => (
-                    <tr key={i} className="border-b">
+                  {transito.map((t) => (
+                    <tr key={`${t.fornecedor}|${t.produto}`} className="border-b">
                       <td className="px-4 py-1.5 font-medium">
                         {t.produto}{!t.local && <span className="block text-[10px] text-muted-foreground font-normal">item do contratos fora do catálogo local</span>}
                       </td>
