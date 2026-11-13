@@ -37,9 +37,19 @@ export async function GET() {
   // coluna "por" (o motor gravava id, o lançamento manual gravava nome)
   const who = await resolveUserNames(movements.map((m) => m.createdBy));
   const prodsById = new Map(products.map((p) => [p.id, p]));
+  // v0.51 — o histórico não perde mais movimento de produto RECLASSIFICADO:
+  // a consulta só trazia isStockable e o `if (!p) continue` descartava o
+  // movimento de item que deixou de ser estocável (o dado ficava no banco,
+  // sumia da lista). Movimento de produto apagado de verdade (cadastro
+  // excluído) segue fora — não há nome para mostrar.
+  const missingIds = [...new Set(movements.map((m) => m.productId).filter((id) => !prodsById.has(id)))];
+  const reclassified = new Map(
+    (missingIds.length ? await db.product.findMany({ where: { id: { in: missingIds } } }) : [])
+      .map((p) => [p.id, p]),
+  );
   const movs = [] as { id: string; type: string; quantity: number; note: string | null; nf: string | null; createdAt: string; product: string; unit: string; by: string }[];
   for (const m of movements) {
-    const p = prodsById.get(m.productId);
+    const p = prodsById.get(m.productId) ?? reclassified.get(m.productId);
     if (!p) continue;
     movs.push({
       id: m.id, type: m.type, quantity: m.quantity, note: m.note, nf: m.nf,

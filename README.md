@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.50
+# LRV Alimenta · v0.51
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,71 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.51 (auditoria final: 1 crítico + 2 médios + baixos; no Codespace, ~4 min + deploy)
+
+> **A auditoria da versão 20261112-1911 encontrou um crítico de produção** —
+> o fechamento de semana ia falhar com P2024 (pool timeout) na Vercel — mais
+> dois médios e os baixos de higiene. Tudo em um patch só. Validado: tsc,
+> ESLint e build verdes (21 rotas).
+
+**O que mudou, em resumo:**
+
+- **CRÍTICO — fechar semana não falha mais em produção**: a re-checagem que
+  a v0.49 moveu para DENTRO da transação do fechamento tinha UMA consulta
+  (licitações dos perecíveis) ainda no cliente global (`db`) em vez do
+  cliente da transação. Com `connection_limit=1` na Vercel, a transação
+  segura a única conexão e a consulta esperava 10s no pool para então
+  estourar P2024 → o fechamento caía com 500. No dev (limite 3) funcionava
+  — por isso passou nos testes. Agora lê pelo MESMO `client` (uma palavra).
+- **Suplemento entra no padrão de trava do ciclo**: o status "ENVIADA" era
+  conferido FORA da transação — uma reabertura exatamente durante um
+  suplemento em voo deixaria a guia nascer em semana ABERTA. Agora
+  `lockWeek` + re-conferência do status DENTRO da transação (mesmo padrão
+  de lançamento/fechamento/distribuição desde v0.43/45).
+- **Auditoria não fica lenta com o tempo**: os 3 GROUP BY dos filtros
+  (usuário, ação, entidade) varriam a tabela INTEIRA a cada carga — e ela
+  é append-only, cresce com todo login. Índices novos em `userName` e
+  `action` (o `entity` já era coberto pelo índice composto).
+- **Histórico do estoque não perde movimento de item reclassificado**: a
+  consulta só trazia produtos estocáveis — um item que deixou de ser
+  estocável sumia da lista (o dado ficava no banco). Agora o histórico
+  resolve o nome de qualquer produto que ainda exista no cadastro.
+- **Reabrir semana no Calendário atualiza o seletor do topo**: o badge de
+  status da semana ativa ficava velho até navegar; agora `bumpWeeks()`.
+- **Preview da semana no painel fica mais leve**: o agregado "por item"
+  (substituído pela aba Fornecedores na v0.36) saiu do payload — eram KBs
+  montados e trafegados a cada abertura.
+- **PWA instala no Android**: PNGs 192/512 no manifest (Chrome raster
+  prefere PNG; o SVG continua como último da lista).
+- **Limpezas**: `nextGuideNumber` (dead code) removido; `package.json` com
+  o nome de verdade (`alimenta-lrv`); script `scripts/gen-pwa-icons.mjs`
+  regenera os PNGs a partir do SVG se o ícone mudar.
+
+1. Faça upload do `Alimenta-LRV-v0.51-patch.zip` e descompacte por cima da
+   raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.51-patch.zip
+   ```
+2. **Passo de banco** (índices da Auditoria — idempotente): abra o SQL
+   Editor do Supabase e rode o conteúdo do `db-v051.sql` (uma linha por
+   vez se o editor reclamar de `CONCURRENTLY` em bloco transacional).
+   Alternativa: `bun run db:push` também cria (sem CONCURRENTLY).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.51: crítico do fechamento (P2024 em produção), suplemento com lockWeek, índices da auditoria, histórico de estoque p/ reclassificados, bumpWeeks no reopen, payload do preview sem porItem, PWA com PNG" && git push
+   ```
+4. Conferência rápida:
+   - **A prova do crítico (importante)**: no preview Vercel (produção), com
+     uma semana com perecíveis lançados, feche a semana — tem que fechar em
+     segundos e criar as reservas, SEM erro P2024/timeout.
+   - Abra Auditoria: filtros de ação e usuário carregam como sempre (agora
+     por índice).
+   - Reabra uma semana pelo Calendário: o badge do seletor do topo muda na
+     hora.
+   - No celular Android, "Instalar app" oferece ícone rasterizado.
 
 ---
 

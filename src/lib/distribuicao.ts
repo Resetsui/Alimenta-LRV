@@ -365,8 +365,3 @@ export async function applyPlan(
 
   return result;
 }
-
-export async function nextGuideNumber(weekId: string): Promise<number> {
-  const max = await db.dispatchGuide.findFirst({ where: { weekId }, orderBy: { number: "desc" } });
-  return (max?.number ?? 0) + 1;
-}

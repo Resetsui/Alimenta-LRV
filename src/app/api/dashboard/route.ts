@@ -81,23 +81,9 @@ export async function GET(req: Request) {
     }
     const escolas = [...bySchool.values()].sort((a, b) => (b.itens - a.itens) || a.name.localeCompare(b.name));
 
-    // por item — todas as escolas que pediram, com o fornecedor de cada uma
-    // (v0.18: ordem de criação = ordem da grade, não mais A→Z por nome)
-    const byItem = new Map<string, {
-      productId: string; name: string; unit: string; cd: boolean; qty: number; category: string;
-      escolas: { school: string; qty: number; supplier: string | null }[];
-    }>();
-    for (const e of entries) {
-      let g = byItem.get(e.productId);
-      if (!g) {
-        g = { productId: e.productId, name: e.product.name, unit: e.product.unit, cd: e.product.isStockable, qty: 0, category: e.product.category, escolas: [] };
-        byItem.set(e.productId, g);
-      }
-      g.qty += e.quantity;
-      g.escolas.push({ school: e.school.name, qty: e.quantity, supplier: fitSupplier.get(`${e.productId}|${e.schoolId}`) ?? null });
-    }
-    for (const g of byItem.values()) g.escolas.sort((a, b) => a.school.localeCompare(b.school));
-    const porItem = [...byItem.values()];
+    // v0.51 — o agregado "por item" saiu do payload: a aba foi substituída
+    // pela de Fornecedores na v0.36 e nenhum componente lê `porItem` —
+    // eram KBs montados e trafegados a cada abertura de semana no preview.
 
     // quem entrega (agregado por fornecedor) — visão do que cada um vai entregar
     const bySupplier = new Map<string, {
@@ -184,7 +170,6 @@ export async function GET(req: Request) {
         totalItens: entries.length,
       },
       escolas,
-      porItem,
       fornecedores: [...bySupplier.values()].map((g) => ({
         supplierId: g.supplierId, name: g.name, isAF: g.isAF, qty: g.qty,
         schools: [...g.schools].sort((a, b) => a.localeCompare(b)),

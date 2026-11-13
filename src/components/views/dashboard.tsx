@@ -42,10 +42,6 @@ interface DetailSchool {
   schoolId: string; name: string; phase: string; itens: number; qty: number;
   items: DetailItem[];
 }
-interface DetailPorItem {
-  productId: string; name: string; unit: string; cd: boolean; qty: number; category: string;
-  escolas: { school: string; qty: number; supplier: string | null }[];
-}
 interface DetailGuide {
   school: string; number: number; isSupplement: boolean; reason: string | null;
   confirmed: boolean; confirmedAt: string | null; route: string | null;
@@ -59,7 +55,6 @@ interface WeekDetail {
   week: LiveWeek;
   progresso: { escolasCom: number; totalEscolas: number; totalItens: number };
   escolas: DetailSchool[];
-  porItem: DetailPorItem[];
   guias: { total: number; confirmadas: number; suplementares: number; porEscola: DetailGuide[] };
   pedidos: DetailOrder[];
 }

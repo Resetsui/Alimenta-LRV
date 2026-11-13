@@ -384,6 +384,12 @@ model AuditLog {
 
   @@index([createdAt])
   @@index([entity, entityId])
+  // v0.51 — facets da tela de Auditoria: os 3 groupBy (userName, action,
+  // entity) varriam a tabela inteira a cada carga — e ela é append-only,
+  // cresce com todo login e todo save. Índices para o GROUP BY resolver por
+  // índice em vez de seq scan daqui a um ano de uso.
+  @@index([userName])
+  @@index([action])
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -71,8 +71,14 @@ export async function closeCheck(
   const directIds = [...byProduct.entries()].filter(([, p]) => !p.isStockable).map(([id]) => id);
   // v0.16 — item licitado de fornecedor INATIVO não conta (fornecedor
   // inativado sai da checagem e da distribuição, sem quebrar o histórico)
+  // v0.51 — CRÍTICO: lê pelo MESMO client da transação. A v0.49 moveu esta
+  // checagem para DENTRO do $transaction do fechamento mas esta consulta
+  // ficou no cliente global (db): em produção (connection_limit=1 na Vercel)
+  // a transação segura a única conexão e esta linha esperava uma segunda
+  // → pool_timeout (10s) → P2024 → o fechamento da semana caía com 500.
+  // No dev (limite 3) funcionava — por isso passou nos testes da v0.49/50.
   const licits = directIds.length
-    ? await db.licitation.findMany({
+    ? await client.licitation.findMany({
         where: { productId: { in: directIds }, active: true, supplier: { active: true } },
       })
     : [];

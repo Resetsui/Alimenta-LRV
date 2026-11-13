@@ -1574,6 +1574,10 @@ function UsuariosTab() {
 function CalendarioTab() {
   const activeWeekId = useApp((s) => s.activeWeekId);
   const setWeek = useApp((s) => s.setWeek);
+  // v0.51 — o badge de status do seletor de semana (topbar) vivia velho
+  // depois de reabrir aqui: o reopen só recarregava a lista LOCAL do
+  // calendário. O bumpWeeks dispara o mesmo reload do shell.
+  const bumpWeeks = useApp((s) => s.bumpWeeks);
   const [year, setYear] = useState(new Date().getFullYear());
   const [weeks, setWeeks] = useState<WeekRow[] | null>(null);
   // v0.44 — anos dos botões vêm do banco (o que existe + o próximo), não
@@ -1634,6 +1638,7 @@ function CalendarioTab() {
       setReopenOf(null);
       setReason("");
       load(year);
+      bumpWeeks(); // v0.51 — topbar/seletor de semana acompanham o novo status
     } catch (e) { toast.error((e as Error).message); }
   };
 

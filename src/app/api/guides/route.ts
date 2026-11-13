@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
+import { db, lockWeek } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { confirmGuideStock } from "@/lib/estoque";
@@ -156,6 +156,16 @@ export async function POST(req: Request) {
     // 1 create por item sem transação — uma queda no meio deixava a guia
     // gravada sem baixa, ou baixa sem guia)
     const guideId = await db.$transaction(async (tx) => {
+      // v0.51 — mesma trava lógica das demais mutações do ciclo (padrão
+      // v0.43/v0.45): o status era conferido LÁ FORA, antes da transação —
+      // uma reabertura exatamente durante um suplemento em voo deixava a
+      // guia nascer em semana ABERTA. O lockWeek serializa contra
+      // reabrir/fechar/distribuir, e o status é re-conferido AQUI dentro.
+      await lockWeek(tx, body.weekId!);
+      const fresh = await tx.week.findUnique({ where: { id: body.weekId! }, select: { status: true } });
+      if (fresh?.status !== "ENVIADA") {
+        throw new Error("Semana reaberta em andamento — lançamento extra cancelado; edite pela grade normal");
+      }
       // v0.43 — trava a linha da semana ANTES de calcular o número: dois
       // suplementos simultâneos liam o mesmo max+1 e geravam número IGUAL
       // (o schema não tem unique em semana+nº p/ segurar). O UPDATE pega o
