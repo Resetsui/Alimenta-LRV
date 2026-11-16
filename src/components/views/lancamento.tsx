@@ -941,8 +941,18 @@ export function LancamentoView() {
                                           onFocus={(e) => { e.currentTarget.select(); onCellFocus(p.id, sc.id); }}
                                           onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
                                           onBlur={() => {
-                                            const raw = drafts[key] ?? "";
+                                            // v0.55 — célula só PERCORRIDA (seta ↑↓←→, Tab ou
+                                            // clique passou pelo campo e ninguém digitou): sem
+                                            // rascunho não há o que salvar. O "?? """ fabricava
+                                            // um rascunho vazio para célula com valor já salvo e
+                                            // parseQty("")=0 gravava quantity 0 — navegar pela
+                                            // grade APAGAVA cada célula salva que atravessava
+                                            // (e re-navegar apagava o que tinha acabado de
+                                            // digitar). Rascunho VAZIO ("", usuário limpou o
+                                            // campo) continua apagando de propósito.
+                                            const raw = drafts[key];
                                             setDrafts((d) => { const n = { ...d }; delete n[key]; return n; });
+                                            if (raw === undefined) return;
                                             const val = parseQty(raw);
                                             saveItem(sc.id, p.id, val);
                                             onCellBlur(sc.id, val);

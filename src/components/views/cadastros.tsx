@@ -964,7 +964,10 @@ function FornecedoresTab() {
     // (ou digitar 0) gravava 0 NA HORA — o item saía da distribuição sem
     // chance de voltar atrás. Zerar de propósito existe (licitação
     // encerrada), então pergunta antes; cancelar fecha o diálogo sem gravar.
-    if (changed.balance === 0 && (editLicit.balance ?? 0) > 0) {
+    // v0.55 — LIMPAR o campo também: rascunho vazio devolve null (não 0), a
+    // checagem "=== 0" não disparava e o servidor convertia null → 0 no
+    // mesmo PATCH — saldo zerado sem a pergunta.
+    if ((changed.balance === 0 || changed.balance === null) && (editLicit.balance ?? 0) > 0) {
       const ok = window.confirm(
         `Zerar o saldo de "${editLicit.product}"? Ele sai da distribuição desta semana em diante até o saldo ser reposto.`,
       );

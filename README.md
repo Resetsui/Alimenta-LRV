@@ -113,6 +113,54 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 
 ---
 
+## Atualizando para a v0.55 (depuração pesada nº 3 da auditoria: 1 crítico + 2 baixos; no Codespace, ~2 min + deploy)
+
+Auditoria completa sobre a base v0.54 (as 3 rodadas anteriores re-verificadas
+rota a rota). Achados desta rodada — TODOS corrigidos no patch:
+
+- **CRÍTICO — setas apagavam o lançamento** (C1): no Lançamento, navegar com
+  as setas ↑↓←→ (ou Tab/click) por cima de células com valor JÁ SALVO apagava
+  o conteúdo uma a uma. Mecânica: o auto-save do blur lia o rascunho da
+  célula com `?? ""` — célula só PERCORRIDA (foco entrou e saiu sem digitar)
+  fabricava um rascunho vazio, `parseQty("")` = 0 e o POST de quantity 0
+  DELETA o item no servidor. Reprodução típica: lançar a coluna de uma
+  escola, apertar ↑ passando pelas células — cada uma atravessada era zerada
+  (inclusive re-navegar apagava o que tinha acabado de digitar: digitar → ↑
+  → ↓ voltar → ↑ sair). O mesmo valia para clique-dentro-e-fora. Agora: blur
+  sem rascunho não grava NADA; limpar o campo de propósito (rascunho vazio
+  "") continua apagando, como sempre.
+- **Baixo — limpar o saldo sem confirmação** (B19a): a confirmação de "zerar
+  saldo" do item licitado (v0.54) só olhava `=== 0`; LIMPAR o campo mandava
+  `null`, o servidor convertia para 0 no mesmo PATCH — saldo zerado sem a
+  pergunta. Agora limpar pede a mesma confirmação.
+- **Baixo — price2 virava null em silêncio** (B19b): no PATCH de produto,
+  o validador de preço do 2º semestre convertia string inválida ("abc") em
+  `null` em vez de 422 — o preço sumia sem aviso. Agora devolve 422 nomeado,
+  igual ao preço do 1º semestre.
+
+O restante da auditoria (19 rotas re-lidas nas seções críticas, libs de
+estoque/distribuição/fechamento, sync-saldos com o lock CAS, XLSX, store,
+schema/seed/configs) não achou nada novo — detalhes no relatório
+`Auditoria-v054-relatorio.md` anexo.
+
+1. Faça upload do `Alimenta-LRV-v0.55-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.55-patch.zip
+   ```
+2. Sem passo de banco — o schema não mudou nesta versão.
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.55: depuração nº3 — setas não apagam mais o lançamento (auto-save só em célula digitada), limpar saldo pede confirmação, price2 inválido vira 422" && git push
+   ```
+4. Conferência rápida (o teste do crítico):
+   - Lançamento → digite um valor numa célula com valor salvo, aperte ↑ e
+     volte ↓: o valor de cima TEM que continuar lá.
+   - Navegue de ↑ por uma coluna toda: nada é apagado, nenhum POST de
+     quantity 0 sai (rede do navegador, aba Network).
+   - Cadastros → item licitado: LIMPAR o saldo e salvar pede confirmação.
+
+---
+
 ## Atualizando para a v0.54 (lote B1–B18 da auditoria: TODOS os baixos; no Codespace, ~3 min + deploy)
 
 > Fecha o **backlog de baixos** inteiro da auditoria 100% — com este patch o

@@ -257,9 +257,16 @@ export async function PATCH(req: Request) {
   if (clean.price !== undefined && (typeof clean.price !== "number" || !(clean.price >= 0))) {
     return NextResponse.json({ error: "Preço inválido — use números (ex.: 12,50)" }, { status: 422 });
   }
-  if (clean.price2 !== undefined && clean.price2 !== null) clean.price2 = toPrice(clean.price2);
-  if (clean.price2 !== undefined && clean.price2 !== null && (typeof clean.price2 !== "number" || !(clean.price2 >= 0))) {
-    return NextResponse.json({ error: "Preço do 2º semestre inválido — use números (ex.: 12,50)" }, { status: 422 });
+  // v0.55 — price2 com o MESMO tratamento do price: o truque "?? -1" ficou
+  // só no price e string inválida aqui virava null SILENCIOSAMENTE (o preço
+  // do 2º semestre zerava sem 422). null continua nulo (limpeza legítima —
+  // só há preço no 1º semestre).
+  if (clean.price2 !== undefined && clean.price2 !== null) {
+    const p2 = toPrice(clean.price2);
+    if (p2 === null) {
+      return NextResponse.json({ error: "Preço do 2º semestre inválido — use números (ex.: 12,50)" }, { status: 422 });
+    }
+    clean.price2 = p2;
   }
   const p = await db.product.update({ where: { id }, data: clean as never });
   await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "produto", entityId: id, detail: { ...clean } });
