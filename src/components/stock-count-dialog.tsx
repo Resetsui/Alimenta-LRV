@@ -143,7 +143,6 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
         setSituacao("pronto");
       })
       .catch((e) => { toast.error((e as Error).message); onOpenChange(false); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, countId]);
 
   // fechar só depois de salvar o que foi digitado (X, Esc e clique fora passam por aqui)
@@ -217,7 +216,11 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) void fechar(); }}>
-      <DialogContent className="max-w-4xl max-h-[92vh] flex flex-col">
+      {/* v0.57 — a largura precisa do prefixo sm: : o DialogContent padrão já
+          traz sm:max-w-lg (512px) e, sem o prefixo, era ele que valia em telas
+          ≥ 640px — a janela abria estreita e a tabela não cabia na horizontal.
+          min(…) mantém 16px de margem quando a tela é menor que a janela. */}
+      <DialogContent className="sm:max-w-[min(56rem,calc(100%-2rem))] max-h-[92vh] flex flex-col p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
             <ClipboardList className="w-5 h-5 text-primary" />
@@ -260,14 +263,19 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
         )}
 
         <div className="overflow-auto thin-scroll border rounded-lg min-h-0 flex-1">
-          <table className="text-sm tabular-nums w-full" style={{ minWidth: 680 }}>
+          {/* no celular (< 640px) Sistema e Comprometido viram legenda embaixo do
+              nome — sobram 3 colunas e a grade cabe na tela sem rolar de lado */}
+          <table className="text-sm tabular-nums w-full">
             <thead className="sticky top-0 bg-muted">
               <tr className="text-xs uppercase tracking-wide text-muted-foreground">
                 <th className="text-left px-3 py-2">Produto</th>
-                <th className="text-right px-2 py-2" title="Saldo físico que o sistema mostra agora">Sistema</th>
-                <th className="text-right px-2 py-2" title="Já reservado para semanas fechadas, ainda não despachado">Comprometido</th>
+                <th className="hidden sm:table-cell text-right px-2 py-2" title="Saldo físico que o sistema mostra agora">Sistema</th>
+                <th className="hidden sm:table-cell text-right px-2 py-2" title="Já reservado para semanas fechadas, ainda não despachado">Comprometido</th>
                 <th className="text-right px-2 py-2">Contado</th>
-                <th className="text-right px-3 py-2" title="Contado − sistema">Diferença</th>
+                <th className="text-right px-2 sm:px-3 py-2" title="Contado − sistema" aria-label="Diferença (contado menos o sistema)">
+                  {/* no celular o título encurta para a coluna caber */}
+                  <span className="sm:hidden">Dif.</span><span className="hidden sm:inline">Diferença</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -276,18 +284,25 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
                 const dif = typeof v === "number" ? Math.round((v - l.sistema) * 100) / 100 : null;
                 return (
                   <tr key={l.id} className="border-b last:border-0">
-                    <td className="px-3 py-1 font-medium whitespace-nowrap">
+                    {/* sem nowrap: nome comprido quebra a linha em vez de empurrar a tabela para o lado */}
+                    <td className="px-3 py-1 font-medium min-w-24 sm:min-w-28">
                       {l.name} <span className="text-xs text-muted-foreground font-normal">{l.unit}</span>
                       <span className="block text-[10px] text-muted-foreground font-normal"><CatDot cat={l.category} className="mr-1" />{l.category}</span>
+                      <span className="block text-[10px] text-muted-foreground font-normal sm:hidden">
+                        sistema {fmtQty(l.sistema)} · comprometido {l.comprometido > 0.005 ? fmtQty(l.comprometido) : "—"}
+                        {typeof v === "number" && v < l.comprometido - 0.005 && (
+                          <AlertTriangle className="inline w-3 h-3 ml-0.5 text-amber-600" aria-label="contado abaixo do comprometido" />
+                        )}
+                      </span>
                     </td>
-                    <td className="px-2 py-1 text-right">{fmtQty(l.sistema)}</td>
-                    <td className="px-2 py-1 text-right text-amber-700 dark:text-amber-400">{l.comprometido > 0.005 ? fmtQty(l.comprometido) : "—"}</td>
+                    <td className="hidden sm:table-cell px-2 py-1 text-right">{fmtQty(l.sistema)}</td>
+                    <td className="hidden sm:table-cell px-2 py-1 text-right text-amber-700 dark:text-amber-400">{l.comprometido > 0.005 ? fmtQty(l.comprometido) : "—"}</td>
                     <td className="px-2 py-1 text-right">
                       <Input
                         ref={(el) => { if (el) inputs.current.set(l.id, el); else inputs.current.delete(l.id); }}
                         type="text" inputMode="decimal" placeholder="—"
                         className={cn(
-                          "qty-input h-9 w-28 ml-auto",
+                          "qty-input h-9 w-20 sm:w-28 ml-auto",
                           v === undefined && "border-destructive focus-visible:ring-destructive",
                           typeof v === "number" && "font-semibold",
                         )}
@@ -298,14 +313,14 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
                       />
                     </td>
                     <td className={cn(
-                      "px-3 py-1 text-right font-semibold whitespace-nowrap",
+                      "px-2 sm:px-3 py-1 text-right font-semibold whitespace-nowrap",
                       dif === null && "text-muted-foreground font-normal",
                       dif !== null && dif < 0 && "text-red-600 dark:text-red-400",
                       dif !== null && dif > 0 && "text-emerald-700 dark:text-emerald-400",
                     )}>
                       {dif === null ? "—" : dif === 0 ? "igual" : `${dif > 0 ? "+" : "−"}${fmtQty(Math.abs(dif))}`}
                       {typeof v === "number" && v < l.comprometido - 0.005 && (
-                        <AlertTriangle className="inline w-3.5 h-3.5 ml-1 text-amber-600" aria-label="contado abaixo do comprometido" />
+                        <AlertTriangle className="hidden sm:inline w-3.5 h-3.5 ml-1 text-amber-600" aria-label="contado abaixo do comprometido" />
                       )}
                     </td>
                   </tr>
@@ -342,5 +357,3 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
     </Dialog>
   );
 }
-
-// só para o tipo do useMemo acima não repetir a interface

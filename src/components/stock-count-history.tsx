@@ -177,7 +177,9 @@ export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMo
 
   return (
     <Dialog open={count !== null} onOpenChange={(o) => !o && onOpenChange(false)}>
-      <DialogContent className="max-w-4xl max-h-[92vh] flex flex-col">
+      {/* v0.57 — largura com o prefixo sm: (sem ele valia o sm:max-w-lg do padrão:
+          512px para uma tabela de 7 colunas) */}
+      <DialogContent className="sm:max-w-[min(64rem,calc(100%-2rem))] max-h-[92vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
             Contagem física nº {detail?.number ?? count?.number}
@@ -223,7 +225,8 @@ export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMo
                     const abaixo = it.contado < it.comprometidoAgora - 0.005;
                     return (
                       <tr key={it.productId} className="border-b last:border-0">
-                        <td className="px-3 py-1.5 font-medium whitespace-nowrap">{it.produto} <span className="text-xs text-muted-foreground font-normal">{it.unit}</span></td>
+                        {/* sem nowrap: nome comprido quebra a linha em vez de empurrar a tabela para o lado */}
+                        <td className="px-3 py-1.5 font-medium min-w-44">{it.produto} <span className="text-xs text-muted-foreground font-normal">{it.unit}</span></td>
                         <td className="px-2 py-1.5 text-right font-semibold">{fmtQty(it.contado)}</td>
                         <td className="px-2 py-1.5 text-right">{fmtQty(it.sistema)}</td>
                         <td className={cn("px-2 py-1.5 text-right font-semibold", diverge && it.diferenca < 0 && "text-red-600 dark:text-red-400", diverge && it.diferenca > 0 && "text-emerald-700 dark:text-emerald-400", !diverge && "text-muted-foreground font-normal")}>

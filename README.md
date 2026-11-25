@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.56
+# LRV Alimenta · v0.57
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,53 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.57 (janelas da contagem física alargadas; sem passo de banco, ~1 min + deploy)
+
+Ajuste pedido depois do deploy da v0.56: a janela da **contagem física** abria
+estreita na horizontal e as colunas não cabiam (para ver "Sistema", "Comprometido"
+e "Diferença" tinha que rolar a tabela de lado).
+
+**O que mudou:**
+
+- **Janela de contagem** (Estoque CD › Contagem física): de 512px para **896px** de
+  largura, sempre deixando 16px de margem de cada lado. As 5 colunas passam a caber
+  juntas, sem rolagem horizontal, em telas a partir de 640px. No celular, "Sistema" e
+  "Comprometido" viram legenda embaixo do nome do item e sobram 3 colunas, que cabem
+  na tela.
+- **Janela de detalhe da contagem** (histórico › conferir ou corrigir): de 512px para
+  **1024px** de largura, com as mesmas margens. As 7 colunas cabem sem rolagem no
+  computador; no celular a tabela rola dentro da própria janela.
+
+Por que estava estreita: a janela padrão do sistema já traz um limite de 512px para
+telas a partir de 640px, e a largura pedida pela contagem não tinha o prefixo que a
+faz valer — valia sempre o limite padrão.
+
+Este patch contém só esse ajuste. A auditoria completa da base v0.56 (bug, inconsistência,
+UX/UI e qualidade de vida no dia a dia) está no relatório `Auditoria-v056-relatorio.md`
+anexo, com as correções sugeridas para cada achado — as demais janelas do sistema têm
+o mesmo defeito de largura e ficaram para um próximo patch.
+
+1. Faça upload do `Alimenta-LRV-v0.57-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.57-patch.zip
+   ```
+2. **Sem passo de banco** — o schema não mudou (não rode `db:push`, SQL nem seed).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.57: janelas da contagem física alargadas (colunas cabem sem rolagem)" && git push
+   ```
+4. Conferência rápida:
+   - Estoque CD › **Contagem física**: as cinco colunas (Produto, Sistema,
+     Comprometido, Contado, Diferença) aparecem lado a lado, sem barra de rolagem
+     embaixo da tabela.
+   - Histórico de contagens › abrir uma contagem concluída: as sete colunas cabem
+     sem rolagem.
+
+Validado: tsc, ESLint e build verdes (22 rotas e páginas). Arquivos alterados:
+`src/components/stock-count-dialog.tsx`, `src/components/stock-count-history.tsx`, `README.md`.
 
 ---
 
