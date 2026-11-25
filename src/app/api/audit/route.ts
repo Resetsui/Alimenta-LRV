@@ -1,15 +1,20 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession } from "@/lib/auth";
+import { fmtBR } from "@/lib/calendar";
+import { describe, actionLabel, type AuditDetail, type AuditNames } from "@/lib/audit-text";
 import type { Prisma } from "@prisma/client";
 
 // /api/audit — trilha completa (append-only). Visível a QUALQUER usuário
 // autenticado (pedido do gestor: transparência para toda a equipe) — só não
 // dá para apagar/editar, por construção.
 // v0.16 — filtros no SERVIDOR: ?action=&user=&entity=&q=(busca livre)&take=
-// A busca é por texto livre (quem, entidade, detalhe, motivo). Os "facets"
+// A busca é por texto livre (quem, ação, entidade, detalhe, motivo). Os "facets"
 // (listas de ações/usuários/entidades que existem na trilha) vêm junto para
 // alimentar os filtros da tela.
+// v0.56 — cada registro volta com a frase pronta em português (`text` +
+// `badge` de lib/audit-text). A trilha continua guardando o JSON cru: é o que
+// a busca livre procura e o que a tela mostra em "detalhes técnicos".
 export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
@@ -34,6 +39,7 @@ export async function GET(req: Request) {
     const has = { contains: q, mode: "insensitive" } as const;
     where.OR = [
       { userName: has },
+      { action: has },
       { entity: has },
       { detail: has },
       { reason: has },
@@ -46,11 +52,80 @@ export async function GET(req: Request) {
     db.auditLog.groupBy({ by: ["userName"] }),
     db.auditLog.groupBy({ by: ["entity"] }),
   ]);
+
+  // v0.56 — nomes para a frase: a trilha guarda ID (semana, escola, produto,
+  // fornecedor, usuário) e a tela precisa mostrar gente. Uma consulta por
+  // tipo, só com os ids que aparecem nesta página. Cadastro que já não existe
+  // fica fora do mapa e a frase usa o nome que veio no próprio detalhe.
+  const details = logs.map((l) => (l.detail ? safe(l.detail) : null));
+  const weekKeys = new Set<string>();
+  const ids = { semana: new Set<string>(), escola: new Set<string>(), produto: new Set<string>(), fornecedor: new Set<string>(), usuário: new Set<string>(), item: new Set<string>() };
+  // id interno (cuid) não tem espaço; nome de escola antigo gravado no detalhe tem
+  const isId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && !v.includes(" ");
+  logs.forEach((l, i) => {
+    const eid = l.entityId ?? "";
+    const det = details[i] && typeof details[i] === "object" ? (details[i] as Record<string, unknown>) : {};
+    if ((l.entity === "semana" || l.entity === "lancamento") && eid) {
+      weekKeys.add(eid);
+      ids.semana.add(eid.split(":")[0]);
+    }
+    if (l.entity === "escola" && eid) ids.escola.add(eid);
+    if (l.entity === "produto" && eid) ids.produto.add(eid);
+    if ((l.entity === "fornecedor" || l.entity === "rotas de fornecedor") && eid) ids.fornecedor.add(eid);
+    if (l.entity === "item licitado" && eid) ids.item.add(eid);
+    if ((l.entity === "usuário" || l.entity === "atribuição") && eid) ids.usuário.add(eid);
+    // despacho: o detalhe traz o ID da escola (suplemento traz o nome)
+    if (l.entity === "guia" && isId(det.escola)) ids.escola.add(det.escola);
+  });
+  // (o ramo vazio com tipo explícito: sem ele o TS alarga a tupla para any)
+  const [weeks, schools, products, suppliers, us, licits] = await Promise.all([
+    ids.semana.size
+      ? db.week.findMany({ where: { id: { in: [...ids.semana] } }, select: { id: true, startDate: true } })
+      : Promise.resolve([] as { id: string; startDate: Date }[]),
+    ids.escola.size
+      ? db.school.findMany({ where: { id: { in: [...ids.escola] } }, select: { id: true, name: true } })
+      : Promise.resolve([] as { id: string; name: string }[]),
+    ids.produto.size
+      ? db.product.findMany({ where: { id: { in: [...ids.produto] } }, select: { id: true, name: true } })
+      : Promise.resolve([] as { id: string; name: string }[]),
+    ids.fornecedor.size
+      ? db.supplier.findMany({ where: { id: { in: [...ids.fornecedor] } }, select: { id: true, name: true } })
+      : Promise.resolve([] as { id: string; name: string }[]),
+    ids.usuário.size
+      ? db.user.findMany({ where: { id: { in: [...ids.usuário] } }, select: { id: true, name: true } })
+      : Promise.resolve([] as { id: string; name: string }[]),
+    ids.item.size
+      ? db.licitation.findMany({ where: { id: { in: [...ids.item] } }, select: { id: true, licitName: true, supplier: { select: { name: true } } } })
+      : Promise.resolve([] as { id: string; licitName: string | null; supplier: { name: string } }[]),
+  ]);
+  const names: AuditNames = {};
+  const weekLabel = new Map<string, string>(weeks.map((w) => [w.id, fmtBR(w.startDate)]));
+  // lançamento tem entityId "semana:escola" — a frase pede a semana por essa chave
+  for (const k of weekKeys) {
+    const lbl = weekLabel.get(k) ?? weekLabel.get(k.split(":")[0]);
+    if (lbl) names[k] = lbl;
+  }
+  for (const s of schools) names[s.id] = s.name;
+  for (const p of products) names[p.id] = p.name;
+  for (const s of suppliers) names[s.id] = s.name;
+  for (const u of us) names[u.id] = u.name;
+  // item licitado: nome do item na licitação + fornecedor ("Açúcar · Prime Norte")
+  for (const li of licits) names[li.id] = li.licitName ? `${li.licitName} · ${li.supplier.name}` : li.supplier.name;
+
   return NextResponse.json({
-    logs: logs.map((l) => ({
-      id: l.id, at: l.createdAt.toISOString(), user: l.userName, action: l.action,
-      entity: l.entity, entityId: l.entityId, detail: l.detail ? safe(l.detail) : null, reason: l.reason,
-    })),
+    logs: logs.map((l, i) => {
+      const raw = details[i];
+      const detail: AuditDetail = raw && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : (typeof raw === "string" ? raw : null);
+      return {
+        id: l.id, at: l.createdAt.toISOString(), user: l.userName, action: l.action,
+        entity: l.entity, entityId: l.entityId, detail, reason: l.reason,
+        // v0.56 — selo e frase em português (o cru continua em entity/entityId/detail)
+        badge: actionLabel(l.action),
+        text: describe({ action: l.action, entity: l.entity, entityId: l.entityId, detail, names }),
+      };
+    }),
     facets: {
       actions: actions.map((r) => r.action).sort(),
       users: users.map((r) => r.userName).sort((a, b) => a.localeCompare(b, "pt-BR")),

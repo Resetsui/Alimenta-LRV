@@ -27,6 +27,7 @@ import {
   DatabaseBackup, Power, PowerOff, Tags, RefreshCw, Settings,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+import { isAdmin, isGestor } from "@/lib/roles";
 
 // tipos resumidos
 interface School {
@@ -88,16 +89,21 @@ export function CadastrosView() {
   const me = useApp((s) => s.me);
   const [exporting, setExporting] = useState(false);
   const [backing, setBacking] = useState(false);
-  if (me?.role !== "ADMIN") {
+  // v0.56 — a Nutrição também entra em Cadastros (escolas, produtos,
+  // fornecedores e calendário). Continuam só do Adm: a aba Usuários e o
+  // backup completo (leva as senhas criptografadas — é o plano B do sistema).
+  if (!isGestor(me)) {
     return (
       <div className="p-8 max-w-3xl mx-auto">
         <div className="rounded-xl border border-dashed p-10 text-center space-y-2">
           <Lock className="w-8 h-8 mx-auto text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Cadastros são restritos ao Adm.</p>
+          <p className="text-sm text-muted-foreground">Cadastros são restritos ao Adm e à Nutrição.</p>
         </div>
       </div>
     );
   }
+
+  const canUsers = isAdmin(me); // gestão de usuários + backup: somente Adm
 
   // v0.16 — backup COMPLETO em JSON (o XLSX abaixo é para leitura; este é o
   // plano B do sistema: tudo — cadastros, semanas, lançamentos, estoque e
@@ -132,11 +138,13 @@ export function CadastrosView() {
     setExporting(true);
     try {
       const year = new Date().getFullYear();
+      // v0.56 — a aba Usuários do XLSX só existe para o Adm (a API de
+      // usuários responde 403 à Nutrição): sem o papel, saem 5 abas
       const [sc, pr, su, us, asg, wk] = await Promise.all([
         api<{ schools: School[] }>("/api/schools"),
         api<{ products: Product[] }>("/api/products"),
         api<{ suppliers: Supplier[] }>("/api/suppliers"),
-        api<{ users: UserRow[] }>("/api/users"),
+        canUsers ? api<{ users: UserRow[] }>("/api/users") : Promise.resolve({ users: [] as UserRow[] }),
         api<{ assignments: { userId: string; school: string }[] }>("/api/assignments"),
         api<{ weeks: (WeekRow & { status: string })[] }>(`/api/weeks?year=${year}`),
       ]);
@@ -196,17 +204,19 @@ export function CadastrosView() {
       wsFor["!cols"] = [{ wch: 30 }, { wch: 20 }, { wch: 26 }, { wch: 15 }, { wch: 14 }, { wch: 20 }, { wch: 12 }, { wch: 7 }];
       XLSX.utils.book_append_sheet(wb, wsFor, "Fornecedores");
 
-      const roleLabel = (r: string) => (r === "ADMIN" ? "adm" : r === "ESTOQUE" ? "estoquista" : "nutrição");
-      const wsUs = XLSX.utils.aoa_to_sheet([
-        ["Usuários"],
-        ["Nome", "Email", "Papel", "Escolas atribuídas", "Ativo", "Último acesso"],
-        ...us.users.map((u) => [
-          u.name, u.email, roleLabel(u.role), (escByUser.get(u.id) ?? []).join(", "), yn(u.active),
-          u.lastSeenAt ? fmtBR(new Date(u.lastSeenAt)) : "—",
-        ]),
-      ]);
-      wsUs["!cols"] = [{ wch: 28 }, { wch: 30 }, { wch: 11 }, { wch: 40 }, { wch: 7 }, { wch: 13 }];
-      XLSX.utils.book_append_sheet(wb, wsUs, "Usuários");
+      if (canUsers) {
+        const roleLabel = (r: string) => (r === "ADMIN" ? "adm" : r === "ESTOQUE" ? "estoquista" : "nutrição");
+        const wsUs = XLSX.utils.aoa_to_sheet([
+          ["Usuários"],
+          ["Nome", "Email", "Papel", "Escolas atribuídas", "Ativo", "Último acesso"],
+          ...us.users.map((u) => [
+            u.name, u.email, roleLabel(u.role), (escByUser.get(u.id) ?? []).join(", "), yn(u.active),
+            u.lastSeenAt ? fmtBR(new Date(u.lastSeenAt)) : "—",
+          ]),
+        ]);
+        wsUs["!cols"] = [{ wch: 28 }, { wch: 30 }, { wch: 11 }, { wch: 40 }, { wch: 7 }, { wch: 13 }];
+        XLSX.utils.book_append_sheet(wb, wsUs, "Usuários");
+      }
 
       const wsCal = XLSX.utils.aoa_to_sheet([
         [`Calendário ${year}`],
@@ -220,7 +230,9 @@ export function CadastrosView() {
       XLSX.utils.book_append_sheet(wb, wsCal, `Calendário ${year}`);
 
       XLSX.writeFile(wb, `cadastros-lrv-alimenta-${new Date().toISOString().slice(0, 10)}.xlsx`);
-      toast.success("Cadastros exportados — 6 abas (escolas, produtos, licitados, fornecedores, usuários, calendário)");
+      toast.success(canUsers
+        ? "Cadastros exportados — 6 abas (escolas, produtos, licitados, fornecedores, usuários, calendário)"
+        : "Cadastros exportados — 5 abas (escolas, produtos, licitados, fornecedores, calendário)");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -230,12 +242,12 @@ export function CadastrosView() {
 
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-      <PageHeader icon={Settings} title="Cadastros" desc="Escolas, produtos, fornecedores, usuários e o calendário do ano." className="w-full">
-        <Button size="sm" variant="outline" onClick={backupJson} disabled={backing} data-cad="backup-json" title="Baixa uma cópia COMPLETA do banco em JSON — o plano B do sistema (guarde 1× por semana)">
+      <PageHeader icon={Settings} title="Cadastros" desc={canUsers ? "Escolas, produtos, fornecedores, usuários e o calendário do ano." : "Escolas, produtos, fornecedores e o calendário do ano."} className="w-full">
+        {canUsers && <Button size="sm" variant="outline" onClick={backupJson} disabled={backing} data-cad="backup-json" title="Baixa uma cópia COMPLETA do banco em JSON — o plano B do sistema (guarde 1× por semana)">
           {backing ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <DatabaseBackup className="w-3.5 h-3.5" />}
           Backup JSON
-        </Button>
-        <Button size="sm" variant="outline" onClick={exportXlsx} disabled={exporting} data-cad="export-xlsx" title="Baixa tudo em uma planilha Excel (6 abas)">
+        </Button>}
+        <Button size="sm" variant="outline" onClick={exportXlsx} disabled={exporting} data-cad="export-xlsx" title={canUsers ? "Baixa tudo em uma planilha Excel (6 abas)" : "Baixa tudo em uma planilha Excel (5 abas)"}>
           {exporting ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
           Exportar XLSX
         </Button>
@@ -245,13 +257,13 @@ export function CadastrosView() {
           <TabsTrigger value="escolas">Escolas</TabsTrigger>
           <TabsTrigger value="produtos">Produtos</TabsTrigger>
           <TabsTrigger value="fornecedores">Fornecedores</TabsTrigger>
-          <TabsTrigger value="usuarios">Usuários</TabsTrigger>
+          {canUsers && <TabsTrigger value="usuarios">Usuários</TabsTrigger>}
           <TabsTrigger value="calendario">Calendário</TabsTrigger>
         </TabsList>
         <TabsContent value="escolas" className="mt-3"><EscolasTab /></TabsContent>
         <TabsContent value="produtos" className="mt-3"><ProdutosTab /></TabsContent>
         <TabsContent value="fornecedores" className="mt-3"><FornecedoresTab /></TabsContent>
-        <TabsContent value="usuarios" className="mt-3"><UsuariosTab /></TabsContent>
+        {canUsers && <TabsContent value="usuarios" className="mt-3"><UsuariosTab /></TabsContent>}
         <TabsContent value="calendario" className="mt-3"><CalendarioTab /></TabsContent>
       </Tabs>
     </div>

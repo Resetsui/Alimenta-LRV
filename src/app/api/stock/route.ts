@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, canMoveStock } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { stockLayers } from "@/lib/estoque";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
@@ -113,60 +113,36 @@ export async function GET() {
   return NextResponse.json({ products: rows, movements: movs, recebimentos, emTransito, syncAt });
 }
 
-// POST — novo movimento (inventário, entrada, perda, baixa, devolução)
+// POST — novo movimento avulso (entrada, perda, baixa, devolução)
+// v0.56 — o tipo INVENTARIO (que SOMAVA a quantidade ao físico) saiu daqui: a
+// contagem de prateleira virou um registro próprio em /api/stock/contagem
+// (contado × sistema, histórico e correção explícita). "Inventário" continua
+// contando no físico — são os lançamentos antigos e a carga inicial —, só não
+// é mais criado por esta rota. Quem tentar recebe a lista de tipos válidos.
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  if (!isAdmin(me) && me.role !== "ESTOQUE") {
-    return NextResponse.json({ error: "Somente Adm ou estoquista" }, { status: 403 });
+  // v0.56 — Adm, Nutrição e Estoquista movimentam o CD (a nutricionista
+  // passou a ter o dia a dia completo do Adm; usuários seguem só com ele)
+  if (!canMoveStock(me)) {
+    return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista" }, { status: 403 });
   }
 
   const body = await req.json() as { productId: string; type: string; quantity: number; note?: string; nf?: string; force?: boolean };
-  const TYPES = ["INVENTARIO", "ENTRADA", "PERDA", "BAIXA", "DEVOLUCAO"];
+  const TYPES = ["ENTRADA", "PERDA", "BAIXA", "DEVOLUCAO"];
   if (!body?.productId || !TYPES.includes(body.type)) {
-    return NextResponse.json({ error: "productId e type (INVENTARIO|ENTRADA|PERDA|BAIXA|DEVOLUCAO) obrigatórios" }, { status: 400 });
+    return NextResponse.json({
+      error: "productId e type (ENTRADA|PERDA|BAIXA|DEVOLUCAO) obrigatórios — contagem de prateleira é pelo botão “Contagem física”",
+    }, { status: 400 });
   }
   const q = Number(body.quantity);
   if (!Number.isFinite(q) || q <= 0) return NextResponse.json({ error: "Quantidade inválida" }, { status: 422 });
   const prod = await db.product.findUnique({ where: { id: body.productId } });
   if (!prod?.isStockable) return NextResponse.json({ error: "Produto não é estocável" }, { status: 422 });
 
-  // v0.17 — inventário repetido em menos de 24h: o sistema DEVOLVE antes de
-  // gravar (2ª contagem por engano dobrava o físico — o erro clássico). A UI
-  // mostra a confirmação e reenvia com force: true se for contagem nova.
-  // v0.53 — a checagem e o create agora são ATÔMICOS: duplo-clique disparava
-  // 2 POSTs que passavam AMBOS no findFirst (nenhum inventário ainda) e
-  // gravavam 2 inventários — físico dobrado exatamente como o v0.17 dizia
-  // combater. Advisory lock por produto serializa os dois POSTs; o 2º já
-  // encontra o inventário do 1º e devolve o 409.
-  if (body.type === "INVENTARIO" && body.force !== true) {
-    const since = new Date(Date.now() - 24 * 3600 * 1000);
-    const lastInv = await db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"inv:" + body.productId})::bigint)`;
-      const existing = await tx.stockMovement.findFirst({
-        where: { productId: body.productId, type: "INVENTARIO", createdAt: { gte: since } },
-        orderBy: { createdAt: "desc" },
-      });
-      if (existing) return existing;
-      await tx.stockMovement.create({
-        data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
-      });
-      return null;
-    }, { timeout: 15000, maxWait: 10000 });
-    if (lastInv) {
-      const quando = lastInv.createdAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })
-        + " " + lastInv.createdAt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-      return NextResponse.json({
-        error: `Já existe inventário deste produto nas últimas 24h (${quando} — ${lastInv.quantity} ${prod.unit}). Inventário SOMA ao estoque físico.`,
-        code: "INVENTARIO_DUP",
-        last: { at: lastInv.createdAt.toISOString(), quantity: lastInv.quantity, unit: prod.unit },
-      }, { status: 409 });
-    }
-  } else {
-    await db.stockMovement.create({
-      data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
-    });
-  }
+  await db.stockMovement.create({
+    data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
+  });
   await sign({
     userId: me.id, userName: me.name, action: "ESTOQUE", entity: "produto", entityId: body.productId,
     detail: { tipo: body.type, quantidade: q, nf: body.nf, nota: body.note, produto: prod.name },

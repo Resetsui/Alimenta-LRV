@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { WEEK_LABEL, fmtBR } from "@/lib/calendar";
 import { licitPrice, plainPrice } from "@/lib/pricing";
@@ -33,9 +33,19 @@ import { licitPrice, plainPrice } from "@/lib/pricing";
 // nova, as versões antigas pendentes viram SUPERADO e a bandeja avisa que
 // existe pedido confirmado anterior.
 //
+// v0.56 — RECUSADO LÁ não é mais beco sem saída. Antes, um fornecedor cuja
+// versão vigente tinha sido recusada no contratos nunca mais saía daqui
+// ("versão N já recusada lá — nada alterado"), e a única saída era
+// redistribuir só para gerar uma versão nova. Agora o envio comum continua
+// SEM tocar no recusado, mas o devolve em `recusados` (com o motivo); a tela
+// avisa e, com confirmação, reenvia com reenviarRecusados: true — a linha
+// volta a PENDENTE com os itens/total desta versão e o motivo da recusa é
+// limpo. CONFIRMADO segue intocável (lá já virou empenho).
+//
 // ROTAS:
-//   GET  ?weekId= — chip de status do impressos (contagens por situação)
-//   POST {weekId} — envia (admin; semana precisa estar ENVIADA)
+//   GET  ?weekId= — chip de status do impressos (contagens por situação + a
+//                   situação de cada fornecedor, com o motivo da recusa)
+//   POST {weekId, reenviarRecusados?} — envia (Adm ou Nutrição; semana ENVIADA)
 const NO_STORE = { "Cache-Control": "no-store" };
 
 interface BandejaItem {
@@ -75,10 +85,14 @@ export async function GET(req: Request) {
 
   const rows = await bandejaRows(weekId);
   // por fornecedor vale a linha da MAIOR versão (uma REV nova fala por ele)
-  const latest = new Map<string, { status: string; version: number }>();
+  // v0.56 — a linha traz o motivo da recusa: o impressos avisa ANTES de
+  // reenviar um pedido que o contratos recusou
+  const latest = new Map<string, { fornecedor: string; status: string; version: number; reason: string | null }>();
   for (const r of rows) {
     const cur = latest.get(r.semana);
-    if (!cur || r.version > cur.version) latest.set(r.semana, { status: r.status, version: r.version });
+    if (!cur || r.version > cur.version) {
+      latest.set(r.semana, { fornecedor: r.semana, status: r.status, version: r.version, reason: r.reason || null });
+    }
   }
   let pendentes = 0, confirmados = 0, rejeitados = 0;
   for (const s of latest.values()) {
@@ -86,16 +100,20 @@ export async function GET(req: Request) {
     else if (s.status === "CONFIRMADO") confirmados++;
     else if (s.status === "REJEITADO") rejeitados++;
   }
-  return NextResponse.json({ counts: { pendentes, confirmados, rejeitados }, suppliers: [...latest.entries()] }, { headers: NO_STORE });
+  return NextResponse.json({ counts: { pendentes, confirmados, rejeitados }, suppliers: [...latest.values()] }, { headers: NO_STORE });
 }
 
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403, headers: NO_STORE });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403, headers: NO_STORE });
 
-  let body: { weekId?: string };
+  // v0.56 — reenviarRecusados: true reabre na bandeja os fornecedores cuja
+  // versão vigente foi RECUSADA lá. Sem a marca, recusado não é tocado e
+  // volta na resposta em `recusados` para a tela avisar.
+  let body: { weekId?: string; reenviarRecusados?: boolean };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "Corpo inválido" }, { status: 400, headers: NO_STORE }); }
   const weekId = body.weekId ?? "";
+  const reenviar = body.reenviarRecusados === true;
   if (!weekId) return NextResponse.json({ error: "weekId é obrigatório" }, { status: 400, headers: NO_STORE });
 
   const week = await db.week.findUnique({ where: { id: weekId } });
@@ -153,6 +171,10 @@ export async function POST(req: Request) {
   let estocaveisIgnorados = 0;
   const enviados: { fornecedor: string; itens: number; total: number; situacao: string }[] = [];
   const pendentes: { chave: string; supplierId: string; supplierName: string; version: number; payload: BandejaItem[]; total: number }[] = [];
+  // v0.56 — recusa lá: `recusados` são os que NÃO foram reenviados (a tela
+  // avisa e pede confirmação); `reenviados`, os que voltaram a PENDENTE
+  const recusados: { fornecedor: string; motivo: string | null; version: number; itens: number; total: number }[] = [];
+  const reenviados: string[] = [];
 
   for (const o of currentOrders) {
     const byProduct = new Map<string, number>();
@@ -202,23 +224,41 @@ export async function POST(req: Request) {
   await db.$transaction(async (tx) => {
     for (const p of pendentes) {
       // essa versão já virou pedido lá? então esta corrida é re-envio velho — não mexe
-      const existing = await tx.$queryRaw<{ status: string }[]>`
-        SELECT status FROM public.bandeja_pedidos WHERE chave_externa = ${p.chave}
-      `.catch((e: unknown) => (isMissingTable(e) ? [] as { status: string }[] : Promise.reject(e)));
+      const existing = await tx.$queryRaw<{ status: string; reason: string | null }[]>`
+        SELECT status, reject_reason AS reason FROM public.bandeja_pedidos WHERE chave_externa = ${p.chave}
+      `.catch((e: unknown) => (isMissingTable(e) ? [] as { status: string; reason: string | null }[] : Promise.reject(e)));
       const cur = existing[0];
-      if (cur && (cur.status === "CONFIRMADO" || cur.status === "REJEITADO")) {
-        enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} já ${cur.status === "CONFIRMADO" ? "confirmada" : "recusada"} lá — nada alterado` });
+      if (cur?.status === "CONFIRMADO") {
+        // lá já virou empenho com a confirmação do auxiliar: não se reabre
+        enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} já confirmada lá — nada alterado` });
         continue;
       }
-      if (cur && cur.status === "PENDENTE") {
+      // v0.56 — recusado lá SEM a marca de reenvio: fica como está e volta em
+      // `recusados` para a tela avisar (com o motivo) e pedir confirmação
+      if (cur?.status === "REJEITADO" && !reenviar) {
+        recusados.push({ fornecedor: p.supplierName, motivo: cur.reason || null, version: p.version, itens: p.payload.length, total: p.total });
+        enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} recusada lá — não reenviada (aguarda confirmação)` });
+        continue;
+      }
+      if (cur && (cur.status === "PENDENTE" || cur.status === "REJEITADO")) {
+        // v0.56 — REJEITADO só chega aqui com a marca: a linha volta a
+        // PENDENTE com os itens/total desta versão e o motivo da recusa é
+        // limpo (reject_reason é nullable no DDL da ponte — conferido em
+        // scripts/bandeja-pedidos.sql e na migration do contratos). O WHERE
+        // repete o status LIDO: se o contratos mudou a linha no meio do
+        // caminho, nada é reescrito.
+        const reabrindo = cur.status === "REJEITADO";
         await tx.$executeRaw`
           UPDATE public.bandeja_pedidos
           SET supplier_name = ${p.supplierName}, week_label = ${label}, semana_referencia = ${label},
               delivery_date = ${delivery ? delivery.toISOString().slice(0, 10) : null}::date,
               items = ${JSON.stringify(p.payload)}::jsonb, estimated_total = ${p.total},
+              status = 'PENDENTE',
+              ${reabrindo ? Prisma.sql`reject_reason = NULL,` : Prisma.empty}
               updated_at = now()
-          WHERE chave_externa = ${p.chave} AND status = 'PENDENTE'
+          WHERE chave_externa = ${p.chave} AND status = ${cur.status}
         `;
+        if (reabrindo) reenviados.push(p.supplierName);
       } else {
         await tx.$executeRaw`
           INSERT INTO public.bandeja_pedidos
@@ -231,8 +271,8 @@ export async function POST(req: Request) {
             supplier_name = EXCLUDED.supplier_name, week_label = EXCLUDED.week_label,
             semana_referencia = EXCLUDED.semana_referencia, delivery_date = EXCLUDED.delivery_date,
             items = EXCLUDED.items, estimated_total = EXCLUDED.estimated_total,
-            status = 'PENDENTE', updated_at = now()
-          WHERE public.bandeja_pedidos.status IN ('PENDENTE', 'SUPERADO')
+            status = 'PENDENTE', reject_reason = NULL, updated_at = now()
+          WHERE public.bandeja_pedidos.status IN (${Prisma.join(reenviar ? ["PENDENTE", "SUPERADO", "REJEITADO"] : ["PENDENTE", "SUPERADO"])})
         `;
       }
       // versões antigas pendentes do mesmo fornecedor/semana saem de cena (a
@@ -242,7 +282,12 @@ export async function POST(req: Request) {
         WHERE week_id = ${weekId} AND supplier_id = ${p.supplierId}
           AND status = 'PENDENTE' AND chave_externa <> ${p.chave}
       `;
-      enviados.push({ fornecedor: p.supplierName, itens: p.payload.length, total: p.total, situacao: `versão ${p.version} na bandeja${cur?.status === "SUPERADO" ? " (reativada)" : ""}` });
+      enviados.push({
+        fornecedor: p.supplierName, itens: p.payload.length, total: p.total,
+        situacao: cur?.status === "REJEITADO"
+          ? `versão ${p.version} reenviada — estava recusada lá e voltou a pendente`
+          : `versão ${p.version} na bandeja${cur?.status === "SUPERADO" ? " (reativada)" : ""}`,
+      });
     }
 
     // v0.42 — fornecedor que SAIU da redistribuição não pode ficar com pedido
@@ -280,11 +325,16 @@ export async function POST(req: Request) {
       semana: label, entrega: delivery ? fmtBR(delivery) : null,
       fornecedores: pendentes.length, itens: pendentes.reduce((s, p) => s + p.payload.length, 0),
       estocaveisIgnorados,
+      // v0.56 — só entram quando houve recusa nesta semana
+      ...(reenviados.length > 0 ? { reenviados } : {}),
+      ...(recusados.length > 0 ? { recusadosNaoEnviados: recusados.map((r) => r.fornecedor) } : {}),
     },
   });
 
   return NextResponse.json({
     ok: true, semana: label, entrega: delivery ? fmtBR(delivery) : null,
     enviados, estocaveisIgnorados,
+    // v0.56 — recusados (não reenviados) e reenviados: a tela monta o aviso
+    recusados, reenviados,
   }, { headers: NO_STORE });
 }

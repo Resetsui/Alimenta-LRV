@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { fmtBR } from "@/lib/calendar";
 import { licitPrice, plainPrice } from "@/lib/pricing";
@@ -199,7 +199,7 @@ export async function GET(req: Request) {
 // POST — pedido extra de fornecedor (fora do ciclo semanal, com motivo)
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
 
   const b = await req.json() as {
     action?: string; weekId?: string; supplierId?: string;

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 
 // /api/suppliers — fornecedores + itens licitados (espelho do contratos; travado no saldo)
@@ -56,7 +56,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
   const b = await req.json() as Record<string, unknown>;
   // v0.44 — whitelist como nos demais cadastros (o corpo ia INTEIRO para o
   // create com "as never": qualquer campo estranho entrava no banco)
@@ -80,7 +80,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
   const b = await req.json() as Record<string, unknown>;
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const id = String(b.id);
@@ -197,7 +197,7 @@ export async function PATCH(req: Request) {
 // O nome é obrigatório: fornecedor sem nome quebra pedidos e impressos.
 export async function PUT(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
   const b = await req.json() as Record<string, unknown>;
   const id = String(b?.id ?? "");
   if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
@@ -232,7 +232,7 @@ export async function PUT(req: Request) {
 //     Para reativar: editar o fornecedor e religar os itens um a um.
 export async function DELETE(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
   const b = await req.json() as { id?: string };
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const s = await db.supplier.findUnique({ where: { id: b.id } });

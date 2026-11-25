@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { fmtBR } from "@/lib/calendar";
 
@@ -218,7 +218,7 @@ export async function GET(req: Request) {
   // Devolve {ran:true} quando sincronizou (o main-app avisa com 1 toast) ou
   // {ran:false} com o selo atual (nada a fazer — silencioso).
   if (new URL(req.url).searchParams.get("auto") === "1") {
-    if (!isAdmin(me)) return NextResponse.json({ ...last, ran: false }, { headers: NO_STORE });
+    if (!isGestor(me)) return NextResponse.json({ ...last, ran: false }, { headers: NO_STORE });
     const lastAt = typeof last.at === "string" ? Date.parse(last.at) : NaN;
     const stale = !Number.isFinite(lastAt) || Date.now() - lastAt > AUTO_STALE_MS;
     if (!stale) return NextResponse.json({ ...last, ran: false }, { headers: NO_STORE });
@@ -233,7 +233,7 @@ export async function GET(req: Request) {
 
 export async function POST() {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
   const r = await runSync(me, "manual");
   if ("busy" in r) {
     return NextResponse.json(

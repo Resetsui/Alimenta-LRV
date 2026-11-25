@@ -116,6 +116,7 @@ model Product {
   licitations Licitation[]
   movements  StockMovement[]
   fits       Fit[]
+  countItems StockCountItem[] // linhas de contagem física em que o item apareceu (v0.56)
 
   @@index([category, name])
   @@index([isStockable, active])
@@ -329,18 +330,74 @@ model StockMovement {
   id        String   @id @default(cuid())
   productId String
   product   Product  @relation(fields: [productId], references: [id])
-  type      String // INVENTARIO | ENTRADA | PERDA | BAIXA | DEVOLUCAO | RESERVA | RESERVA_RELEASE | DESPACHO
+  // INVENTARIO (soma ao físico — carga inicial/legado) | ENTRADA | PERDA | BAIXA | DEVOLUCAO
+  // | RESERVA | RESERVA_RELEASE | DESPACHO
+  // v0.56 — AJUSTE_POS / AJUSTE_NEG: correção do físico até o valor contado ou
+  // ajuste manual. Ajuste SEMPRE leva o físico ATÉ um valor (nunca "soma de
+  // novo"): a quantidade é o módulo da diferença, o tipo dá o sentido.
+  type      String
   quantity  Float // sempre positivo; o tipo define o sinal do efeito
   weekId    String?
   schoolId  String?
   note      String?
   nf        String? // nota fiscal (entradas)
+  // v0.56 — ajuste nascido de uma contagem física (nulo nos demais tipos)
+  countId   String?
+  count     StockCount? @relation(fields: [countId], references: [id])
   createdBy String
   createdAt DateTime @default(now())
 
   @@index([productId, type])
   @@index([weekId])
+  @@index([countId])
   @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Contagem física do CD (v0.56) — o que alguém de fato contou na prateleira,
+// lado a lado com o que o sistema dizia NA HORA.
+//
+// A contagem NÃO mexe no saldo: ela registra contado × sistema. Corrigir (levar
+// o físico ao valor contado) é um passo à parte, explícito e auditado, que gera
+// AJUSTE_POS/AJUSTE_NEG em StockMovement. Só existe UMA contagem EM_ANDAMENTO
+// por vez; concluída ou cancelada, fica no histórico para sempre.
+// ─────────────────────────────────────────────────────────────────────────────
+model StockCount {
+  id         String    @id @default(cuid())
+  number     Int       @unique // nº sequencial (1, 2, 3…) — é o que a equipe cita
+  status     String    @default("EM_ANDAMENTO") // EM_ANDAMENTO | CONCLUIDA | CANCELADA
+  note       String?
+  startedAt  DateTime  @default(now())
+  startedBy  String // id do usuário
+  finishedAt DateTime? // conclusão OU cancelamento
+  finishedBy String?
+
+  items     StockCountItem[]
+  movements StockMovement[] // ajustes que nasceram desta contagem
+}
+
+model StockCountItem {
+  id        String     @id @default(cuid())
+  countId   String
+  count     StockCount @relation(fields: [countId], references: [id])
+  productId String
+  product   Product    @relation(fields: [productId], references: [id])
+  counted   Float // o que foi contado (0 é contagem válida: "não há nada na prateleira")
+
+  // foto do saldo NO MOMENTO em que o valor foi digitado — é com ela que a
+  // diferença é calculada. Se entrar mercadoria ou sair despacho depois da
+  // contagem, a correção continua aplicando a diferença achada (e não o valor
+  // cru de então), para não desfazer o movimento ocorrido no meio.
+  systemPhysical  Float
+  systemCommitted Float
+
+  // correção já aplicada a partir desta linha (nulo = ainda não corrigido)
+  adjustedQty Float? // físico depois do ajuste
+  adjustedAt  DateTime?
+  adjustedBy  String? // id do usuário
+
+  @@unique([countId, productId])
+  @@index([productId])
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

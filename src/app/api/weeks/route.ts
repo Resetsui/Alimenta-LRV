@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Week } from "@prisma/client";
 import { db, lockWeek } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { fmtBR, pipelineDefaults, mondaysOf, semesterOf, CLOSE_HOUR_UTC } from "@/lib/calendar";
 import { reserveWeek, releaseWeekReservations } from "@/lib/estoque";
@@ -62,7 +62,7 @@ const parseDayDate = (v: string, hourUTC?: number): Date => {
 export async function PATCH(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
 
   const body = await req.json() as {
     id: string; startDate?: string; closeDue?: string; dispatchFrom?: string;
@@ -190,7 +190,7 @@ export async function PATCH(req: Request) {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
 
   const body = await req.json() as {
     action: string; weekId?: string; reason?: string; value?: number; acknowledge?: boolean;

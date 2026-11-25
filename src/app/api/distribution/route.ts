@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, isGestor } from "@/lib/auth";
 import { suggestPlan, applyPlan, type ApplyPlanItem } from "@/lib/distribuicao";
 import { fmtBR } from "@/lib/calendar";
 
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin distribui" }, { status: 403 });
+  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição distribui" }, { status: 403 });
 
   const body = await req.json() as { weekId: string; plans: ApplyPlanItem[] };
   if (!body?.weekId || !Array.isArray(body.plans)) {

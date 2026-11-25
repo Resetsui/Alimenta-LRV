@@ -1,0 +1,452 @@
+"use client";
+
+// ─── Histórico das contagens + correção + ajuste manual (v0.56) ─────────────
+// Três peças da tela Estoque CD:
+//   · StockCountHistory      — a lista de todas as contagens (consultável);
+//   · StockCountDetailDialog — contado × sistema × comprometido, item a item, e
+//                              o botão que leva o estoque ao valor contado;
+//   · ManualAdjustDialog     — o ajuste manual avulso, de USO EXCEPCIONAL.
+// A correção é sensível porque pode haver item comprometido (reservado para
+// semana fechada) ainda não despachado: se o contado fica abaixo do
+// comprometido, nada é aplicado sem confirmação explícita.
+
+import { useCallback, useEffect, useState } from "react";
+import { api, fmtQty } from "@/store/app-store";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import { AlertTriangle, ClipboardList, LoaderCircle, Play, Search } from "lucide-react";
+import type { AvisoNegativo, ContagemItemView, ContagemLista, ContagemView } from "@/lib/contagem";
+import { dtPt, toCount, type StockRowLite } from "@/components/stock-count-dialog";
+
+const STATUS_CLS: Record<string, string> = {
+  EM_ANDAMENTO: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  CONCLUIDA: "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
+  CANCELADA: "bg-muted text-muted-foreground line-through",
+};
+const STATUS_TXT: Record<string, string> = { EM_ANDAMENTO: "em andamento", CONCLUIDA: "concluída", CANCELADA: "cancelada" };
+
+// ─── lista (histórico) ───────────────────────────────────────────────────────
+export function StockCountHistory({ contagens, onDetalhe, onContinuar, canMove }: {
+  contagens: ContagemLista | null;
+  onDetalhe: (c: ContagemView) => void;
+  onContinuar: (c: ContagemView) => void;
+  canMove: boolean;
+}) {
+  const linhas = [...(contagens?.atual ? [contagens.atual] : []), ...(contagens?.historico ?? [])];
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base flex items-center gap-2">
+          <ClipboardList className="w-4 h-4 text-primary" /> Contagens físicas — histórico
+        </CardTitle>
+        <CardDescription className="text-xs">
+          Cada contagem fica registrada: o que foi contado, o que o sistema dizia e a correção aplicada.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="p-0">
+        {linhas.length === 0 ? (
+          <div className="px-4 py-6 text-center text-sm text-muted-foreground">
+            Nenhuma contagem registrada ainda — comece pelo botão “Contagem física”.
+          </div>
+        ) : (
+          <div className="overflow-auto thin-scroll max-h-80">
+            <table className="text-sm tabular-nums w-full" style={{ minWidth: 760 }}>
+              <thead className="sticky top-0 bg-muted">
+                <tr className="text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="text-left px-4 py-2">Contagem</th>
+                  <th className="text-left px-2 py-2">Situação</th>
+                  <th className="text-left px-2 py-2">Iniciada</th>
+                  <th className="text-left px-2 py-2">Concluída</th>
+                  <th className="text-right px-2 py-2">Itens contados</th>
+                  <th className="text-right px-2 py-2">Diferenças</th>
+                  <th className="text-left px-2 py-2">Correção</th>
+                  <th className="text-right px-4 py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {linhas.map((c) => (
+                  <tr key={c.id} className="border-b last:border-0">
+                    <td className="px-4 py-1.5 font-semibold">nº {c.number}</td>
+                    <td className="px-2 py-1.5"><Badge variant="secondary" className={cn("text-[10px]", STATUS_CLS[c.status])}>{STATUS_TXT[c.status] ?? c.status}</Badge></td>
+                    <td className="px-2 py-1.5 text-xs">{dtPt(c.startedAt)}<span className="block text-[10px] text-muted-foreground">{c.startedByName}</span></td>
+                    <td className="px-2 py-1.5 text-xs">
+                      {c.finishedAt ? <>{dtPt(c.finishedAt)}<span className="block text-[10px] text-muted-foreground">{c.finishedByName}</span></> : "—"}
+                    </td>
+                    <td className="px-2 py-1.5 text-right">{c.contados}</td>
+                    <td className={cn("px-2 py-1.5 text-right", c.divergentes > 0 && "font-semibold")}>
+                      {c.divergentes}
+                      {c.pendentes > 0 && <span className="block text-[10px] text-amber-700 dark:text-amber-400">{c.pendentes} sem corrigir</span>}
+                    </td>
+                    <td className="px-2 py-1.5 text-xs">
+                      {c.status === "CANCELADA" ? "—" : c.divergentes === 0 ? <span className="text-muted-foreground">estoque bateu</span>
+                        : c.pendentes === 0 ? <span className="text-emerald-700 dark:text-emerald-400">corrigida</span>
+                          : <span className="text-amber-700 dark:text-amber-400">pendente</span>}
+                    </td>
+                    <td className="px-4 py-1.5 text-right whitespace-nowrap">
+                      {canMove && c.status === "EM_ANDAMENTO" && (
+                        <Button size="sm" variant="outline" className="h-7 mr-1" onClick={() => onContinuar(c)}><Play className="w-3 h-3" /> Continuar</Button>
+                      )}
+                      <Button size="sm" variant="ghost" className="h-7" onClick={() => onDetalhe(c)}><Search className="w-3 h-3" /> Detalhes</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── detalhe + correção ──────────────────────────────────────────────────────
+export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMove }: {
+  count: ContagemView | null;
+  onOpenChange: (o: boolean) => void;
+  onCorrigido: () => void;
+  canMove: boolean;
+}) {
+  const [detail, setDetail] = useState<ContagemView | null>(null);
+  const [busy, setBusy] = useState(false);
+  // o que vai ser corrigido: null = diálogo fechado; "tudo" = todas as diferenças; senão o productId
+  const [alvo, setAlvo] = useState<null | "tudo" | string>(null);
+  const [avisos, setAvisos] = useState<AvisoNegativo[] | null>(null);
+
+  const carregar = useCallback(async () => {
+    if (!count) return;
+    try {
+      const r = await api<{ count: ContagemView }>(`/api/stock/contagem?id=${encodeURIComponent(count.id)}`);
+      setDetail(r.count);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }, [count]);
+
+  useEffect(() => {
+    setDetail(null); setAlvo(null); setAvisos(null);
+    void carregar();
+  }, [carregar]);
+
+  const pendentes = detail?.items?.filter((it) => it.ajustadoPara === null && Math.abs(it.diferenca) >= 0.005) ?? [];
+  const alvoItens: ContagemItemView[] = alvo === "tudo" ? pendentes : alvo ? pendentes.filter((it) => it.productId === alvo) : [];
+  const negativos = alvoItens.filter((it) => it.contado < it.comprometidoAgora - 0.005);
+
+  const corrigir = async (confirmNeg: boolean) => {
+    if (!count || !alvo) return;
+    setBusy(true);
+    try {
+      const r = await api<{ aplicados: number }>("/api/stock/contagem", {
+        method: "POST",
+        body: JSON.stringify({ acao: "adjust", id: count.id, ...(alvo === "tudo" ? {} : { itens: [alvo] }), ...(confirmNeg ? { confirmNegativo: true } : {}) }),
+      });
+      toast.success(
+        r.aplicados > 0
+          ? `Estoque corrigido: ${r.aplicados} ${r.aplicados === 1 ? "item levado" : "itens levados"} ao valor contado.`
+          : "Nenhuma diferença nova para corrigir.",
+      );
+      setAlvo(null); setAvisos(null);
+      await carregar();
+      onCorrigido();
+    } catch (e) {
+      const err = e as Error & { data?: { code?: string; warnings?: AvisoNegativo[] } };
+      // o servidor achou item que fica abaixo do comprometido: mostra e deixa confirmar
+      if (err.data?.code === "AJUSTE_NEGATIVO" && err.data.warnings) { setAvisos(err.data.warnings); return; }
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const listaAvisos: AvisoNegativo[] = avisos ?? negativos.map((it) => ({
+    productId: it.productId, produto: it.produto, unit: it.unit, contado: it.contado,
+    fisicoAntes: it.fisicoAgora, fisicoDepois: Math.round((it.fisicoAgora + it.diferenca) * 100) / 100,
+    comprometido: it.comprometidoAgora,
+    disponivelDepois: Math.round((it.fisicoAgora + it.diferenca - it.comprometidoAgora) * 100) / 100,
+  }));
+
+  return (
+    <Dialog open={count !== null} onOpenChange={(o) => !o && onOpenChange(false)}>
+      <DialogContent className="max-w-4xl max-h-[92vh] flex flex-col">
+        <DialogHeader>
+          <DialogTitle className="flex flex-wrap items-center gap-2">
+            Contagem física nº {detail?.number ?? count?.number}
+            {detail && <Badge variant="secondary" className={cn("text-[10px]", STATUS_CLS[detail.status])}>{STATUS_TXT[detail.status] ?? detail.status}</Badge>}
+          </DialogTitle>
+          <DialogDescription className="text-xs">
+            {detail && (
+              <>
+                iniciada em {dtPt(detail.startedAt)} por {detail.startedByName}
+                {detail.finishedAt && <> · encerrada em {dtPt(detail.finishedAt)} por {detail.finishedByName}</>}
+                {detail.note && <> · observação: {detail.note}</>}
+              </>
+            )}
+          </DialogDescription>
+        </DialogHeader>
+
+        {!detail && <div className="py-8 text-center text-sm text-muted-foreground">carregando…</div>}
+        {detail && (
+          <>
+            <div className="grid grid-cols-3 divide-x border rounded-lg text-center">
+              <div className="py-2"><div className="text-[11px] text-muted-foreground">itens contados</div><div className="text-lg font-bold tabular-nums">{detail.contados}</div></div>
+              <div className="py-2"><div className="text-[11px] text-muted-foreground">com diferença</div><div className={cn("text-lg font-bold tabular-nums", detail.divergentes > 0 && "text-amber-700 dark:text-amber-400")}>{detail.divergentes}</div></div>
+              <div className="py-2"><div className="text-[11px] text-muted-foreground">ainda sem correção</div><div className={cn("text-lg font-bold tabular-nums", detail.pendentes > 0 && "text-amber-700 dark:text-amber-400")}>{detail.pendentes}</div></div>
+            </div>
+
+            <div className="overflow-auto thin-scroll border rounded-lg min-h-0 flex-1">
+              <table className="text-sm tabular-nums w-full" style={{ minWidth: 820 }}>
+                <thead className="sticky top-0 bg-muted">
+                  <tr className="text-xs uppercase tracking-wide text-muted-foreground">
+                    <th className="text-left px-3 py-2">Produto</th>
+                    <th className="text-right px-2 py-2">Contado</th>
+                    <th className="text-right px-2 py-2" title="Físico do sistema quando o item foi contado">Sistema na contagem</th>
+                    <th className="text-right px-2 py-2">Diferença</th>
+                    <th className="text-right px-2 py-2" title="Reservado para escolas, ainda não despachado">Comprometido</th>
+                    <th className="text-right px-2 py-2" title="Físico do sistema agora">Sistema agora</th>
+                    <th className="text-left px-3 py-2">Correção</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.items?.map((it) => {
+                    const diverge = Math.abs(it.diferenca) >= 0.005;
+                    const mudou = Math.abs(it.fisicoAgora - it.sistema) >= 0.005;
+                    const abaixo = it.contado < it.comprometidoAgora - 0.005;
+                    return (
+                      <tr key={it.productId} className="border-b last:border-0">
+                        <td className="px-3 py-1.5 font-medium whitespace-nowrap">{it.produto} <span className="text-xs text-muted-foreground font-normal">{it.unit}</span></td>
+                        <td className="px-2 py-1.5 text-right font-semibold">{fmtQty(it.contado)}</td>
+                        <td className="px-2 py-1.5 text-right">{fmtQty(it.sistema)}</td>
+                        <td className={cn("px-2 py-1.5 text-right font-semibold", diverge && it.diferenca < 0 && "text-red-600 dark:text-red-400", diverge && it.diferenca > 0 && "text-emerald-700 dark:text-emerald-400", !diverge && "text-muted-foreground font-normal")}>
+                          {!diverge ? "igual" : `${it.diferenca > 0 ? "+" : "−"}${fmtQty(Math.abs(it.diferenca))}`}
+                        </td>
+                        <td className="px-2 py-1.5 text-right text-amber-700 dark:text-amber-400">
+                          {it.comprometidoAgora > 0.005 ? fmtQty(it.comprometidoAgora) : "—"}
+                          {abaixo && <AlertTriangle className="inline w-3.5 h-3.5 ml-1" aria-label="contado abaixo do comprometido" />}
+                        </td>
+                        <td className={cn("px-2 py-1.5 text-right", mudou && "text-sky-700 dark:text-sky-400")} title={mudou ? "Houve movimento neste item depois da contagem: a correção aplica só a diferença." : undefined}>
+                          {fmtQty(it.fisicoAgora)}{mudou && <span className="block text-[10px] font-normal">mudou desde a contagem</span>}
+                        </td>
+                        <td className="px-3 py-1.5 text-xs whitespace-nowrap">
+                          {it.ajustadoPara !== null ? (
+                            <span className="text-emerald-700 dark:text-emerald-400">
+                              corrigido para {fmtQty(it.ajustadoPara)}{it.ajustadoEm && <span className="block text-[10px] font-normal">{dtPt(it.ajustadoEm)} · {it.ajustadoPor}</span>}
+                            </span>
+                          ) : diverge && canMove && detail.status === "CONCLUIDA" ? (
+                            <Button size="sm" variant="outline" className="h-7" onClick={() => { setAvisos(null); setAlvo(it.productId); }}>Corrigir para o contado</Button>
+                          ) : diverge ? (
+                            <span className="text-muted-foreground">{detail.status === "EM_ANDAMENTO" ? "conclua para corrigir" : "—"}</span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {detail.items?.length === 0 && (
+                    <tr><td colSpan={7} className="p-8 text-center text-sm text-muted-foreground">Nenhum item contado nesta contagem.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[11px] text-muted-foreground flex-1 min-w-48">
+                A correção aplica a <b>diferença</b> (contado − sistema) sobre o saldo atual e nunca mexe no comprometido.
+              </p>
+              {canMove && detail.status === "CONCLUIDA" && pendentes.length > 0 && (
+                <Button size="sm" onClick={() => { setAvisos(null); setAlvo("tudo"); }}>
+                  Corrigir todas as diferenças ({pendentes.length})
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+      </DialogContent>
+
+      {/* confirmação da correção — vira aviso quando há item abaixo do comprometido */}
+      <Dialog open={alvo !== null} onOpenChange={(o) => { if (!o && !busy) { setAlvo(null); setAvisos(null); } }}>
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              {listaAvisos.length > 0 && <AlertTriangle className="w-5 h-5 text-amber-600" />}
+              {listaAvisos.length > 0 ? "Atenção: item contado abaixo do comprometido" : "Corrigir o estoque para o valor contado?"}
+            </DialogTitle>
+            <DialogDescription>
+              {alvoItens.length === 0 && avisos === null
+                ? "Nada a corrigir nestes itens."
+                : `${alvoItens.length || avisos?.length || 0} ${alvoItens.length === 1 ? "item será levado" : "itens serão levados"} ao valor contado.`}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-56 overflow-y-auto thin-scroll divide-y text-sm">
+            {alvoItens.map((it) => (
+              <div key={it.productId} className="flex items-center justify-between gap-3 py-1.5">
+                <span className="font-medium truncate">{it.produto}</span>
+                <span className="tabular-nums text-xs whitespace-nowrap text-muted-foreground">
+                  sistema {fmtQty(it.fisicoAgora)} → <b className="text-foreground">{fmtQty(Math.round((it.fisicoAgora + it.diferenca) * 100) / 100)}</b> {it.unit}
+                </span>
+              </div>
+            ))}
+          </div>
+          {listaAvisos.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+              <p className="font-semibold">O valor contado é menor que o comprometido com as escolas:</p>
+              {listaAvisos.map((a) => (
+                <p key={a.productId}>
+                  <b>{a.produto}</b>: será {fmtQty(a.fisicoDepois)} {a.unit}, mas há {fmtQty(a.comprometido)} {a.unit} reservados — disponível depois: <b>{fmtQty(a.disponivelDepois)}</b>.
+                </p>
+              ))}
+              <p>Vai faltar mercadoria para as semanas fechadas. Confirme só se a contagem estiver certa.</p>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setAlvo(null); setAvisos(null); }} disabled={busy}>Agora não</Button>
+            <Button
+              variant={listaAvisos.length > 0 ? "outline" : "default"}
+              className={cn(listaAvisos.length > 0 && "border-amber-500 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10")}
+              onClick={() => void corrigir(listaAvisos.length > 0)}
+              disabled={busy || (alvoItens.length === 0 && avisos === null)}
+            >
+              {busy && <LoaderCircle className="w-4 h-4 animate-spin" />}
+              {listaAvisos.length > 0 ? "Corrigir mesmo assim" : "Corrigir"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Dialog>
+  );
+}
+
+// ─── ajuste manual (USO EXCEPCIONAL) ─────────────────────────────────────────
+export function ManualAdjustDialog({ open, onOpenChange, produtos, onAjustado }: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  produtos: StockRowLite[];
+  onAjustado: () => void;
+}) {
+  const [productId, setProductId] = useState("");
+  const [novo, setNovo] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const [ciente, setCiente] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) { setProductId(""); setNovo(""); setMotivo(""); setCiente(false); }
+  }, [open]);
+
+  const p = produtos.find((x) => x.id === productId);
+  const v = toCount(novo);
+  const para = typeof v === "number" ? v : null;
+  const delta = p && para !== null ? Math.round((para - p.physical) * 100) / 100 : null;
+  const negativo = p && para !== null && para - p.committed < -0.005;
+
+  const enviar = async () => {
+    if (!p) return toast.error("Escolha o produto");
+    if (para === null || v === undefined) return toast.error("Informe o novo estoque físico (0 ou mais)");
+    if (delta === 0) return toast.error(`O estoque físico de ${p.name} já é ${fmtQty(p.physical)} ${p.unit} — nada a ajustar`);
+    if (motivo.trim().length < 3) return toast.error("Descreva o motivo do ajuste (mínimo 3 letras)");
+    setBusy(true);
+    try {
+      await api("/api/stock/contagem", {
+        method: "POST",
+        body: JSON.stringify({ acao: "manual", productId, novoFisico: para, motivo, ...(negativo ? { confirmNegativo: true } : {}) }),
+      });
+      toast.success(`Ajuste manual registrado: ${p.name} de ${fmtQty(p.physical)} para ${fmtQty(para)} ${p.unit}.`);
+      onOpenChange(false);
+      onAjustado();
+    } catch (e) {
+      const err = e as Error & { data?: { code?: string } };
+      toast.error(err.data?.code === "AJUSTE_NEGATIVO" ? "O novo valor fica abaixo do comprometido — marque a confirmação e tente de novo." : err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onOpenChange(false)}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><AlertTriangle className="w-5 h-5 text-amber-600" /> Ajuste manual de saldo</DialogTitle>
+          <DialogDescription>
+            Define diretamente o estoque físico de um item.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          <p className="font-semibold">Uso excepcional.</p>
+          <p className="mt-0.5">
+            O ajuste manual muda o saldo sem contar e sem nota fiscal, e fica na auditoria com o motivo. Use só quando não
+            der para corrigir por uma <b>contagem física</b> (ex.: lançamento antigo errado). No dia a dia do CD, prefira
+            Contagem física, Entrada, Perda/baixa ou Devolução.
+          </p>
+        </div>
+
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label>Produto</Label>
+            <Select value={productId} onValueChange={setProductId}>
+              <SelectTrigger className="h-10"><SelectValue placeholder="Escolher" /></SelectTrigger>
+              <SelectContent className="max-h-64">
+                {produtos.map((x) => (
+                  <SelectItem key={x.id} value={x.id}>{x.name} ({x.unit})</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {p && (
+            <div className="grid grid-cols-3 divide-x border rounded-lg text-center text-xs">
+              <div className="py-1.5"><div className="text-muted-foreground">físico</div><div className="font-semibold tabular-nums">{fmtQty(p.physical)}</div></div>
+              <div className="py-1.5"><div className="text-muted-foreground">comprometido</div><div className="font-semibold tabular-nums text-amber-700 dark:text-amber-400">{fmtQty(p.committed)}</div></div>
+              <div className="py-1.5"><div className="text-muted-foreground">disponível</div><div className="font-semibold tabular-nums">{fmtQty(p.physical - p.committed)}</div></div>
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <Label>Novo estoque físico {p && <span className="text-muted-foreground font-normal">(em {p.unit})</span>}</Label>
+            <Input
+              type="text" inputMode="decimal" className="qty-input h-10"
+              value={novo} onChange={(e) => setNovo(e.target.value)} placeholder="0"
+            />
+            {p && para !== null && delta !== null && delta !== 0 && (
+              <p className="text-xs text-muted-foreground tabular-nums">
+                de {fmtQty(p.physical)} para <b className="text-foreground">{fmtQty(para)}</b> ({delta > 0 ? "+" : "−"}{fmtQty(Math.abs(delta))})
+                {" "}· disponível depois: <b className={negativo ? "text-destructive" : "text-foreground"}>{fmtQty(para - p.committed)}</b>
+              </p>
+            )}
+          </div>
+          {negativo && (
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <Checkbox
+                id="ciente-negativo" className="mt-0.5" checked={ciente} onCheckedChange={(v) => setCiente(v === true)}
+              />
+              <label htmlFor="ciente-negativo" className="cursor-pointer">
+                O novo valor fica abaixo do comprometido ({fmtQty(p?.committed ?? 0)} {p?.unit} reservados para escolas). Confirmo que a contagem está certa e
+                assumo que vai faltar mercadoria para as semanas fechadas.
+              </label>
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <Label>Motivo do ajuste (obrigatório — vai para a auditoria)</Label>
+            <Textarea rows={2} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: saldo inicial lançado errado em 10/03" />
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
+          <Button onClick={() => void enviar()} disabled={busy || (negativo && !ciente)}>
+            {busy && <LoaderCircle className="w-4 h-4 animate-spin" />}
+            {negativo ? "Aplicar mesmo assim" : "Aplicar ajuste"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

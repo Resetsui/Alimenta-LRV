@@ -12,13 +12,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { AlertTriangle, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search, Truck, PackageCheck, Boxes } from "lucide-react";
+  AlertTriangle, LoaderCircle, PackagePlus, PackageMinus, ClipboardList, ArrowDownUp, Info, Search, Truck,
+  PackageCheck, Boxes, Play,
+} from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { CatDot } from "@/lib/cat-tone";
+import { canMoveStock } from "@/lib/roles";
+import type { ContagemLista, ContagemView } from "@/lib/contagem";
+import { StockCountDialog } from "@/components/stock-count-dialog";
+import {
+  ManualAdjustDialog, StockCountDetailDialog, StockCountHistory,
+} from "@/components/stock-count-history";
 
 interface StockRow {
   id: string; name: string; unit: string; category: string; licitCode: string | null; active: boolean;
@@ -39,36 +46,70 @@ interface TransitoRow {
 const TYPE_LABEL: Record<string, string> = {
   INVENTARIO: "inventário", ENTRADA: "entrada", PERDA: "perda", BAIXA: "baixa",
   DEVOLUCAO: "devolução", RESERVA: "reserva (fechamento)", RESERVA_RELEASE: "release (despacho)", DESPACHO: "despacho",
+  // v0.56 — correção aplicada a partir de uma contagem física concluída
+  AJUSTE_POS: "correção para cima", AJUSTE_NEG: "correção para baixo",
 };
 const TYPE_CLS: Record<string, string> = {
   INVENTARIO: "bg-muted text-muted-foreground", ENTRADA: "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
   PERDA: "bg-red-500/15 text-red-700 dark:text-red-400", BAIXA: "bg-red-500/15 text-red-700 dark:text-red-400",
   DEVOLUCAO: "bg-sky-500/15 text-sky-700 dark:text-sky-400", RESERVA: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
   RESERVA_RELEASE: "bg-amber-500/15 text-amber-700 dark:text-amber-400", DESPACHO: "bg-primary/15 text-primary",
+  AJUSTE_POS: "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400", AJUSTE_NEG: "bg-red-500/15 text-red-700 dark:text-red-400",
 };
+
+type Dlg = "ENTRADA" | "PERDA" | "BAIXA" | "DEVOLUCAO";
 
 export function EstoqueView() {
   const me = useApp((s) => s.me);
-  const canMove = me?.role === "ADMIN" || me?.role === "ESTOQUE"; // v0.52 — POST /api/stock exige Adm/estoquista
+  // v0.52 — POST /api/stock exige Adm/estoquista; v0.56 — a Nutrição também
+  const canMove = canMoveStock(me);
   const [data, setData] = useState<{ products: StockRow[]; movements: Movement[]; recebimentos: RecebimentoRow[]; emTransito: TransitoRow[]; syncAt: string | null } | null>(null);
-  const [dlg, setDlg] = useState<null | "ENTRADA" | "INVENTARIO" | "PERDA" | "BAIXA" | "DEVOLUCAO">(null);
+  const [dlg, setDlg] = useState<Dlg | null>(null);
   const [form, setForm] = useState({ productId: "", quantity: "", nf: "", note: "" });
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [soPendentes, setSoPendentes] = useState(false);
-  // v0.17 — inventário duplicado (<24h): o servidor devolve 409 e a tela
-  // pergunta antes de somar de novo (2ª contagem por engano dobrava o físico)
-  const [dup, setDup] = useState<{ product: string; at: string; quantity: number; unit: string } | null>(null);
+  // v0.56 — contagens físicas: a lista (histórico consultável), o diálogo de
+  // contar, o detalhe com correção e o ajuste manual (excepcional)
+  const [contagens, setContagens] = useState<ContagemLista | null>(null);
+  const [contando, setContando] = useState<ContagemView | null>(null);
+  const [detalhe, setDetalhe] = useState<ContagemView | null>(null);
+  const [ajusteManual, setAjusteManual] = useState(false);
+  const [abrindo, setAbrindo] = useState(false);
 
   const load = async () => {
-    try { setData(await api("/api/stock")); }
-    catch (e) { toast.error((e as Error).message); }
+    const [estoque, lista] = await Promise.all([
+      api<{ products: StockRow[]; movements: Movement[]; recebimentos: RecebimentoRow[]; emTransito: TransitoRow[]; syncAt: string | null }>("/api/stock"),
+      api<ContagemLista>("/api/stock/contagem").catch((e: Error) => { toast.error(e.message); return null; }),
+    ]);
+    setData(estoque);
+    setContagens(lista);
   };
-  useEffect(() => { load(); }, []);
+  // só o histórico (depois de concluir/corrigir/ajustar) + o saldo, sem derrubar a tela
+  const recarregarTudo = () => {
+    void load().catch((e: Error) => toast.error(e.message));
+  };
+  useEffect(() => {
+    load().catch((e: Error) => toast.error((e as Error).message));
+  }, []);
 
-  const openDlg = (type: NonNullable<typeof dlg>) => {
+  const openDlg = (type: Dlg) => {
     setForm({ productId: "", quantity: "", nf: "", note: "" });
     setDlg(type);
+  };
+
+  // começa (ou retoma) uma contagem e abre a grade de contagem
+  const iniciarContagem = async () => {
+    setAbrindo(true);
+    try {
+      const r = await api<{ count: ContagemView; retomada: boolean }>("/api/stock/contagem", {
+        method: "POST", body: JSON.stringify({ acao: "start" }),
+      });
+      if (r.retomada) toast.info(`Já havia a contagem nº ${r.count.number} em andamento — ela foi retomada.`);
+      setContando(r.count);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally { setAbrindo(false); }
   };
 
   const submit = async () => {
@@ -78,44 +119,17 @@ export function EstoqueView() {
     if (!(q > 0)) return toast.error("Quantidade inválida");
     setBusy(true);
     try {
-      await postMovement(false);
+      await api("/api/stock", {
+        method: "POST",
+        body: JSON.stringify({ productId: form.productId, type: dlg, quantity: q, nf: form.nf || undefined, note: form.note || undefined }),
+      });
       toast.success(`${TYPE_LABEL[dlg]} registrado`);
       setDlg(null);
-      load();
+      recarregarTudo();
     } catch (e) {
-      const err = e as Error & { data?: { code?: string; last?: { at: string; quantity: number; unit: string } } };
-      if (err.data?.code === "INVENTARIO_DUP" && err.data.last) {
-        setDup({
-          product: data?.products.find((p) => p.id === form.productId)?.name ?? "produto",
-          at: err.data.last.at, quantity: err.data.last.quantity, unit: err.data.last.unit,
-        });
-        return; // diálogo aberto esperando a decisão
-      }
       toast.error((e as Error).message);
     } finally { setBusy(false); }
   };
-
-  // reenvio com force — o usuário confirmou que é contagem nova de verdade
-  const confirmDup = async () => {
-    if (!dlg) return;
-    setBusy(true);
-    try {
-      await postMovement(true);
-      toast.success(`${TYPE_LABEL[dlg]} registrado`);
-      setDup(null);
-      setDlg(null);
-      load();
-    } catch (e) {
-      setDup(null);
-      toast.error((e as Error).message);
-    } finally { setBusy(false); }
-  };
-
-  const postMovement = (force: boolean) =>
-    api("/api/stock", {
-      method: "POST",
-      body: JSON.stringify({ productId: form.productId, type: dlg, quantity: parseQty(form.quantity), nf: form.nf || undefined, note: form.note || undefined, force: force || undefined }),
-    });
 
   if (!data) {
     // v0.30 — skeleton no lugar do spinner
@@ -136,6 +150,12 @@ export function EstoqueView() {
   const itensDespachar = data.products.filter((p) => p.toDispatch > 0).length;
   const negativos = data.products.filter((p) => p.available <= 0);
 
+  // v0.56 — faixas da contagem: uma em andamento, e a última concluída que
+  // ainda tem diferença sem correção
+  const emAndamento = contagens?.atual ?? null;
+  const pendenteCorrecao = contagens?.historico.find((c) => c.status === "CONCLUIDA" && c.pendentes > 0
+    && c.id !== emAndamento?.id) ?? null;
+
   // filtro: busca por nome/código/categoria + alternador "só pendências"
   const term = search.trim().toLowerCase();
   const visibleProducts = data.products.filter((p) => {
@@ -152,15 +172,43 @@ export function EstoqueView() {
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
       <PageHeader icon={Boxes} title="Estoque CD" desc="4 camadas por evento — físico, comprometido (reservas das semanas fechadas), a despachar e disponível. Nunca converge sozinho." className="w-full">
-        {/* v0.52 — botões só para quem pode gravar movimento (ADMIN|ESTOQUE —
-            a API barra com 403; nutricionista via a oferta e levava erro). */}
+        {/* v0.56 — a contagem de prateleira é pelo botão “Contagem física” (grade
+            com todos os itens, histórico e correção). O antigo “Inventário”
+            (um item por vez, que SOMAVA ao saldo) saiu. */}
         {canMove && <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => openDlg("INVENTARIO")}><ClipboardList className="w-3.5 h-3.5" /> Inventário</Button>
+          <Button size="sm" onClick={() => void iniciarContagem()} disabled={abrindo}>
+            {abrindo ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <ClipboardList className="w-3.5 h-3.5" />} Contagem física
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setAjusteManual(true)}><AlertTriangle className="w-3.5 h-3.5" /> Ajuste manual</Button>
           <Button size="sm" variant="outline" onClick={() => openDlg("DEVOLUCAO")}><ArrowDownUp className="w-3.5 h-3.5" /> Devolução</Button>
           <Button size="sm" variant="outline" onClick={() => openDlg("PERDA")}><PackageMinus className="w-3.5 h-3.5" /> Perda / baixa</Button>
-          <Button size="sm" onClick={() => openDlg("ENTRADA")}><PackagePlus className="w-3.5 h-3.5" /> Entrada</Button>
+          <Button size="sm" variant="outline" onClick={() => openDlg("ENTRADA")}><PackagePlus className="w-3.5 h-3.5" /> Entrada</Button>
         </div>}
       </PageHeader>
+
+      {emAndamento && (
+        <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-800 dark:text-sky-300 flex flex-wrap items-center gap-2">
+          <ClipboardList className="w-4 h-4 shrink-0" />
+          <span className="flex-1 min-w-48">
+            Contagem física nº {emAndamento.number} em andamento — {emAndamento.contados} {emAndamento.contados === 1 ? "item contado" : "itens contados"}
+            {emAndamento.divergentes > 0 && <> · {emAndamento.divergentes} com diferença</>}
+            {" "}(contar não altera o saldo; a correção é um passo à parte).
+          </span>
+          {canMove && <Button size="sm" className="h-8" onClick={() => setContando(emAndamento)}><Play className="w-3.5 h-3.5" /> Continuar contagem</Button>}
+          <Button size="sm" variant="outline" className="h-8" onClick={() => setDetalhe(emAndamento)}>Ver</Button>
+        </div>
+      )}
+
+      {pendenteCorrecao && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-800 dark:text-amber-300 flex flex-wrap items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="flex-1 min-w-48">
+            A contagem física nº {pendenteCorrecao.number} encontrou {pendenteCorrecao.pendentes}{" "}
+            {pendenteCorrecao.pendentes === 1 ? "diferença ainda sem correção" : "diferenças ainda sem correção"} — o estoque continua sendo o do sistema até você corrigir.
+          </span>
+          <Button size="sm" variant="outline" className="h-8 border-amber-500" onClick={() => setDetalhe(pendenteCorrecao)}>Conferir e corrigir</Button>
+        </div>
+      )}
 
       {negativos.length > 0 && (
         <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-sm text-destructive flex items-center gap-2">
@@ -254,6 +302,13 @@ export function EstoqueView() {
           </div>
         </CardContent>
       </Card>
+
+      <StockCountHistory
+        contagens={contagens}
+        canMove={canMove}
+        onContinuar={(c) => setContando(c)}
+        onDetalhe={(c) => setDetalhe(c)}
+      />
 
       {transito.length > 0 && (
         <Card>
@@ -371,14 +426,11 @@ export function EstoqueView() {
           <DialogHeader>
             <DialogTitle>
               {dlg === "ENTRADA" && "Entrada de estoque (NF)"}
-              {dlg === "INVENTARIO" && "Inventário — contagem real"}
               {dlg === "DEVOLUCAO" && "Devolução escola → CD"}
-              {dlg === "PERDA" && "Perda / baixa"}
+              {dlg === "PERDA" || dlg === "BAIXA" ? "Perda / baixa" : null}
             </DialogTitle>
             <DialogDescription>
-              {dlg === "INVENTARIO"
-                ? "Contagem física — SOMA ao estoque (se já contou este produto nas últimas 24h, o sistema pede confirmação antes)."
-                : dlg === "ENTRADA"
+              {dlg === "ENTRADA"
                 ? "Sobe o físico. Recebimentos do contratos entram sozinhos na sincronização — use esta entrada manual só para o que está FORA do contratos (doação, ajuste)."
                 : "Baixa/devolve o físico do CD."}
             </DialogDescription>
@@ -414,45 +466,40 @@ export function EstoqueView() {
             <div className="space-y-1.5">
               <Label>Observação</Label>
               <Textarea
-                rows={2} placeholder={dlg === "INVENTARIO" ? "Contagem do dia —" : ""}
+                rows={2}
                 value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
               />
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDlg(null)}>Cancelar</Button>
-            <Button onClick={submit} disabled={busy}>
+            <Button onClick={() => void submit()} disabled={busy}>
               {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Registrar"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={!!dup} onOpenChange={(o) => !o && setDup(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Já existe inventário nas últimas 24h</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div>
-                {dup && (
-                  <>
-                    <b>{dup.product}</b> já teve inventário em{" "}
-                    {new Date(dup.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}{" "}
-                    — {dup.quantity} {dup.unit}. Inventário <b>soma</b> ao estoque físico: lançar de novo só se
-                    esta contagem é nova de verdade (contar 2× por engano dobra o saldo).
-                  </>
-                )}
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setDup(null)}>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDup} disabled={busy}>
-              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Lançar mesmo assim"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* v0.56 — contagem física: grade de contagem, detalhe/correção e ajuste manual */}
+      <StockCountDialog
+        open={contando !== null}
+        onOpenChange={(o) => { if (!o) { setContando(null); recarregarTudo(); } }}
+        countId={contando?.id ?? null}
+        produtos={data.products}
+        onSaved={() => { setContando(null); recarregarTudo(); }}
+      />
+      <StockCountDetailDialog
+        count={detalhe}
+        onOpenChange={(o) => { if (!o) setDetalhe(null); }}
+        onCorrigido={recarregarTudo}
+        canMove={canMove}
+      />
+      <ManualAdjustDialog
+        open={ajusteManual}
+        onOpenChange={setAjusteManual}
+        produtos={data.products}
+        onAjustado={recarregarTudo}
+      />
     </div>
   );
 }

@@ -5,7 +5,8 @@ import { Prisma } from "@prisma/client";
 // ─────────────────────────────────────────────────────────────────────────────
 // LRV Alimenta — Estoque CD: 4 camadas por evento (anti-saldo-fantasma)
 //
-//   físico       = INVENTARIO + ENTRADA + DEVOLUCAO − PERDA − BAIXA − DESPACHO
+//   físico       = INVENTARIO + ENTRADA + DEVOLUCAO + AJUSTE_POS
+//                  − PERDA − BAIXA − DESPACHO − AJUSTE_NEG
 //   comprometido = RESERVA − RESERVA_RELEASE   (reserva nasce no fechamento da
 //                  semana; release acontece na confirmação do despacho físico)
 //   aDespachar   = comprometido (painel "o que o CD deve essa semana")
@@ -25,8 +26,35 @@ export interface StockLayer {
   available: number;
 }
 
-const POS_PHYS = new Set(["INVENTARIO", "ENTRADA", "DEVOLUCAO"]);
-const NEG_PHYS = new Set(["PERDA", "BAIXA", "DESPACHO"]);
+const POS_PHYS = new Set(["INVENTARIO", "ENTRADA", "DEVOLUCAO", "AJUSTE_POS"]);
+const NEG_PHYS = new Set(["PERDA", "BAIXA", "DESPACHO", "AJUSTE_NEG"]);
+
+// v0.56 — diferença que conta como divergência de contagem (meio centésimo:
+// quantidades têm 2 casas — mesma régua de parseQty/fmtQty)
+export const DIFF_EPS = 0.005;
+export const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+// v0.56 — trava por PRODUTO para as correções do físico (contagem e ajuste
+// manual): dois ajustes no mesmo item não intercalam leitura do saldo e gravação
+export const lockStock = (tx: Prisma.TransactionClient, productId: string) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"estoque:" + productId})::bigint)`;
+
+// v0.56 — movimento de AJUSTE que aplica `delta` no físico. O chamador já
+// travou o produto (lockStock) e leu as camadas pelo MESMO tx. Diferença zero
+// (depois de arredondar para 2 casas) não gera movimento — não há o que corrigir.
+export async function applyPhysicalDelta(
+  tx: Prisma.TransactionClient,
+  p: { productId: string; delta: number; note: string; userId: string; countId?: string },
+): Promise<{ id: string; type: "AJUSTE_POS" | "AJUSTE_NEG"; quantity: number } | null> {
+  const q = round2(p.delta);
+  if (Math.abs(q) < DIFF_EPS) return null;
+  const type = q > 0 ? "AJUSTE_POS" : "AJUSTE_NEG";
+  const mov = await tx.stockMovement.create({
+    data: { productId: p.productId, type, quantity: Math.abs(q), note: p.note, createdBy: p.userId, countId: p.countId },
+    select: { id: true },
+  });
+  return { id: mov.id, type, quantity: Math.abs(q) };
+}
 
 export async function stockLayers(
   productIds?: string[],

@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.53
+# LRV Alimenta · v0.56
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -112,6 +112,45 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
 
 ---
+
+## Atualizando para a v0.56 (contagem física do CD + permissões da Nutrição + auditoria em português; no Codespace, ~2 min + deploy)
+
+O que mudou, na ordem em que foi pedido:
+
+1. **Iniciar (calendário)** — clicar numa semana que ainda não foi lançada **não abre mais** a janela de quantidade: a tela leva a pessoa direto para o lançamento. Semana já fechada (ou com lançamentos) continua abrindo a janela como antes (mapa da escola e do fornecedor, mini calendário).
+2. **Estoque CD — contagem física (substitui o botão “Inventário”)**. Contar não altera saldo: o valor contado fica registrado ao lado do que o sistema dizia na hora. O histórico de todas as contagens fica na própria tela (“Contagens físicas — histórico”), com número, situação, quem iniciou/encerrou, itens contados e diferenças. No detalhe de cada contagem: contado × sistema na contagem × comprometido × sistema agora, e a correção aplicada (para quanto, quando e por quem).
+   - **Corrigir** (só com a contagem concluída): leva o saldo ao valor contado aplicando só a *diferença*. Se houve entrada ou despacho depois da contagem, esses movimentos continuam valendo. O comprometido (reservado para as semanas fechadas) nunca é tocado; se o contado fica **abaixo do comprometido**, nada é aplicado sem confirmação explícita.
+   - **Ajuste manual** (botão próprio, marcado como **uso excepcional**): define diretamente o estoque físico de um item, com motivo obrigatório, e fica na auditoria.
+   - O botão “Inventário” antigo (um item por vez, que **somava** ao saldo) foi removido; os lançamentos antigos continuam no histórico.
+3. **Permissões** — a Nutrição passou a ter as mesmas permissões do Adm (abrir/fechar semana, distribuição, enviar à bandeja, estoque), **exceto mexer em usuários**. Continuam só do Adm: backup, designação de semanas no POST e gestão de usuários.
+4. **Auditoria** — as linhas cruas de backend (`cck8rp {"tipo":"INVENTARIO"...}`) viraram frases em português: quem fez, o que fez, em qual item, de quanto para quanto.
+5. **Impressos → Enviar à bandeja do contratos** — semana recusada lá pode ser reenviada: o sistema avisa que ela estava recusada e só reenvia com o “Reenviar mesmo assim”.
+
+### Banco (obrigatório — há tabelas novas)
+
+No Codespace, na pasta do projeto, **um dos dois**:
+
+```bash
+# ALTERNATIVA PREFERIDA — aplica o schema novo direto
+bun run db:push && bun run db:generate
+```
+
+ou, se preferem aplicar o SQL manualmente (idempotente — tabelas `StockCount` e `StockCountItem`, coluna `StockMovement.countId`):
+
+```bash
+psql "$DATABASE_URL" -f db-v056.sql
+bun run db:generate
+```
+
+### Arquivos novos
+
+`src/lib/roles.ts`, `src/lib/audit-text.ts`, `src/lib/contagem.ts`, `src/app/api/stock/contagem/route.ts`, `src/components/stock-count-dialog.tsx`, `src/components/stock-count-history.tsx`, `db-v056.sql`.
+
+### Deploy
+
+```bash
+git add -A && git commit -m "v0.56" && git push
+```
 
 ## Atualizando para a v0.55 (depuração pesada nº 3 da auditoria: 1 crítico + 2 baixos; no Codespace, ~2 min + deploy)
 

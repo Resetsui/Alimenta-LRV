@@ -201,21 +201,6 @@ export async function GET(req: Request) {
   });
   const all = [...recent.reverse(), ...weeksAll.filter((w) => w.startDate >= cutoff)];
 
-  const live = weeksAll.map((w) => ({
-    id: w.id,
-    label: `Semana ${fmtBR(w.startDate)}`,
-    status: w.status,
-    semester: w.semester,
-    monthIndex: w.monthIndex,
-    startDate: w.startDate,
-    closeDue: w.closeDue,
-    closeLate: w.status === "ABERTA" && w.closeDue < now,
-    dispatchFrom: w.dispatchFrom,
-    dispatchTo: w.dispatchTo,
-    deliveryDate: w.deliveryDate,
-    note: w.note,
-  }));
-
   const pendencias: { kind: string; label: string; weekId?: string }[] = [];
   // v0.17 — fim do N+1 das pendências: antes eram 2–3 consultas POR semana
   // (entries distintas + count de escolas + guias pendentes, tudo dentro do
@@ -231,8 +216,13 @@ export async function GET(req: Request) {
   // v0.46 — lançamento REAL (quantity > 0): linha que só existe como artefato
   // da 2ª digitação (quantity 0) não conta a escola como "lançou" — o painel
   // e o fechamento (closeCheck) passam a usar a MESMA régua
-  const entryRows = openIds.length
-    ? await db.weekEntry.groupBy({ by: ["weekId", "schoolId"], where: { weekId: { in: openIds }, quantity: { gt: 0 } } })
+  // v0.56 — a contagem de escolas com lançamento passou a cobrir TODAS as
+  // semanas abertas (não só as da janela de pendências): o calendário usa
+  // `escolasCom` para decidir se o clique abre o preview ou vai direto para
+  // a grade de lançamento. Continua sendo 1 groupBy só.
+  const openAllIds = weeksAll.filter((w) => w.status === "ABERTA").map((w) => w.id);
+  const entryRows = openAllIds.length
+    ? await db.weekEntry.groupBy({ by: ["weekId", "schoolId"], where: { weekId: { in: openAllIds }, quantity: { gt: 0 } } })
     : [];
   const schoolsWithEntries = new Map<string, number>();
   // v0.49 — ids de escolas ATIVAS: escola que lançou e depois foi inativada
@@ -244,6 +234,24 @@ export async function GET(req: Request) {
     if (!activeIds.has(r.schoolId)) continue;
     schoolsWithEntries.set(r.weekId, (schoolsWithEntries.get(r.weekId) ?? 0) + 1);
   }
+
+  const live = weeksAll.map((w) => ({
+    id: w.id,
+    label: `Semana ${fmtBR(w.startDate)}`,
+    status: w.status,
+    semester: w.semester,
+    monthIndex: w.monthIndex,
+    startDate: w.startDate,
+    closeDue: w.closeDue,
+    closeLate: w.status === "ABERTA" && w.closeDue < now,
+    dispatchFrom: w.dispatchFrom,
+    dispatchTo: w.dispatchTo,
+    deliveryDate: w.deliveryDate,
+    note: w.note,
+    // v0.56 — escolas com lançamento real nesta semana (ABERTA); nas demais
+    // situações é null — quem lê só olha este campo com a semana aberta
+    escolasCom: w.status === "ABERTA" ? schoolsWithEntries.get(w.id) ?? 0 : null,
+  }));
   // v0.46 — escolas com lançamento NÃO conferido por semana aberta (a
   // pendência que TRAVA o fechamento e que o painel nunca mostrou): linhas
   // sem 2ª digitação, divergentes ou "só na conferência" — mesma regra da
@@ -346,6 +354,8 @@ export async function GET(req: Request) {
       ? { escolasCom: schoolsWithEntries.get(focus.id) ?? 0, totalEscolas: totalSchools }
       : null,
     guiasPend: focus.status === "ENVIADA" ? pendGuides.get(focus.id) ?? 0 : null,
+    // v0.56 — mesma régua das semanas da lista: semana aberta sem lançamento
+    escolasCom: focus.status === "ABERTA" ? schoolsWithEntries.get(focus.id) ?? 0 : null,
   } : null;
 
   return NextResponse.json({ weeks: live, pendencias, estoqueAlertas: alerts.slice(0, 8), atual });

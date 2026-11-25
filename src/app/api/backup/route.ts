@@ -8,7 +8,8 @@ import { sign } from "@/lib/audit";
 // O XLSX de cadastros é para leitura humana; este aqui é para RECONSTRUÇÃO:
 // todo o conteúdo de todas as tabelas (usuários com senha criptografada,
 // anos/semanas, lançamentos com as duas digitações, encaixes, pedidos, guias,
-// movimentos de estoque e a trilha de auditoria inteira) num arquivo só.
+// movimentos de estoque, contagens físicas do CD e a trilha de auditoria
+// inteira) num arquivo só.
 //
 // Como usar (regra do gestor): baixar 1× por semana e guardar em lugar seguro
 // (OneDrive/pendrive da secretaria). O Supabase grátis não tem histórico de
@@ -24,6 +25,7 @@ export async function GET() {
     users, years, weeks, schools, products, suppliers, licitations, assignments,
     weekEntries, fits, supplierOrders, supplierOrderItems, dispatchGuides,
     dispatchGuideItems, stockMovements, auditLogs, settings, recebimentos,
+    stockCounts, stockCountItems,
   ] = await Promise.all([
     db.user.findMany({ orderBy: { createdAt: "asc" } }),
     db.year.findMany({ orderBy: { value: "asc" } }),
@@ -46,6 +48,11 @@ export async function GET() {
     // um backup e rodar o sync reprocessava TODO o histórico e duplicava as
     // ENTRADAS de estoque do CD (o delta volta inteiro sem o enteredQty)
     db.recebimento.findMany({ orderBy: { createdAt: "asc" } }),
+    // v0.56 — contagens físicas do CD: sem elas, o item que a contagem já
+    // corrigiu voltaria como "pendente" e uma restauração poderia corrigir de
+    // novo (ajuste em dobro)
+    db.stockCount.findMany({ orderBy: { number: "asc" } }),
+    db.stockCountItem.findMany({ orderBy: [{ countId: "asc" }, { productId: "asc" }] }),
   ]);
 
   const counts = {
@@ -57,6 +64,7 @@ export async function GET() {
     guias: dispatchGuides.length, itensGuias: dispatchGuideItems.length,
     movimentos: stockMovements.length, auditoria: auditLogs.length,
     recebimentos: recebimentos.length,
+    contagens: stockCounts.length, itensContagens: stockCountItems.length,
   };
 
   // v0.44 — dinheiro em Decimal(12,2) no banco: o JSON.stringify de um
@@ -73,7 +81,7 @@ export async function GET() {
     _aviso:
       "Backup completo do LRV Alimenta — guarde em local seguro (contém senhas criptografadas e dados da rede). Para restaurar, envie ao suporte; não edite este arquivo.",
     app: "lrv-alimenta",
-    versao: "v0.44",
+    versao: "v0.56",
     geradoEm: new Date().toISOString(),
     geradoPor: me.name,
     counts,
@@ -83,6 +91,7 @@ export async function GET() {
       licitations: licitations.map(numMoney), assignments,
       weekEntries, fits, supplierOrders, supplierOrderItems, dispatchGuides,
       dispatchGuideItems, stockMovements, auditLogs, settings, recebimentos,
+      stockCounts, stockCountItems,
     },
   };
 

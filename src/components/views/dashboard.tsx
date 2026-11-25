@@ -18,12 +18,16 @@ import {
   Lock, Search, ShieldCheck, X, Warehouse,
 } from "lucide-react";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
+import { isGestor } from "@/lib/roles";
 
 interface LiveWeek {
   id: string; label: string; status: string; startDate: string; closeDue: string; closeLate: boolean;
   dispatchFrom: string | null; dispatchTo: string | null; deliveryDate: string | null; note: string | null;
   // v0.46 — histórico do ciclo (só o DETALHE da semana devolve; a lista não)
   closedAt?: string | null; closedBy?: string | null; sentAt?: string | null;
+  // v0.56 — escolas com lançamento real numa semana ABERTA (null fora dela):
+  // zero = o clique no calendário vai para a grade de lançamento
+  escolasCom?: number | null;
 }
 interface Pend { kind: string; label: string; weekId?: string }
 interface AlertStock { name: string; available: number; unit: string }
@@ -84,6 +88,14 @@ const STATUS: Record<string, { txt: string; dot: string; row: string; badge: str
 };
 const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 const DIAS = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"];
+
+// v0.56 — semana ABERTA em que nenhuma escola lançou: não há o que conferir.
+// O clique no calendário leva à grade de lançamento em vez de abrir o preview
+// vazio. (Só a LISTA de semanas traz escolasCom; objeto sem o campo — ex.: o
+// `week` de um detalhe já aberto — nunca cai aqui.)
+const semLancamento = (w: LiveWeek) => w.status === "ABERTA" && w.escolasCom === 0;
+// rótulo da semana no calendário e nas listas
+const weekTxt = (w: LiveWeek) => (semLancamento(w) ? "sem lançamento" : STATUS[w.status]?.txt ?? w.status);
 
 const iso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -514,7 +526,7 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
                           )}
                         </div>
                         <div className={cn("text-muted-foreground truncate", compact ? "text-[9px]" : "text-[10px]")}>
-                          {week ? ws?.txt ?? week.status : "sem registro"}
+                          {week ? weekTxt(week) : "sem registro"}
                         </div>
                       </div>
                     </div>
@@ -559,7 +571,7 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
               <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-sky-500" /> fechada · em distribuição</span>
               <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-600" /> enviada · pedidos prontos</span>
               <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400"><CalendarClock className="w-3 h-3" /> início deslocado</span>
-              <span className="ml-auto">clique numa semana para conferir o pedido completo</span>
+              <span className="ml-auto">clique numa semana: sem lançamento abre a grade, com lançamento abre a conferência</span>
             </div>
           )}
         </CardContent>
@@ -673,12 +685,12 @@ function DetailPanel({ detail, busy, q, setQ, me, onGo, onFechar, onClose }: {
                   <PencilLine className="w-3.5 h-3.5" /> Lançar / conferir
                 </Button>
               )}
-              {w.status === "ABERTA" && me?.role === "ADMIN" && (
+              {w.status === "ABERTA" && isGestor(me) && (
                 <Button size="sm" variant="outline" onClick={onFechar}>
                   <Lock className="w-3.5 h-3.5" /> Fechar semana
                 </Button>
               )}
-              {w.status === "FECHADA" && me?.role === "ADMIN" && (
+              {w.status === "FECHADA" && isGestor(me) && (
                 <Button size="sm" onClick={() => onGo(w, "distribuicao")}>
                   <Split className="w-3.5 h-3.5" /> Distribuir
                 </Button>
@@ -944,7 +956,25 @@ export function DashboardView() {
 
   // v0.31 — abrir/ trocar a semana do preview; estado de BUSY dá o véu de
   // carregamento quando o usuário pulsa para outra semana com o painel aberto
-  const openWeek = async (w: LiveWeek) => {
+  const goWeek = (w: LiveWeek, view: "lancamento" | "distribuicao" | "impressos") => {
+    // v0.54 — ano derivado do início da semana (o label não traz): trocar de
+    // semana pelo painel gravava o year VELHO no registro persistido
+    setWeek(w.id, w.label, new Date(w.startDate).getUTCFullYear());
+    setView(view);
+  };
+
+  // v0.31 — abrir/ trocar a semana do preview; estado de BUSY dá o véu de
+  // carregamento quando o usuário pulsa para outra semana com o painel aberto
+  // v0.56 — semana aberta SEM lançamento não tem o que conferir: o clique vai
+  // direto para a grade de lançamento (com aviso). Já fechada/enviada, ou aberta
+  // com lançamento, abre o preview do jeito de sempre. `force` pula a regra
+  // (usado depois de fechar a semana, quando o painel já está aberto).
+  const openWeek = async (w: LiveWeek, force = false) => {
+    if (!force && semLancamento(w)) {
+      toast.info(`${w.label} ainda sem lançamento — abrindo a grade de lançamento.`);
+      goWeek(w, "lancamento");
+      return;
+    }
     const mySeq = ++seqRef.current;
     setQ("");
     setDetailBusy(true);
@@ -954,13 +984,6 @@ export function DashboardView() {
       setDetail(d);
     } catch (e) { toast.error((e as Error).message); }
     finally { if (mySeq === seqRef.current) setDetailBusy(false); }
-  };
-
-  const goWeek = (w: LiveWeek, view: "lancamento" | "distribuicao" | "impressos") => {
-    // v0.54 — ano derivado do início da semana (o label não traz): trocar de
-    // semana pelo painel gravava o year VELHO no registro persistido
-    setWeek(w.id, w.label, new Date(w.startDate).getUTCFullYear());
-    setView(view);
   };
 
   if (!data) {
@@ -1000,15 +1023,15 @@ export function DashboardView() {
       key: "fechamento", n: 2, label: "Fechamento", icon: Lock,
       state: hero.status === "ABERTA" ? "todo" : "done",
       meta: cd ? cd.txt : `fechada · fecha ${fmtBR(dateOnly(hero.closeDue))}`,
-      onClick: hero.status === "ABERTA" && me?.role === "ADMIN" ? () => setHeroCloseOpen(true) : undefined,
+      onClick: hero.status === "ABERTA" && isGestor(me) ? () => setHeroCloseOpen(true) : undefined,
     },
     {
       key: "distribuicao", n: 3, label: "Distribuição", icon: Split,
       state: hero.status === "FECHADA" ? "active" : hero.status === "ENVIADA" ? "done" : "todo",
       meta: hero.status === "FECHADA"
-        ? (me?.role === "ADMIN" ? "definir a divisão" : "com o Adm")
+        ? (isGestor(me) ? "definir a divisão" : "com o Adm ou a Nutrição")
         : hero.status === "ENVIADA" ? "divisão enviada" : "após o fechamento",
-      onClick: hero.status === "FECHADA" && me?.role === "ADMIN" ? () => goWeek(hero, "distribuicao") : undefined,
+      onClick: hero.status === "FECHADA" && isGestor(me) ? () => goWeek(hero, "distribuicao") : undefined,
     },
     {
       key: "despacho", n: 4, label: "Despacho CD", icon: Truck,
@@ -1061,7 +1084,8 @@ export function DashboardView() {
                       <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> consumo {hero.deliveryDate ? fmtBR(dateOnly(hero.deliveryDate)) : "—"}</span>
                     </span>
                     <Button size="sm" variant="ghost" className="h-8" onClick={() => openWeek(hero)}>
-                      Detalhes <ArrowRight className="w-3.5 h-3.5" />
+                      {/* v0.56 — semana aberta sem lançamento: o botão já diz para onde vai */}
+                      {semLancamento(hero) ? "Lançar" : "Detalhes"} <ArrowRight className="w-3.5 h-3.5" />
                     </Button>
                   </span>
                 </div>
@@ -1074,7 +1098,7 @@ export function DashboardView() {
           ) : (
             <Card>
               <CardContent className="p-4 text-sm text-muted-foreground">
-                Nenhuma semana no horizonte — {me?.role === "ADMIN" ? "gere o calendário do ano em Cadastros." : "aguardando o Adm preparar o calendário do ano."}
+                Nenhuma semana no horizonte — {isGestor(me) ? "gere o calendário do ano em Cadastros." : "aguardando o Adm ou a Nutrição preparar o calendário do ano."}
               </CardContent>
             </Card>
           )}
@@ -1140,7 +1164,7 @@ export function DashboardView() {
                     >
                       <span className={cn("w-2 h-2 rounded-full shrink-0", xs.dot)} />
                       <span className="font-medium tabular-nums">{fmtBR(x.startDate)}</span>
-                      <span className="text-[11px] text-muted-foreground truncate">{xs.txt}</span>
+                      <span className="text-[11px] text-muted-foreground truncate">{weekTxt(x)}</span>
                       <span className="ml-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
                         fecha {fmtBR(dateOnly(x.closeDue))}
                       </span>
@@ -1247,7 +1271,9 @@ export function DashboardView() {
           onClosed={() => {
             bumpWeeks();
             api<DashboardData>("/api/dashboard").then(setData).catch(() => void 0);
-            openWeek(detail.week);
+            // o detalhe veio de antes do fechamento (diz "ABERTA"): força o
+            // painel para ele recarregar já como FECHADA
+            openWeek(detail.week, true);
           }}
         />
       )}

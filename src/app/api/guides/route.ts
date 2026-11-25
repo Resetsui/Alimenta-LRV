@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db, lockWeek } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, isGestor, canMoveStock } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { confirmGuideStock } from "@/lib/estoque";
 import { fmtBR } from "@/lib/calendar";
@@ -60,8 +60,8 @@ export async function POST(req: Request) {
   // v0.16 — a baixa é atômica (transação com trava na guia): clique duplo ou
   // 2 abas confirmando juntas = só a primeira baixa, a segunda recebe 409.
   if (body.action === "confirm" && body.guideId) {
-    if (!isAdmin(me) && me.role !== "ESTOQUE") {
-      return NextResponse.json({ error: "Somente Adm ou estoquista confirma despacho" }, { status: 403 });
+    if (!canMoveStock(me)) {
+      return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista confirma despacho" }, { status: 403 });
     }
     // v0.44 — confirmedBy grava o ID sempre (antes este caminho gravava o
     // NOME e o suplemento gravava o ID: metade do histórico não casava com
@@ -91,8 +91,8 @@ export async function POST(req: Request) {
   // Pula silenciosamente as já despachadas e as suplementares (estas baixam
   // o estoque na própria criação — confirmar de novo seria baixa dupla).
   if (body.action === "confirm-batch" && Array.isArray(body.guideIds)) {
-    if (!isAdmin(me) && me.role !== "ESTOQUE") {
-      return NextResponse.json({ error: "Somente Adm ou estoquista confirma despacho" }, { status: 403 });
+    if (!canMoveStock(me)) {
+      return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista confirma despacho" }, { status: 403 });
     }
     let count = 0;
     let blocked = 0;
@@ -112,7 +112,7 @@ export async function POST(req: Request) {
 
   // Lançamento extra pós-despacho (guia suplementar) — só acréscimo, com motivo
   if (body.action === "supplement" && body.weekId && body.schoolId && Array.isArray(body.items)) {
-    if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin lança extra" }, { status: 403 });
+    if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição lança extra" }, { status: 403 });
     if (!body.reason || body.reason.trim().length < 3) {
       return NextResponse.json({ error: "Motivo obrigatório" }, { status: 422 });
     }

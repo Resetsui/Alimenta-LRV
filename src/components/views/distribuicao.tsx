@@ -23,6 +23,7 @@ import {
   ChevronDown, Zap,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+import { isGestor } from "@/lib/roles";
 
 interface PlanSupplier {
   licitId: string; supplierId: string; supplierName: string; licitName: string | null;
@@ -182,8 +183,9 @@ export function DistribuicaoView() {
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
 
-  if (me?.role !== "ADMIN") {
-    return <EmptyState icon={Lock} title="Acesso restrito" hint="A distribuição é definida pelo Adm." />;
+  // v0.56 — a Nutrição também distribui (dia a dia completo do Adm, menos usuários)
+  if (!isGestor(me)) {
+    return <EmptyState icon={Lock} title="Acesso restrito" hint="A distribuição é feita pelo Adm ou pela Nutrição." />;
   }
   if (!activeWeekId) return <EmptyState icon={Split} title="Escolha uma semana" hint="Selecione no topo da tela." />;
   if (!data) return (

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { requireSession, isAdmin } from "@/lib/auth";
+import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 
 // /api/schools — cadastro de unidades (escolas + padaria)
@@ -26,7 +26,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
   const b = await req.json() as Record<string, unknown>;
   const name = String(b?.name ?? "").trim();
   if (!name) return NextResponse.json({ error: "Nome da escola obrigatório" }, { status: 422 });
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
   const b = await req.json() as { id: string; [k: string]: unknown };
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const { id, ...rest } = b;
@@ -111,7 +111,7 @@ export async function PATCH(req: Request) {
 //     princípio da conta de usuário do v0.13).
 export async function DELETE(req: Request) {
   const me = await requireSession();
-  if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
   const b = await req.json() as { id?: string };
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const s = await db.school.findUnique({ where: { id: b.id } });

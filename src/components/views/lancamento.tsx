@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from "react";
 import { api, useApp, fmtQty, fmtMoney, parseQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
+import { isGestor } from "@/lib/roles";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -629,7 +630,10 @@ export function LancamentoView() {
     );
   }
 
-  const isAdmin = me?.role === "ADMIN";
+  // v0.56 — Adm E Nutrição fecham a semana, vão à distribuição e lançam extras
+  // (a nutricionista passou a ter o dia a dia completo do Adm; só usuários
+  // continuam restritos a ele — o nome da variável ficou pelo histórico)
+  const isAdmin = isGestor(me);
 
   return (
     <div className="h-full flex flex-col p-4 sm:p-6 max-w-[1600px] mx-auto gap-3 sm:gap-4">
@@ -640,7 +644,7 @@ export function LancamentoView() {
             {!isAberta && " — grade em modo leitura"}
             {!isAberta && (isAdmin
               ? " · para corrigir, reabra em Cadastros › Calendário"
-              : " · peça ao Adm para reabrir")}
+              : " · peça ao Adm ou à Nutrição para reabrir")}
           </>
         } className="flex-1 min-w-[220px]" />
         {isAberta && isAdmin && (

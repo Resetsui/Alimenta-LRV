@@ -22,17 +22,20 @@ import { EstoqueView } from "@/components/views/estoque";
 import { RelatoriosView } from "@/components/views/relatorios";
 import { CadastrosView } from "@/components/views/cadastros";
 import { AuditoriaView } from "@/components/views/auditoria";
+import { isGestor } from "@/lib/roles";
 
-const NAV: { key: ViewKey; label: string; icon: React.ElementType; adminOnly?: boolean }[] = [
+const NAV: { key: ViewKey; label: string; icon: React.ElementType; gestorOnly?: boolean }[] = [
+  // v0.56 — "gestorOnly" = Adm + Nutrição (antes adminOnly: a Nutrição não
+  // via Distribuição nem Cadastros; agora tem o dia a dia inteiro, menos usuários)
   // v0.18 — "Painel" virou "Iniciar": é a porta de entrada do fluxo semanal
   // (semana em andamento → pendências → calendário), não só um painel de dados
   { key: "painel", label: "Iniciar", icon: Home },
   { key: "lancamento", label: "Lançamento", icon: PencilLine },
-  { key: "distribuicao", label: "Distribuição", icon: Split, adminOnly: true },
+  { key: "distribuicao", label: "Distribuição", icon: Split, gestorOnly: true },
   { key: "impressos", label: "Impressos", icon: Printer },
   { key: "estoque", label: "Estoque CD", icon: Boxes },
   { key: "relatorios", label: "Relatórios", icon: FileBarChart },
-  { key: "cadastros", label: "Cadastros", icon: Settings, adminOnly: true },
+  { key: "cadastros", label: "Cadastros", icon: Settings, gestorOnly: true },
 ];
 
 interface WeekOpt {
@@ -81,7 +84,8 @@ export function MainApp() {
   // sincronização diária do cron cobre; o botão manual continua no Cadastros).
   const autoSyncDone = useRef(false);
   useEffect(() => {
-    if (autoSyncDone.current || me?.role !== "ADMIN") return;
+    // v0.56 — vale para Adm e Nutrição (ambos têm a sincronização manual no Cadastros)
+    if (autoSyncDone.current || !isGestor(me)) return;
     autoSyncDone.current = true;
     api<{ ran: boolean; at: string | null; atualizados?: number; recebimentos?: { entradas: number } | null }>("/api/sync-saldos?auto=1")
       .then((r) => {
@@ -163,7 +167,7 @@ export function MainApp() {
   }, []);
 
   const activeWeek = useMemo(() => weeks.find((w) => w.id === activeWeekId) ?? null, [weeks, activeWeekId]);
-  const nav = NAV.filter((n) => !n.adminOnly || me?.role === "ADMIN");
+  const nav = NAV.filter((n) => !n.gestorOnly || isGestor(me));
 
   if (!me) {
     return (

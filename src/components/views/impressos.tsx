@@ -17,9 +17,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2, Send,
+  Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2, Send, AlertTriangle,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+import { isGestor, canMoveStock } from "@/lib/roles";
 import { ExtraOrderDialog } from "@/components/extra-order-dialog";
 
 // v0.28 — bandeja do contratos: os pedidos perecíveis da semana ENVIADA
@@ -56,6 +57,16 @@ interface Guide {
   contactName: string | null; items: GuideItem[];
 }
 interface GuideData { week: { id: string; label: string; status: string; dispatchFrom: string | null; dispatchTo: string | null }; guides: Guide[] }
+
+// v0.56 — bandeja: situação da versão vigente de cada fornecedor LÁ no
+// contratos (reason = motivo informado na recusa) e a resposta do envio
+interface BandejaForn { fornecedor: string; status: string; version: number; reason: string | null }
+interface Recusado { fornecedor: string; motivo: string | null; version: number; itens: number }
+interface BandejaResp {
+  semana: string; entrega: string | null;
+  enviados: { fornecedor: string; itens: number; total: number; situacao: string }[];
+  recusados?: Recusado[]; reenviados?: string[];
+}
 
 // ─── Helpers puros (pedido por fornecedor) ─────────────────────────────────
 
@@ -215,6 +226,11 @@ export function ImpressosView() {
   // (src/components/extra-order-dialog.tsx): abre aqui (modo fornecedor) e
   // também no Lançamento (fornecedor + estocável) — uma implementação só
   const [xOpen, setXOpen] = useState(false);
+  // v0.56 — bandeja: situação de cada fornecedor lá no contratos (rótulo do
+  // botão + aviso antes de reenviar quem foi recusado)
+  const [bandejaForns, setBandejaForns] = useState<BandejaForn[]>([]);
+  // recusados mostrados no aviso (null = aviso fechado)
+  const [avisoRecusados, setAvisoRecusados] = useState<Recusado[] | null>(null);
   // destino do pedido extra: CD e/ou escolas/unidades que vão receber
   const [allSchools, setAllSchools] = useState<{ id: string; name: string; phase: string | null }[]>([]);
 
@@ -262,8 +278,8 @@ export function ImpressosView() {
   const chipSeq = useRef(0);
   const loadBandejaChip = (weekId: string) => {
     const mySeq = ++chipSeq.current;
-    if (!weekId) { setBandejaChip(""); return; }
-    api<{ counts: { pendentes: number; confirmados: number; rejeitados: number } }>(`/api/bandeja?weekId=${weekId}`)
+    if (!weekId) { setBandejaChip(""); setBandejaForns([]); return; }
+    api<{ counts: { pendentes: number; confirmados: number; rejeitados: number }; suppliers: BandejaForn[] }>(`/api/bandeja?weekId=${weekId}`)
       .then((r) => {
         if (mySeq !== chipSeq.current) return; // semana trocou — resposta velha
         const c = r.counts;
@@ -272,18 +288,30 @@ export function ImpressosView() {
         if (c.confirmados) parts.push(`${c.confirmados} confirmado${c.confirmados > 1 ? "s" : ""} lá`);
         if (c.rejeitados) parts.push(`${c.rejeitados} recusado${c.rejeitados > 1 ? "s" : ""} lá`);
         setBandejaChip(parts.join(" · "));
+        setBandejaForns(r.suppliers ?? []);
       })
-      .catch(() => { if (mySeq === chipSeq.current) setBandejaChip(""); });
+      .catch(() => { if (mySeq === chipSeq.current) { setBandejaChip(""); setBandejaForns([]); } });
   };
   useEffect(() => { if (activeWeekId) loadBandejaChip(activeWeekId); else setBandejaChip(""); }, [activeWeekId]);
 
-  const enviarBandeja = async () => {
+  // v0.56 — reenviarRecusados: true devolve à bandeja (como pendente) quem
+  // tinha sido recusado lá. Sem a marca o servidor não toca no recusado e
+  // devolve a lista em `recusados` — a tela avisa e espera a decisão.
+  const enviarBandeja = async (reenviarRecusados = false) => {
     if (!activeWeekId) return;
     setBusy("bandeja");
     try {
-      const r = await api<{ semana: string; entrega: string | null; enviados: { fornecedor: string; itens: number; total: number; situacao: string }[] }>(
-        "/api/bandeja", { method: "POST", body: JSON.stringify({ weekId: activeWeekId }) },
+      const r = await api<BandejaResp>(
+        "/api/bandeja",
+        { method: "POST", body: JSON.stringify({ weekId: activeWeekId, ...(reenviarRecusados ? { reenviarRecusados: true } : {}) }) },
       );
+      // chegou recusa DEPOIS que o chip foi lido: o servidor segurou o recusado
+      // — mostra o aviso em vez de comemorar envio incompleto
+      if (!reenviarRecusados && r.recusados && r.recusados.length > 0) {
+        setAvisoRecusados(r.recusados);
+        loadBandejaChip(activeWeekId);
+        return;
+      }
       toast.success(`Bandeja atualizada — ${r.semana}${r.entrega ? ` · entrega ${r.entrega}` : ""}`);
       for (const e of r.enviados) {
         if (e.itens > 0) toast.success(`${e.fornecedor}: ${e.situacao} — ${e.itens} item${e.itens > 1 ? "s" : ""}, ${fmtMoney(e.total)} estimado`);
@@ -291,6 +319,16 @@ export function ImpressosView() {
       }
       loadBandejaChip(activeWeekId);
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(""); }
+  };
+
+  // clique no botão: com recusado LÁ já visível no chip, o aviso vem ANTES de
+  // qualquer envio (1 envio, 1 registro na auditoria). O motivo vem do chip.
+  const clicarBandeja = () => {
+    const rec = bandejaForns
+      .filter((f) => f.status === "REJEITADO")
+      .map((f) => ({ fornecedor: f.fornecedor, motivo: f.reason, version: f.version, itens: 0 }));
+    if (rec.length > 0) { setAvisoRecusados(rec); return; }
+    void enviarBandeja(false);
   };
 
   const doPrint = (mode: PrintMode) => {
@@ -406,12 +444,12 @@ export function ImpressosView() {
           {/* v0.52 — mesma regra do Lançamento: extra de fornecedor só com a
               semana FECHADA/ENVIADA (a API recusa ABERTA com 409 — a UI não
               deveria oferecer o clique que o servidor nega). */}
-          {me?.role === "ADMIN" && orders.week.status !== "ABERTA" && (
+          {isGestor(me) && orders.week.status !== "ABERTA" && (
             <Button size="sm" variant="outline" onClick={() => setXOpen(true)}>
               <FilePlus2 className="w-3.5 h-3.5" /> Pedido Extra Fornecedor
             </Button>
           )}
-          {me?.role === "ADMIN" && guides.week.status === "ENVIADA" && (
+          {isGestor(me) && guides.week.status === "ENVIADA" && (
             <Button
               size="sm" variant="outline"
               onClick={() => {
@@ -443,9 +481,17 @@ export function ImpressosView() {
                     <Printer className="w-3.5 h-3.5" /> Imprimir todos ({orders.orders.length})
                   </Button>
                 )}
-                {me?.role === "ADMIN" && orders.week.status === "ENVIADA" && orders.orders.length > 0 && (
-                  <Button size="sm" variant="outline" disabled={busy === "bandeja"} onClick={enviarBandeja}>
-                    <Send className="w-3.5 h-3.5" /> {busy === "bandeja" ? "Enviando…" : "Enviar à bandeja do Contratos"}
+                {isGestor(me) && orders.week.status === "ENVIADA" && orders.orders.length > 0 && (
+                  <Button
+                    size="sm" variant="outline" disabled={busy === "bandeja"} onClick={clicarBandeja}
+                    title={bandejaForns.some((f) => f.status === "REJEITADO")
+                      ? "Há pedido recusado lá no contratos — o sistema avisa antes de reenviar"
+                      : "Envia os pedidos desta semana para a bandeja do sistema de contratos"}
+                  >
+                    <Send className="w-3.5 h-3.5" />{" "}
+                    {busy === "bandeja"
+                      ? "Enviando…"
+                      : bandejaForns.some((f) => f.status === "REJEITADO") ? "Reenviar à bandeja do Contratos" : "Enviar à bandeja do Contratos"}
                   </Button>
                 )}
                 {bandejaChip && <span className="text-xs text-muted-foreground">{bandejaChip}</span>}
@@ -491,7 +537,7 @@ export function ImpressosView() {
                     <Button size="sm" onClick={() => doPrint({ kind: "order", supplierId: o.supplier.id })}>
                       <Printer className="w-3.5 h-3.5" /> Imprimir
                     </Button>
-                    {me?.role === "ADMIN" && (
+                    {isGestor(me) && (
                       <Button size="sm" variant="outline" onClick={() => openRoutes(o)}>
                         <Route className="w-3.5 h-3.5" /> Rotas
                       </Button>
@@ -604,7 +650,7 @@ export function ImpressosView() {
                   <Button size="sm" variant="outline" onClick={() => doPrint({ kind: "guides-route", route })}>
                     <Printer className="w-3.5 h-3.5" /> Imprimir rota {route}
                   </Button>
-                  {list.some((g) => !g.confirmedAt && !g.isSupplement) && (me?.role === "ADMIN" || me?.role === "ESTOQUE") && (
+                  {list.some((g) => !g.confirmedAt && !g.isSupplement) && canMoveStock(me) && (
                     <Button size="sm" className="ml-auto" disabled={busy === `route-${route}`} onClick={() => confirmRoute(route)}>
                       {busy === `route-${route}` ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
                       Despachar rota inteira
@@ -634,7 +680,7 @@ export function ImpressosView() {
                           <Button size="sm" variant="outline" className="flex-1" onClick={() => doPrint({ kind: "guide", guideId: g.id })}>
                             <Printer className="w-3.5 h-3.5" /> Guia (2 vias)
                           </Button>
-                          {!g.confirmedAt && !g.isSupplement && (me?.role === "ADMIN" || me?.role === "ESTOQUE") && (
+                          {!g.confirmedAt && !g.isSupplement && canMoveStock(me) && (
                             <Button size="sm" className="flex-1" disabled={busy === g.id} onClick={() => confirmGuide(g.id)}>
                               {busy === g.id ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
                               Confirmar despacho
@@ -750,6 +796,59 @@ export function ImpressosView() {
           }}
         />
       )}
+
+      {/* ── v0.56 — Aviso: pedido RECUSADO lá no contratos ───────────────
+          O envio comum não reenvia quem foi recusado (a recusa pode ser de
+          preço/empenho errado — mandar de novo sem olhar repete o problema).
+          Aqui o usuário vê o motivo da recusa e decide: reenviar tudo, enviar
+          só os demais, ou nada. */}
+      <Dialog open={avisoRecusados !== null} onOpenChange={(o) => !o && setAvisoRecusados(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
+              <AlertTriangle className="w-4 h-4" /> Pedido recusado no contratos
+            </DialogTitle>
+            <DialogDescription asChild>
+              <div className="space-y-2 text-left">
+                <p>
+                  {(avisoRecusados?.length ?? 0) === 1
+                    ? "Este fornecedor teve o pedido RECUSADO lá na bandeja."
+                    : `Estes ${avisoRecusados?.length ?? 0} fornecedores tiveram o pedido RECUSADO lá na bandeja.`}{" "}
+                  Reenviar devolve o pedido para a bandeja como pendente, com os itens e valores de agora.
+                  Confira antes se o motivo da recusa já foi resolvido:
+                </p>
+                <ul className="space-y-1.5">
+                  {avisoRecusados?.map((r) => (
+                    <li key={r.fornecedor} className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs">
+                      <span className="font-semibold">{r.fornecedor}</span>
+                      <span className="text-muted-foreground"> · versão {r.version} do pedido</span>
+                      <span className="block text-muted-foreground">motivo da recusa: {r.motivo?.trim() || "não informado lá"}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button variant="ghost" onClick={() => setAvisoRecusados(null)}>Agora não</Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="outline" disabled={busy === "bandeja"}
+                onClick={() => { setAvisoRecusados(null); void enviarBandeja(false); }}
+              >
+                Enviar sem {(avisoRecusados?.length ?? 0) === 1 ? "o recusado" : "os recusados"}
+              </Button>
+              <Button
+                className="bg-amber-600 text-white hover:bg-amber-700" disabled={busy === "bandeja"}
+                onClick={() => { setAvisoRecusados(null); void enviarBandeja(true); }}
+              >
+                {busy === "bandeja" ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                Reenviar mesmo assim
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── DOCUMENTO DE IMPRESSÃO (A4) ───────────────────────────────── */}
       {/* Portal no body: o print-doc sai da árvore do app para que o CSS de
