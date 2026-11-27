@@ -430,7 +430,7 @@ function useNarrow() {
   return narrow;
 }
 
-function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }: {
+function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact, podeCadastros }: {
   rows: { monday: Date; week: LiveWeek | null }[];
   month: Date;
   onNav: (dir: 1 | -1) => void;
@@ -438,6 +438,10 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
   onOpen: (w: LiveWeek) => void;
   focusId: string | null;
   compact: boolean;
+  // v0.63 — a mensagem de calendário vazio citava "Cadastros", tela que o
+  // Estoquista não tem (seção 3 do relatório). Quem não é gestor ouve
+  // "gerado pelo Adm" no lugar.
+  podeCadastros: boolean;
 }) {
   const today = new Date();
   const todayIso = iso(today);
@@ -512,12 +516,16 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
                     tabIndex={0}
                     onClick={() => {
                       if (week) onOpen(week);
-                      else toast.info("Nenhuma semana registrada nesta data — o calendário do ano é gerado em Cadastros.");
+                      else toast.info(podeCadastros
+                        ? "Nenhuma semana registrada nesta data — o calendário do ano é gerado em Cadastros."
+                        : "Nenhuma semana registrada nesta data — o calendário do ano é gerado pelo Adm.");
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         if (week) onOpen(week);
-                        else toast.info("Nenhuma semana registrada nesta data — o calendário do ano é gerado em Cadastros.");
+                        else toast.info(podeCadastros
+                          ? "Nenhuma semana registrada nesta data — o calendário do ano é gerado em Cadastros."
+                          : "Nenhuma semana registrada nesta data — o calendário do ano é gerado pelo Adm.");
                       }
                     }}
                     className={cn(
@@ -1133,6 +1141,7 @@ export function DashboardView() {
             onOpen={openWeek}
             focusId={null}
             compact={false}
+            podeCadastros={isGestor(me)}
           />
 
           {/* ── LATERAL EM LINHA: pendências · próximas semanas · estoque ── */}
@@ -1192,7 +1201,11 @@ export function DashboardView() {
               </CardHeader>
               <CardContent className="space-y-1">
                 {proximas.length === 0 && (
-                  <p className="text-sm text-muted-foreground">Nada marcado à frente — o calendário do ano é gerado em Cadastros.</p>
+                  <p className="text-sm text-muted-foreground">
+                    {isGestor(me)
+                      ? "Nada marcado à frente — o calendário do ano é gerado em Cadastros."
+                      : "Nada marcado à frente — o calendário do ano é gerado pelo Adm."}
+                  </p>
                 )}
                 {proximas.map((x) => {
                   const xs = STATUS[x.status] ?? STATUS.ABERTA;
@@ -1255,6 +1268,7 @@ export function DashboardView() {
               onOpen={openWeek}
               focusId={detail.week.id}
               compact
+              podeCadastros={isGestor(me)}
             />
             {/* v0.38 — o card sob o calendário compacto ficou SÓ com a busca:
                 os chips de contagem e a barra de progresso saíram — informação

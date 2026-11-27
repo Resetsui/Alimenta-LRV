@@ -26,6 +26,7 @@ import { StockCountDialog } from "@/components/stock-count-dialog";
 import {
   ManualAdjustDialog, StockCountDetailDialog, StockCountHistory,
 } from "@/components/stock-count-history";
+import { ProductCombobox } from "@/components/product-combobox";
 
 interface StockRow {
   id: string; name: string; unit: string; category: string; licitCode: string | null; active: boolean;
@@ -45,7 +46,7 @@ interface TransitoRow {
 
 const TYPE_LABEL: Record<string, string> = {
   INVENTARIO: "inventário", ENTRADA: "entrada", PERDA: "perda", BAIXA: "baixa",
-  DEVOLUCAO: "devolução", RESERVA: "reserva (fechamento)", RESERVA_RELEASE: "release (despacho)", DESPACHO: "despacho",
+  DEVOLUCAO: "devolução", RESERVA: "reserva (fechamento)", RESERVA_RELEASE: "liberação (despacho)", DESPACHO: "despacho",
   // v0.56 — correção aplicada a partir de uma contagem física concluída
   AJUSTE_POS: "correção para cima", AJUSTE_NEG: "correção para baixo",
 };
@@ -65,6 +66,10 @@ export function EstoqueView() {
   const canMove = canMoveStock(me);
   const [data, setData] = useState<{ products: StockRow[]; movements: Movement[]; recebimentos: RecebimentoRow[]; emTransito: TransitoRow[]; syncAt: string | null } | null>(null);
   const [dlg, setDlg] = useState<Dlg | null>(null);
+  // v0.63 — o botão "Perda / baixa" sempre registrava PERDA (seção 3 do
+  // relatório): o tipo BAIXA já existia na API e no histórico, mas nenhuma
+  // tela oferecia a escolha. Agora o diálogo escolhe o tipo de verdade.
+  const [tipoBaixa, setTipoBaixa] = useState<"PERDA" | "BAIXA">("PERDA");
   const [form, setForm] = useState({ productId: "", quantity: "", nf: "", note: "" });
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
@@ -99,6 +104,7 @@ export function EstoqueView() {
 
   const openDlg = (type: Dlg) => {
     setForm({ productId: "", quantity: "", nf: "", note: "" });
+    if (type === "PERDA" || type === "BAIXA") setTipoBaixa(type === "BAIXA" ? "BAIXA" : "PERDA");
     setDlg(type);
   };
 
@@ -137,13 +143,15 @@ export function EstoqueView() {
     if (!form.productId) return toast.error("Escolha o produto");
     const q = parseQty(form.quantity); // v0.53 — régua v0.45: vírgula decimal em teclado en-US
     if (!(q > 0)) return toast.error("Quantidade inválida");
+    // v0.63 — no diálogo "Perda / baixa" o tipo é o que foi ESCOLHIDO lá
+    const tipo = dlg === "PERDA" || dlg === "BAIXA" ? tipoBaixa : dlg;
     setBusy(true);
     try {
       await api("/api/stock", {
         method: "POST",
-        body: JSON.stringify({ productId: form.productId, type: dlg, quantity: q, nf: form.nf || undefined, note: form.note || undefined }),
+        body: JSON.stringify({ productId: form.productId, type: tipo, quantity: q, nf: form.nf || undefined, note: form.note || undefined }),
       });
-      toast.success(`${TYPE_LABEL[dlg]} registrado`);
+      toast.success(`${TYPE_LABEL[tipo]} registrado`);
       setDlg(null);
       recarregarTudo();
     } catch (e) {
@@ -457,7 +465,7 @@ export function EstoqueView() {
             <DialogTitle>
               {dlg === "ENTRADA" && "Entrada de estoque (NF)"}
               {dlg === "DEVOLUCAO" && "Devolução escola → CD"}
-              {dlg === "PERDA" || dlg === "BAIXA" ? "Perda / baixa" : null}
+              {dlg === "PERDA" || dlg === "BAIXA" ? (tipoBaixa === "BAIXA" ? "Baixa de estoque" : "Perda de estoque") : null}
             </DialogTitle>
             <DialogDescription>
               {dlg === "ENTRADA"
@@ -466,16 +474,34 @@ export function EstoqueView() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            {(dlg === "PERDA" || dlg === "BAIXA") && (
+              <div className="space-y-1.5">
+                <Label>Tipo do registro</Label>
+                <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Tipo do registro">
+                  {([["PERDA", "quebra, vencimento, avaria"], ["BAIXA", "outra saída sem nota (uso interno, descarte)"]] as const).map(([t, desc]) => (
+                    <button
+                      key={t} type="button" role="radio" aria-checked={tipoBaixa === t}
+                      onClick={() => setTipoBaixa(t)}
+                      className={cn(
+                        "rounded-lg border px-3 py-2 text-left transition-colors min-h-12",
+                        tipoBaixa === t ? "border-primary bg-primary/10" : "hover:bg-accent",
+                      )}
+                    >
+                      <span className={cn("block text-xs font-semibold", tipoBaixa === t && "text-primary")}>{t === "PERDA" ? "Perda" : "Baixa"}</span>
+                      <span className="block text-[11px] text-muted-foreground mt-0.5">{desc}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label>Produto</Label>
-              <Select value={form.productId} onValueChange={(v) => setForm((f) => ({ ...f, productId: v }))}>
-                <SelectTrigger className="h-10"><SelectValue placeholder="Escolher" /></SelectTrigger>
-                <SelectContent className="max-h-64">
-                  {data.products.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>{p.name} ({p.unit})</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {/* v0.63 — seletor com busca (eram ~230 itens só de rolagem) */}
+              <ProductCombobox
+                value={form.productId}
+                onChange={(v) => setForm((f) => ({ ...f, productId: v }))}
+                products={data.products}
+              />
             </div>
             <div className="space-y-1.5">
               <Label>Quantidade</Label>

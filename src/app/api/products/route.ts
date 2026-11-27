@@ -4,6 +4,7 @@ import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { orderedCategories, catRankFn, CAT_ORDER_KEY } from "@/lib/cat-order";
 import { leCorpo, idTexto, corpoRuim } from "@/lib/body";
+import { norm } from "@/lib/slug";
 
 // /api/products — catálogo (produto × item de licitação separados — junção, não posição)
 // A ordem que importa tem DOIS níveis, e o Cadastros mostra exatamente o que
@@ -29,6 +30,44 @@ export async function GET() {
   ]);
   const rank = catRankFn(catOrder);
   products.sort((a, b) => rank(a.category) - rank(b.category) || a.adminOrder - b.adminOrder || a.name.localeCompare(b.name, "pt-BR"));
+  // v0.63 — mapa de suspeitas de duplicata ENTRE ATIVOS (o mesmo par que as
+  // guardas do POST/PATCH recusam): mesmo nome normalizado (a régua da
+  // sincronização, lib/slug) em categoria nenhuma-importa, e mesmo licitCode
+  // (2 ativos com o código do CD dividiriam a mesma planilha de prateleira).
+  // O cadastro marca a linha para o gestor resolver pelo fluxo da v0.23:
+  // desativar o antigo → renomear o importado para o nome bonito.
+  const ativosDup = products.filter((p) => p.active);
+  type Suspeita = { name: string; category: string; como: string };
+  const dupes: Record<string, Suspeita[]> = {};
+  const juntar = (chave: (p: (typeof ativosDup)[number]) => string, como: (b: (typeof ativosDup)[number]) => string) => {
+    const grupos = new Map<string, typeof ativosDup>();
+    for (const p of ativosDup) {
+      const k = chave(p);
+      if (!k) continue;
+      const arr = grupos.get(k) ?? [];
+      arr.push(p);
+      grupos.set(k, arr);
+    }
+    for (const arr of grupos.values()) {
+      if (arr.length < 2) continue;
+      for (const a of arr) {
+        const lista = arr.filter((b) => b.id !== a.id).map((b) => ({ name: b.name, category: b.category, como: como(b) }));
+        const atual = dupes[a.id] ?? [];
+        // sem repetir o par já apontado pela outra régua (nome e código iguais)
+        const novos = lista.filter((s) => !atual.some((t) => t.name === s.name && t.category === s.category));
+        if (novos.length) dupes[a.id] = [...atual, ...novos];
+      }
+    }
+  };
+  juntar((p) => `nome:${norm(p.name)}`, () => "mesmo nome");
+  // código de CD: o espelho às vezes guarda sufixo float do Excel
+  // ("121554.0" == "121554") e o seed tem código 0/0.0 de carga antiga —
+  // limpo o sufixo e trato código sem dígito útil como SEM código
+  const codigo = (c: string) => {
+    const k = norm(c.trim().replace(/[.,]0+$/, ""));
+    return k && /[1-9]/.test(k) ? k : "";
+  };
+  juntar((p) => (p.licitCode && codigo(p.licitCode) ? `código:${codigo(p.licitCode)}` : ""), (b) => `código ${b.licitCode}`);
   const licitsByProduct = new Map<string, typeof licits>();
   for (const l of licits) {
     const arr = licitsByProduct.get(l.productId) ?? [];
@@ -41,6 +80,8 @@ export async function GET() {
   const ue = cnt(entriesBy), um = cnt(movsBy), ul = cnt(licitsBy), uf = cnt(fitsBy);
   return NextResponse.json({
     catOrder,
+    // v0.63 — suspeitas de duplicata entre ativos (o cadastro marca as linhas)
+    dupes,
     products: products.map((p) => ({
       ...p,
       // v0.44 — dinheiro (Decimal 12,2 no banco) vira number no JSON
@@ -67,17 +108,23 @@ export async function POST(req: Request) {
   const unit = String(b?.unit ?? "").trim();
   const category = String(b?.category ?? "").trim();
   if (!name || !unit || !category) return NextResponse.json({ error: "name, unit, category obrigatórios" }, { status: 422 });
-  // v0.17 — nome repetido na MESMA categoria não passa (era erro de cadastro
-  // silencioso: 2 linhas iguais na grade de lançamento, uma sem história).
+  // v0.17 — nome repetido não passa (era erro de cadastro silencioso: 2
+  // linhas iguais na grade de lançamento, uma sem história).
   // v0.23 — a regra vale só entre ATIVOS: produto inativo está fora da
   // grade (nunca gera 2 linhas), então o nome dele NÃO bloqueia. É o que
   // libera o fluxo "desativar o antigo → renomear o importado do contratos
-  // para o nome bonito" (o caso do Iogurte da primeira organização)
-  const dup = await db.product.findFirst({
-    where: { name: { equals: name, mode: "insensitive" }, category, active: true },
-  });
+  // para o nome bonito" (o caso do Iogurte da primeira organização).
+  // v0.63 — em categoria NENHUMA (antes a guarda olhava só a mesma categoria
+  // e o catálogo cresceu com gêmeos em categorias diferentes: o mesmo item
+  // no cadastro manual e na IMPORTADOS DO CONTRATOS = 2 linhas na grade, 2
+  // no impresso). A comparação usa a MESMA normalização da sincronização
+  // (lib/slug) — a noção de "mesmo produto" fica única no sistema.
+  const ativos = await db.product.findMany({ where: { active: true }, select: { id: true, name: true, category: true } });
+  const nomeNovo = norm(name);
+  const dup = ativos.find((p) => norm(p.name) === nomeNovo);
   if (dup) {
-    return NextResponse.json({ error: `Já existe "${dup.name}" ativo nesta categoria (${category}) — nome repetido geraria 2 linhas na grade` }, { status: 409 });
+    const onde = dup.category === category ? `nesta categoria (${category})` : `em "${dup.category}"`;
+    return NextResponse.json({ error: `Já existe "${dup.name}" ativo ${onde} — nome repetido geraria 2 linhas na grade` }, { status: 409 });
   }
   // nasce no FIM da própria categoria (a ordem dentro dela é a que vale)
   const last = await db.product.findFirst({
@@ -207,9 +254,8 @@ export async function PATCH(req: Request) {
   const current = await db.product.findUnique({ where: { id }, select: { name: true, category: true, active: true } });
   if (!current) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
 
-  // v0.17 — duplicidade ao EDITAR: mesmo nome na mesma categoria (ignorando o
-  // próprio produto) também é recusado — trocar de categoria com nome repetido
-  // caía no mesmo erro silencioso do POST.
+  // v0.17 — duplicidade ao EDITAR: mesmo nome também é recusado — trocar de
+  // categoria com nome repetido caía no mesmo erro silencioso do POST.
   // v0.23 — a regra passou a olhar o RESULTADO da edição, e só entre ATIVOS:
   //   · se o produto vai continuar ATIVO (ou vai ser reativado), nenhum outro
   //     ATIVO pode ter o mesmo nome na mesma categoria — senão a grade teria
@@ -220,21 +266,28 @@ export async function PATCH(req: Request) {
   //     que a planilha tinha).
   // Reativar um produto cujo nome já foi ocupido por outro ATIVO devolve 409
   // com instruções — em vez de duplicar a linha silenciosamente.
+  // v0.63 — em categoria NENHUMA, com a MESMA normalização da sincronização
+  // (lib/slug): renomear/mover o importado para um nome que já existe ativo
+  // em outra categoria não passa mais (era o caminho dos gêmeos entre
+  // categorias).
   if (clean.name !== undefined || clean.category !== undefined || clean.active !== undefined) {
     const name = (clean.name as string) || current.name;
     const category = (clean.category as string) || current.category;
     const active = clean.active === undefined ? current.active : Boolean(clean.active);
     if (active) {
-      const dup = await db.product.findFirst({
-        where: { id: { not: id }, name: { equals: name, mode: "insensitive" }, category, active: true },
+      const outros = await db.product.findMany({
+        where: { id: { not: id }, active: true }, select: { id: true, name: true, category: true },
       });
+      const nomeNovo = norm(name);
+      const dup = outros.find((p) => norm(p.name) === nomeNovo);
       if (dup) {
         const reativando = clean.active === true && !current.active;
+        const onde = dup.category === category ? `nesta categoria (${category})` : `em "${dup.category}"`;
         return NextResponse.json(
           {
             error: reativando
-              ? `Não dá para reativar: já existe "${dup.name}" ativo nesta categoria (${category}). Dois ativos com o mesmo nome gerariam 2 linhas na grade — desative um dos dois antes.`
-              : `Já existe "${dup.name}" ativo nesta categoria (${category}) — nome repetido geraria 2 linhas na grade. (Nome de produto INATIVO não bloqueia — desative o outro se quiser usar este nome.)`,
+              ? `Não dá para reativar: já existe "${dup.name}" ativo ${onde}. Dois ativos com o mesmo nome gerariam 2 linhas na grade — desative um dos dois antes.`
+              : `Já existe "${dup.name}" ativo ${onde} — nome repetido geraria 2 linhas na grade. (Nome de produto INATIVO não bloqueia — desative o outro se quiser usar este nome.)`,
           },
           { status: 409 },
         );

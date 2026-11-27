@@ -263,7 +263,8 @@ export function AuditoriaView() {
                 <button
                   type="button"
                   onClick={() => alterna(l.id)}
-                  className="mt-0.5 inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                  // v0.63 — alvo de toque 36×36 (era 111×16 — seção 3 do relatório)
+                  className="mt-0.5 -mb-1 inline-flex min-h-9 items-center gap-0.5 rounded-md px-2 py-2 -mx-2 text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent/60 transition-colors"
                   aria-expanded={aberto}
                   title="Dados como estão gravados no sistema (para o suporte)"
                 >

@@ -400,7 +400,8 @@ function EscolasTab() {
                     });
                 }}
               />
-              <Button size="sm" variant="ghost" onClick={() => open(s)}><Pencil className="w-3.5 h-3.5" /></Button>
+              {/* v0.63 — alvo de toque 32×32 + nome acessível (era 16×16 sem nome) */}
+              <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => open(s)} title="Editar escola" aria-label="Editar escola"><Pencil className="w-3.5 h-3.5" /></Button>
               <Button size="sm" variant="ghost" onClick={() => setDelOf(s)} title={hasHistory ? "Tem histórico — inativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
             </div>
             );
@@ -525,9 +526,14 @@ function ProdutosTab() {
   const [delOf, setDelOf] = useState<Product | null>(null);
   // v0.16 — renomear categoria em lote (lápis do título da categoria)
   const [renameCat, setRenameCat] = useState<{ from: string; to: string } | null>(null);
+  // v0.63 — suspeitas de duplicata ENTRE ATIVOS (mesmo nome normalizado — a
+  // régua da sincronização — ou mesmo código de CD). A API calcula; aqui só
+  // marca a linha para o gestor resolver (desativar o antigo → renomear o
+  // importado — o fluxo do Iogurte da v0.23).
+  const [dupes, setDupes] = useState<Record<string, { name: string; category: string; como: string }[]>>({});
 
-  const load = () => api<{ products: Product[]; catOrder: string[] }>("/api/products")
-    .then((r) => { setProducts(r.products); setCatOrder(r.catOrder); })
+  const load = () => api<{ products: Product[]; catOrder: string[]; dupes?: Record<string, { name: string; category: string; como: string }[]> }>("/api/products")
+    .then((r) => { setProducts(r.products); setCatOrder(r.catOrder); setDupes(r.dupes ?? {}); })
     .catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
 
@@ -701,6 +707,17 @@ function ProdutosTab() {
                       {p.isStockable && <Badge variant="outline" className="ml-2 h-4 text-[10px]">CD</Badge>}
                       {p.origin === "AF" && <Leaf className="w-3 h-3 inline ml-1.5 text-emerald-600" />}
                       {!p.active && <Badge variant="outline" className="ml-2 h-4 text-[10px]">inativo</Badge>}
+                      {/* v0.63 — possível duplicata: outro ATIVO com o mesmo nome
+                          (em categoria nenhuma-importa) ou o mesmo código de CD */}
+                      {p.active && dupes[p.id]?.length > 0 && (
+                        <Badge
+                          variant="outline"
+                          className="ml-2 h-4 text-[10px] border-amber-500/60 text-amber-700 dark:text-amber-400 cursor-help"
+                          title={`Possível duplicata: ${dupes[p.id].map((d) => `"${d.name}" em "${d.category}" (${d.como})`).join("; ")}`}
+                        >
+                          duplicata?
+                        </Badge>
+                      )}
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
                       {p.unit} · ref. {fmtMoney(p.price || 0)}
@@ -717,7 +734,7 @@ function ProdutosTab() {
                       ? <Power className="w-3.5 h-3.5 text-muted-foreground" />
                       : <PowerOff className="w-3.5 h-3.5 text-amber-500" />}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => { setEdit(p); setIsNew(false); setForm(p); }}><Pencil className="w-3.5 h-3.5" /></Button>
+                  <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => { setEdit(p); setIsNew(false); setForm(p); }} title="Editar produto" aria-label="Editar produto"><Pencil className="w-3.5 h-3.5" /></Button>
                   <Button size="sm" variant="ghost" onClick={() => setDelOf(p)} title={hasHistory ? "Tem histórico — desativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
                 </div>
                 );
@@ -1061,8 +1078,8 @@ function FornecedoresTab() {
                 {s.isAF && <Badge className="h-5 bg-emerald-600 text-white text-[10px]"><Leaf className="w-3 h-3" /> AF</Badge>}
                 {!s.active && <Badge variant="outline" className="h-5 text-[10px]">inativo</Badge>}
                 <span className="ml-auto text-xs text-muted-foreground shrink-0">{s.licitations.filter((l) => l.active).length} itens</span>
-                <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => openEditSup(s)} title="Editar dados do fornecedor"><Pencil className="w-3.5 h-3.5" /></Button>
-                <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setDelSup(s)} title={s.usage.total > 0 ? "Tem histórico — inativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
+                <Button size="sm" variant="ghost" className="h-8 w-8 p-0 shrink-0" onClick={() => openEditSup(s)} title="Editar dados do fornecedor" aria-label="Editar dados do fornecedor"><Pencil className="w-3.5 h-3.5" /></Button>
+                <Button size="sm" variant="ghost" className="h-8 w-8 p-0 shrink-0" onClick={() => setDelSup(s)} title={s.usage.total > 0 ? "Tem histórico — inativar" : "Excluir"} aria-label={s.usage.total > 0 ? "Inativar fornecedor" : "Excluir fornecedor"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
               </div>
               {(s.cnpj || s.email || s.phone) && (
                 <div className="text-xs text-muted-foreground -mt-1 flex flex-wrap gap-x-3">

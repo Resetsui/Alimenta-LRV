@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.62
+# LRV Alimenta · v0.63
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,59 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.63 (produtos duplicados + seção 3 do relatório; sem passo de banco, ~1 min + deploy)
+
+Duas frentes: o bug dos **produtos duplicados** (gêmeos entre categorias — o catálogo
+tem itens puxados do contrato E itens de fora dele com o mesmo nome) e os 5 itens de
+UX/UI da **seção 3** do relatório que sobraram da série v0.58–v0.62.
+
+1. **Nada de produto ativo com nome repetido, em categoria NENHUMA.** As guardas do
+   cadastro (v0.17/v0.23) só olhavam a MESMA categoria — e o catálogo nasce da
+   sincronização com o contratos em uma categoria própria ("IMPORTADOS DO CONTRATOS"),
+   então o mesmo item podia existir ativo nas duas. Agora POST e PATCH recusam (409)
+   nome repetido entre ativos, comparando com a MESMA normalização da sincronização
+   (minúsculas/acentos/pontuação — `lib/slug.ts`). O fluxo recomendado continua o da
+   v0.23: desativar o antigo → renomear o importado para o nome bonito.
+2. **Selo "duplicata?" no cadastro.** A lista de produtos marca os ativos que têm
+   outro ativo com o mesmo nome (qualquer categoria) ou o mesmo código de CD — passe
+   o mouse no selo para ver com quem conflita. É o mapa para a limpeza (documento
+   `Investigacao-produtos-duplicados.md` no pacote).
+3. **Seletor de produto com busca** nas janelas do Estoque CD (movimentação e ajuste
+   manual): eram ~230 itens só de rolagem; agora digita e acha (`ProductCombobox`).
+4. **"Perda / baixa" de verdade.** O botão sempre registrava PERDA, mas o tipo BAIXA
+   já existia na API e no histórico. O diálogo agora escolhe o tipo (o título e o
+   registro seguem a escolha). E o rótulo "release (despacho)" virou "liberação
+   (despacho)".
+5. **Acessibilidade**: o X de fechar dos diálogos e da gaveta tem área de toque
+   36×36 (era 16×16) e nome acessível em português (lia "Close"); os lápis de editar
+   do cadastro e o "detalhes técnicos" da Auditoria também têm alvo maior e nome
+   acessível.
+6. **Aviso do calendário por papel**: o Estoquista (que não tem Cadastros) ouve
+   "o calendário do ano é gerado **pelo Adm**" em vez de uma tela que ele não tem.
+
+**Conferência rápida:** 1) Cadastros › Produtos — tentar criar um produto com nome
+igual a outro ativo de OUTRA categoria → 409 com a categoria onde ele está; 2) ver os
+selos "duplicata?" (passe o mouse); 3) Estoque CD › Perda / baixa — buscar o produto
+digitando, escolher "Baixa" e registrar — o histórico mostra "baixa"; 4) X de um
+diálogo com teclado/leitor de tela → "Fechar".
+
+**Arquivos:** `api/products/route.ts`, `api/sync-saldos/route.ts`, `lib/slug.ts` (novo),
+`components/product-combobox.tsx` (novo), `views/cadastros.tsx`, `views/estoque.tsx`,
+`stock-count-history.tsx`, `views/dashboard.tsx`, `views/auditoria.tsx`,
+`ui/dialog.tsx`, `ui/sheet.tsx`, `README.md`. **Passo de banco:** não.
+
+1. Faça upload do `Alimenta-LRV-v0.63-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.63-patch.zip
+   ```
+2. **Sem passo de banco** — não rode `db:push`, SQL nem seed.
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.63: guarda de produto duplicado em categoria nenhuma + selo no cadastro; seletor com busca; Perda/Baixa de verdade; acessibilidade dos botões (seção 3)" && git push origin main
+   ```
 
 ---
 

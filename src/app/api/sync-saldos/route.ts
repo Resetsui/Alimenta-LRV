@@ -137,10 +137,9 @@ const NO_STORE = { "Cache-Control": "no-store" };
 // normalização p/ comparação: minúsculas, sem acento, sem pontuação
 // (vírgula/hífen/parêntese/barra somem — o nome cru da licitação usa, o
 // catálogo bonito não), espaços colapsados
-const norm = (s: string) =>
-  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-    .replace(/[.,;:()[\]{}"'«»“”‘’\-–—/\\|·]+/g, " ")
-    .replace(/\s+/g, " ").trim();
+// v0.63 — norm() mora em lib/slug (compartilhada com as guardas de
+// duplicidade de produto: a noção de "mesmo nome" é UMA no sistema).
+import { norm } from "@/lib/slug";
 
 // categoria de chegada dos produtos que nascem da sincronização (v0.21):
 // categoria desconhecida vai para o FIM da grade sozinha (catRank 100000) —

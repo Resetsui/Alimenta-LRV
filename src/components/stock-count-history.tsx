@@ -22,6 +22,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ProductCombobox } from "@/components/product-combobox";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
@@ -422,14 +423,8 @@ export function ManualAdjustDialog({ open, onOpenChange, produtos, onAjustado }:
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Label>Produto</Label>
-            <Select value={productId} onValueChange={setProductId}>
-              <SelectTrigger className="h-10"><SelectValue placeholder="Escolher" /></SelectTrigger>
-              <SelectContent className="max-h-64">
-                {produtos.map((x) => (
-                  <SelectItem key={x.id} value={x.id}>{x.name} ({x.unit})</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {/* v0.63 — seletor com busca (era só rolagem) */}
+            <ProductCombobox value={productId} onChange={setProductId} products={produtos} />
           </div>
           {p && (
             <div className="grid grid-cols-3 divide-x border rounded-lg text-center text-xs">
