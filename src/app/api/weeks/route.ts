@@ -29,16 +29,18 @@ export async function GET(req: Request) {
   );
   weeks.sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
   return NextResponse.json({
-    // v0.44 — years: os anos que EXISTEM no banco (+ o próximo p/ "Preparar")
-    // — são os botões do calendário do Cadastros, que eram uma lista fixa
-    // hardcoded (chegava 2029 e os botões acabavam antes do sistema).
+    // v0.44 — years: os anos que EXISTEM no banco — são os botões do
+    // calendário do Cadastros, que eram uma lista fixa hardcoded (chegava
+    // 2029 e os botões acabavam antes do sistema).
+    // v0.61 (D6) — SÓ anos reais: antes o GET acrescentava "ano corrente + 1"
+    // na mesma lista (o fantasma do botão "Preparar") e o cliente não
+    // conseguia saber se o ano seguinte já existia — oferecia um ano já
+    // preparado. O alvo do "Preparar" agora é derivado no cliente desta lista
+    // (cadastros.tsx).
     years: await db.year.findMany({
       select: { value: true },
       orderBy: { value: "asc" },
-    }).then((ys) => {
-      const next = new Date().getUTCFullYear() + 1;
-      return [...new Set([...ys.map((y) => y.value), next])].sort((a, b) => a - b);
-    }),
+    }).then((ys) => ys.map((y) => y.value)),
     weeks: weeks.map((w) => ({
       id: w.id, label: `Semana ${fmtBR(w.startDate)}`, status: w.status,
       startDate: w.startDate, endDate: w.endDate, semester: w.semester,

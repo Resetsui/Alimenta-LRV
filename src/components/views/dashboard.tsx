@@ -415,6 +415,21 @@ function PipelineStep({ s }: { s: PStep }) {
 // compacto ao lado do preview da semana. O layoutId é o truque da animação:
 // quando um modo desmonta e o outro monta no mesmo commit, o framer-motion
 // "entrega" o elemento e ele desliza/encolhe de um lugar para o outro.
+// v0.61 (D14) — tela estreita (<640px, o corte sm: do Tailwind). O calendário
+// completo do Iniciar (rótulo de 112px + 7 colunas) pede ~399px e a coluna de
+// domingo saía fora do cartão nos 356px úteis de um celular de 390px.
+function useNarrow() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const atualiza = () => setNarrow(mq.matches);
+    atualiza();
+    mq.addEventListener("change", atualiza);
+    return () => mq.removeEventListener("change", atualiza);
+  }, []);
+  return narrow;
+}
+
 function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }: {
   rows: { monday: Date; week: LiveWeek | null }[];
   month: Date;
@@ -426,11 +441,17 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
 }) {
   const today = new Date();
   const todayIso = iso(today);
+  // v0.61 (D14) — estreita OU compacto explícito: a variante compacta (rótulo
+  // 92px, células baixas — a mesma das miniaturas) é o que cabe no celular.
+  // O hook é chamado sempre (regra dos hooks); o compacto das miniaturas
+  // continua valendo onde já valia.
+  const estreita = useNarrow();
+  const apertado = compact || estreita;
   // v0.32 — display:grid EXPLÍCITO junto do template de colunas: na v0.31 a
   // variável carregava só "grid-cols-[...]" e as linhas perdiam o display
   // grid — as 7 células empilhavam na vertical (bug do calendário esticado).
   // No modo compacto é a MESMA grade em miniatura: 7 colunas, células baixas.
-  const grid = compact
+  const grid = apertado
     ? "grid grid-cols-[92px_repeat(7,1fr)]"
     : "grid grid-cols-[112px_repeat(7,1fr)]";
   return (
@@ -439,11 +460,11 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
       transition={{ layout: { type: "spring", stiffness: 260, damping: 30 } }}
       className="min-w-0"
     >
-      <Card className={cn("overflow-hidden", !compact && "shadow-soft")}>
-        <CardHeader className={cn("pb-2", compact && "px-3 pt-3 pb-1")}>
+      <Card className={cn("overflow-hidden", !apertado && "shadow-soft")}>
+        <CardHeader className={cn("pb-2", apertado && "px-3 pt-3 pb-1")}>
           <div className="flex items-center gap-2">
-            <CalendarDays className={cn("text-primary", compact ? "w-4 h-4" : "w-5 h-5")} />
-            <CardTitle className={compact ? "text-sm" : "text-base"}>
+            <CalendarDays className={cn("text-primary", apertado ? "w-4 h-4" : "w-5 h-5")} />
+            <CardTitle className={apertado ? "text-sm" : "text-base"}>
               {MESES[month.getMonth()]} {month.getFullYear()}
             </CardTitle>
             <div className="ml-auto flex items-center gap-1">
@@ -461,16 +482,16 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={`${month.getFullYear()}-${month.getMonth()}`}
-              initial={{ opacity: 0, x: compact ? -10 : 14 }}
+              initial={{ opacity: 0, x: apertado ? -10 : 14 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: compact ? 10 : -14 }}
+              exit={{ opacity: 0, x: apertado ? 10 : -14 }}
               transition={{ duration: 0.18 }}
             >
               {/* cabeçalho dos dias — na miniatura, fonte menor e padding justo
                   para seg/ter/qua… não quebrarem linha (bug da v0.32) */}
-              <div className={cn(grid, "font-semibold uppercase text-muted-foreground border-b bg-muted/40", compact ? "text-[9px]" : "text-[11px] tracking-wide")}>
-                <div className={cn("border-r", compact ? "px-1 py-1 leading-none" : "px-2 py-1.5")}>semana</div>
-                {DIAS.map((d) => <div key={d} className={cn("border-l text-center whitespace-nowrap", compact ? "px-0.5 py-1 leading-none" : "px-2 py-1.5")}>{d}</div>)}
+              <div className={cn(grid, "font-semibold uppercase text-muted-foreground border-b bg-muted/40", apertado ? "text-[9px]" : "text-[11px] tracking-wide")}>
+                <div className={cn("border-r", apertado ? "px-1 py-1 leading-none" : "px-2 py-1.5")}>semana</div>
+                {DIAS.map((d) => <div key={d} className={cn("border-l text-center whitespace-nowrap", apertado ? "px-0.5 py-1 leading-none" : "px-2 py-1.5")}>{d}</div>)}
               </div>
 
               {rows.map(({ monday, week }) => {
@@ -509,11 +530,11 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
                     )}
                   >
                     {/* chip da semana — rótulo REAL (igual ao seletor do topo) */}
-                    <div className={cn("flex items-center gap-1.5 border-r min-w-0", compact ? "px-1.5 py-1.5" : "px-2 py-2")}>
+                    <div className={cn("flex items-center gap-1.5 border-r min-w-0", apertado ? "px-1.5 py-1.5" : "px-2 py-2")}>
                       <span className={cn("w-2 h-2 rounded-full shrink-0", ws?.dot ?? "bg-muted-foreground/30")} />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1">
-                          <span className={cn("font-bold leading-none", compact ? "text-xs" : "text-sm")}>
+                          <span className={cn("font-bold leading-none", apertado ? "text-xs" : "text-sm")}>
                             {week ? fmtBR(week.startDate) : fmtBR(monday)}
                           </span>
                           {shifted && (
@@ -525,7 +546,7 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
                             </span>
                           )}
                         </div>
-                        <div className={cn("text-muted-foreground truncate", compact ? "text-[9px]" : "text-[10px]")}>
+                        <div className={cn("text-muted-foreground truncate", apertado ? "text-[9px]" : "text-[10px]")}>
                           {week ? weekTxt(week) : "sem registro"}
                         </div>
                       </div>
@@ -540,7 +561,7 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
                           key={i}
                           className={cn(
                             "border-l",
-                            compact ? "px-1 py-1 min-h-10 text-[11px]" : "px-1.5 py-1.5 min-h-[3.75rem] text-xs",
+                            apertado ? "px-1 py-1 min-h-10 text-[11px]" : "px-1.5 py-1.5 min-h-[3.75rem] text-xs",
                             weekend && "bg-muted/20",
                             week && !weekend && ws?.dot === "bg-amber-500" && "bg-amber-500/[0.04]",
                             week && !weekend && ws?.dot === "bg-sky-500" && "bg-sky-500/[0.07]",
@@ -550,7 +571,7 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
                         >
                           <span className={cn(
                             "inline-grid place-items-center rounded-full tabular-nums",
-                            compact ? "w-5 h-5 text-[10px]" : "w-7 h-7 text-[13px]",
+                            apertado ? "w-5 h-5 text-[10px]" : "w-7 h-7 text-[13px]",
                             isToday && "bg-primary text-primary-foreground font-bold",
                             isStart && "ring-1 ring-amber-500/70 font-bold text-amber-700 dark:text-amber-400"
                           )}>
@@ -565,7 +586,7 @@ function CalendarCard({ rows, month, onNav, onToday, onOpen, focusId, compact }:
             </motion.div>
           </AnimatePresence>
           {/* legenda — só no modo expandido (no rail o espaço é curto) */}
-          {!compact && (
+          {!apertado && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-[11px] text-muted-foreground border-t bg-muted/30">
               <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-500" /> em lançamento</span>
               <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-sky-500" /> fechada · em distribuição</span>
@@ -1122,24 +1143,43 @@ export function DashboardView() {
                 {data.pendencias.length === 0 && (
                   <p className="text-sm text-muted-foreground">Nada pendente. Tudo no lugar. 🌿</p>
                 )}
-                {data.pendencias.map((p) => (
-                  <button
-                    key={`${p.kind}|${p.weekId ?? ""}|${p.label}`}
-                    onClick={() => {
-                      const wk = data.weeks.find((x) => x.id === p.weekId);
-                      if (wk) goWeek(wk, p.kind === "lancamento" || p.kind === "conferencia" ? "lancamento" : p.kind === "distribuir" ? "distribuicao" : "impressos");
-                    }}
-                    className="w-full flex items-center gap-3 text-left rounded-lg border px-3 py-2.5 hover:bg-accent/50 transition-colors text-sm"
-                  >
-                    {p.kind === "lancamento" && <PencilLine className="w-4 h-4 text-amber-600 shrink-0" />}
-                    {/* v0.46 — pendência de conferência: a que TRAVA o fechamento */}
-                    {p.kind === "conferencia" && <ShieldCheck className="w-4 h-4 text-destructive shrink-0" />}
-                    {p.kind === "distribuir" && <Split className="w-4 h-4 text-primary shrink-0" />}
-                    {p.kind === "despacho" && <Truck className="w-4 h-4 text-emerald-600 shrink-0" />}
-                    <span className="flex-1">{p.label}</span>
-                    <ArrowRight className="w-4 h-4 text-muted-foreground" />
-                  </button>
-                ))}
+                {data.pendencias.map((p) => {
+                  // v0.61 (D13) — distribuição é de gestor (mesma regra do
+                  // cartão do topo): para o Estoquista a pendência "aguardando
+                  // distribuição" vira aviso estático — antes o clique abria a
+                  // Distribuição restrita e parava num beco sem saída.
+                  const soAviso = p.kind === "distribuir" && !isGestor(me);
+                  const corpo = (
+                    <>
+                      {p.kind === "lancamento" && <PencilLine className="w-4 h-4 text-amber-600 shrink-0" />}
+                      {/* v0.46 — pendência de conferência: a que TRAVA o fechamento */}
+                      {p.kind === "conferencia" && <ShieldCheck className="w-4 h-4 text-destructive shrink-0" />}
+                      {p.kind === "distribuir" && <Split className="w-4 h-4 text-primary shrink-0" />}
+                      {p.kind === "despacho" && <Truck className="w-4 h-4 text-emerald-600 shrink-0" />}
+                      <span className="flex-1">{p.label}</span>
+                      {!soAviso && <ArrowRight className="w-4 h-4 text-muted-foreground" />}
+                    </>
+                  );
+                  return soAviso ? (
+                    <div
+                      key={`${p.kind}|${p.weekId ?? ""}|${p.label}`}
+                      className="w-full flex items-center gap-3 text-left rounded-lg border px-3 py-2.5 text-sm"
+                    >
+                      {corpo}
+                    </div>
+                  ) : (
+                    <button
+                      key={`${p.kind}|${p.weekId ?? ""}|${p.label}`}
+                      onClick={() => {
+                        const wk = data.weeks.find((x) => x.id === p.weekId);
+                        if (wk) goWeek(wk, p.kind === "lancamento" || p.kind === "conferencia" ? "lancamento" : p.kind === "distribuir" ? "distribuicao" : "impressos");
+                      }}
+                      className="w-full flex items-center gap-3 text-left rounded-lg border px-3 py-2.5 hover:bg-accent/50 transition-colors text-sm"
+                    >
+                      {corpo}
+                    </button>
+                  );
+                })}
               </CardContent>
             </Card>
 

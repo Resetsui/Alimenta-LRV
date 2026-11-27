@@ -129,9 +129,15 @@ export async function api<T = unknown>(url: string, init?: RequestInit): Promise
     // v0.17 — status e corpo vêm grudados no erro: telas que precisam reagir
     // a um caso específico (ex.: INVENTARIO_DUP → abrir a confirmação "lançar
     // mesmo assim?") leem err.status / err.data sem enxugar mensagem
-    const err = new Error(data?.error ?? `Erro ${res.status}`) as Error & { status?: number; data?: unknown };
+    // v0.61 (D15) — sem mensagem no corpo, "Erro 500" não diz nada ao usuário:
+    // o aviso padrão explica que nada foi gravado e o que fazer; o código HTTP
+    // fica no console (e no err.status) para o suporte.
+    const err = new Error(
+      data?.error ?? "Não foi possível concluir — nada foi alterado. Tente de novo; se persistir, avise o Adm.",
+    ) as Error & { status?: number; data?: unknown };
     err.status = res.status;
     err.data = data;
+    if (typeof console !== "undefined") console.warn(`[${res.status}] ${res.url}`, data);
     throw err;
   }
   return data as T;

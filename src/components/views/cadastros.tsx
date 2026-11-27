@@ -860,7 +860,9 @@ function ProdutosTab() {
 // ─── FORNECEDORES ────────────────────────────────────────────────────────────
 function FornecedoresTab() {
   const [suppliers, setSuppliers] = useState<Supplier[] | null>(null);
-  const [editLicit, setEditLicit] = useState<(Supplier["licitations"][number] & { supplier: string }) | null>(null);
+  const [editLicit, setEditLicit] = useState<(Supplier["licitations"][number] & { supplier: string; supplierId: string }) | null>(null);
+  // v0.61 (D16) — diff pendente de confirmação no AlertDialog de zerar saldo
+  const [zerarPendente, setZerarPendente] = useState<Record<string, unknown> | null>(null);
   const [form, setForm] = useState<Record<string, unknown>>({});
   const [newOpen, setNewOpen] = useState(false);
   const [newSup, setNewSup] = useState({ name: "", isAF: false, contractNumber: "" });
@@ -980,20 +982,40 @@ function FornecedoresTab() {
     // checagem "=== 0" não disparava e o servidor convertia null → 0 no
     // mesmo PATCH — saldo zerado sem a pergunta.
     if ((changed.balance === 0 || changed.balance === null) && (editLicit.balance ?? 0) > 0) {
-      const ok = window.confirm(
-        `Zerar o saldo de "${editLicit.product}"? Ele sai da distribuição desta semana em diante até o saldo ser reposto.`,
-      );
-      if (!ok) return;
+      // v0.61 (D16) — a pergunta saiu do window.confirm (o nativo não acompanha
+      // o tema escuro e o "não exibir mais diálogos" do navegador fazia esta
+      // função devolver false PARA SEMPRE — o zerar parava naquele navegador)
+      // e foi para o AlertDialog padrão: o diff fica guardado e o diálogo decide.
+      setZerarPendente(changed);
+      return;
     }
+    await gravarLicit(changed);
+  };
+
+  // v0.61 (D16) — gravação separada da validação: o mesmo diff é gravado pelo
+  // "Salvar" direto ou pelo confirmar do AlertDialog de zerar saldo.
+  // v0.61 — CORREÇÃO de regressão da v0.54 (topada ao testar o D16): o PATCH
+  // confere a existência do FORNECEDOR pelo b.id, mas o corpo mandava o id do
+  // ITEM LICITADO nos dois campos — "Fornecedor não encontrado" em todo
+  // salvar. Cada id volta ao seu lugar (fornecedor no topo, item no licit.id).
+  const gravarLicit = async (changed: Record<string, unknown>) => {
+    if (!editLicit) return;
     try {
       await api("/api/suppliers", {
         method: "PATCH",
-        body: JSON.stringify({ id: editLicit.id, licit: { id: editLicit.id, ...changed } }),
+        body: JSON.stringify({ id: editLicit.supplierId, licit: { id: editLicit.id, ...changed } }),
       });
       toast.success("Item licitado atualizado");
       setEditLicit(null);
       load();
     } catch (e) { toast.error((e as Error).message); }
+  };
+
+  // v0.61 (D16) — confirmado no AlertDialog: fecha a confirmação e grava
+  const confirmarZerar = async () => {
+    if (!zerarPendente) return;
+    setZerarPendente(null);
+    await gravarLicit(zerarPendente);
   };
   const create = async () => {
     if (!newSup.name) return;
@@ -1068,7 +1090,7 @@ function FornecedoresTab() {
                 {s.licitations.map((l) => (
                   <button
                     key={l.id}
-                    onClick={() => { setEditLicit({ ...l, supplier: s.name }); setForm({ balance: l.balance, capacity: l.capacity, price: l.price, price2: l.price2, licitName: l.licitName, active: l.active }); }}
+                    onClick={() => { setEditLicit({ ...l, supplier: s.name, supplierId: s.id }); setForm({ balance: l.balance, capacity: l.capacity, price: l.price, price2: l.price2, licitName: l.licitName, active: l.active }); }}
                     className={cn("w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent/50", !l.active && "opacity-50")}
                   >
                     <span className="flex-1 truncate text-xs font-medium">{l.product}</span>
@@ -1285,6 +1307,29 @@ function FornecedoresTab() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* v0.61 (D16) — confirmação de zerar saldo no padrão do sistema (antes:
+          window.confirm nativo, o único do sistema). O "Cancelar" volta para o
+          diálogo do item sem gravar; confirmar grava o diff guardado. */}
+      <AlertDialog open={!!zerarPendente} onOpenChange={(o) => !o && setZerarPendente(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Zerar o saldo de "{editLicit?.product}"?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Ele sai da distribuição desta semana em diante até o saldo ser reposto.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={(e) => { e.preventDefault(); confirmarZerar(); }}
+            >
+              Zerar saldo
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Dialog open={newOpen} onOpenChange={setNewOpen}>
         <DialogContent className="sm:max-w-[min(24rem,calc(100%-2rem))]">
@@ -1679,13 +1724,30 @@ function CalendarioTab() {
     } catch (e) { toast.error((e as Error).message); }
   };
 
+  // v0.61 (D6) — o alvo deixou de ser "selecionado + 1": é o 1º ano a partir
+  // do selecionado que ainda NÃO existe (o selecionado conta — em janeiro,
+  // com o ano novo ainda não preparado, o botão oferece o próprio ano
+  // corrente). Sem alvo (selecionado e o seguinte já existem) o botão some.
+  const existe = (y: number) => (years.length > 0 ? years : [year]).includes(y);
+  const alvoPreparar = !existe(year) ? year : !existe(year + 1) ? year + 1 : null;
+
   const prepare = async () => {
+    if (alvoPreparar === null) return;
     try {
-      const r = await api<{ semanas: number }>("/api/weeks", { method: "POST", body: JSON.stringify({ action: "prepareYear", value: year + 1 }) });
-      toast.success(`Ano ${year + 1} preparado — ${r.semanas} semanas (fev–dez)`);
+      const r = await api<{ semanas: number }>("/api/weeks", { method: "POST", body: JSON.stringify({ action: "prepareYear", value: alvoPreparar }) });
+      toast.success(`Ano ${alvoPreparar} preparado — ${r.semanas} semanas (fev–dez)`);
       setPrepareYear(false);
-      setYear(year + 1);
-    } catch (e) { toast.error((e as Error).message); }
+      setYear(alvoPreparar);
+    } catch (e) {
+      // v0.61 (D6) — 409 = o alvo já existe (preparado por outro, ou no meio
+      // do caminho): a janela fecha e a lista recarrega para o botão
+      // recalcular — antes ela ficava aberta para sempre.
+      if ((e as Error & { status?: number }).status === 409) {
+        setPrepareYear(false);
+        load(year);
+      }
+      toast.error((e as Error).message);
+    }
   };
 
   if (!weeks) return <Loading />;
@@ -1700,9 +1762,11 @@ function CalendarioTab() {
         {(years.length > 0 ? years : [year]).map((y) => (
           <Button key={y} size="sm" variant={y === year ? "default" : "outline"} onClick={() => setYear(y)}>{y}</Button>
         ))}
-        <Button size="sm" variant="outline" onClick={() => setPrepareYear(true)}>
-          <CalendarPlus className="w-3.5 h-3.5" /> Preparar {year + 1}
-        </Button>
+        {alvoPreparar !== null && (
+          <Button size="sm" variant="outline" onClick={() => setPrepareYear(true)}>
+            <CalendarPlus className="w-3.5 h-3.5" /> Preparar {alvoPreparar}
+          </Button>
+        )}
         <span className="text-xs text-muted-foreground">
           arraste as datas por feriado/recesso — o rótulo “Semana 27/10” acompanha a data de início
         </span>
@@ -1801,20 +1865,22 @@ function CalendarioTab() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={prepareYear} onOpenChange={setPrepareYear}>
-        <DialogContent className="sm:max-w-[min(24rem,calc(100%-2rem))]">
-          <DialogHeader>
-            <DialogTitle>Preparar ano {year + 1}?</DialogTitle>
-            <DialogDescription>
-              Gera o calendário completo (fev–dez) com o pipeline padrão. Execute em janeiro, fora de pico — nada roda sozinho no 1º de janeiro.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPrepareYear(false)}>Cancelar</Button>
-            <Button onClick={prepare}><CalendarPlus className="w-4 h-4" /> Preparar</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {alvoPreparar !== null && (
+        <Dialog open={prepareYear} onOpenChange={setPrepareYear}>
+          <DialogContent className="sm:max-w-[min(24rem,calc(100%-2rem))]">
+            <DialogHeader>
+              <DialogTitle>Preparar ano {alvoPreparar}?</DialogTitle>
+              <DialogDescription>
+                Gera o calendário completo (fev–dez) com o pipeline padrão. Execute em janeiro, fora de pico — nada roda sozinho no 1º de janeiro.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setPrepareYear(false)}>Cancelar</Button>
+              <Button onClick={prepare}><CalendarPlus className="w-4 h-4" /> Preparar</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.60
+# LRV Alimenta · v0.61
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,60 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.61 (telas: navegação e mensagens — achados D6, D13, D14, D15, D16 da auditoria; sem passo de banco, ~1 min + deploy)
+
+Quarto lote da auditoria da base v0.56 (relatório `Auditoria-v056-relatorio.md`): cinco correções de
+comportamento e uma **regressão antiga que os testes desta versão toparam no caminho** (v. "Correção
+de regressão" abaixo). O schema do banco NÃO muda — não rode `db:push`, SQL nem seed. O patch leva
+**4 arquivos** (`cadastros.tsx`, `dashboard.tsx`, `app-store.ts` e `api/weeks/route.ts` — a API entra
+porque a lista de anos do calendário precisava voltar a ter só anos reais, v. D6).
+
+1. **"Preparar ano" esperto (D6).** O botão da aba Calendário passou a oferecer o 1º ano a partir do
+   selecionado que ainda não existe (o selecionado conta: em janeiro, com o ano novo ainda não
+   preparado, ele oferece o próprio ano corrente — antes oferecia o seguinte). Quando o ano seguinte
+   já está preparado, o botão some (era o bug: oferecia "Preparar 2027" com 2027 existente e, ao
+   confirmar, a janela ficava aberta no erro 409). Agora a janela fecha no 409 e a lista recalcula.
+   Para isso, o GET de semanas passou a devolver SÓ anos reais (antes misturava "ano corrente + 1"
+   fantasma na mesma lista — o cliente não conseguia saber se o ano seguinte existia).
+2. **Pendência "aguardando distribuição" para Estoquista (D13).** Vira aviso estático (sem clique,
+   sem seta): a distribuição é do Adm/Nutrição — mesma distinção por papel que o cartão do topo já
+   fazia. Antes o clique abria a Distribuição restrita e parava num beco sem saída. Para Adm e
+   Nutrição continua botão clicável normal.
+3. **Calendário do Iniciar no celular (D14).** Abaixo de 640px o cartão usa a variante compacta
+   (rótulo de semana em 92px, células e números menores): a semana inteira — domingo a sábado — cabe
+   nos 358px úteis de uma tela de 390px. Antes a coluna de domingo ficava fora do cartão. No desktop
+   nada muda.
+4. **Mensagem de erro em português (D15).** Falha de servidor sem mensagem no corpo deixa de mostrar
+   "Erro 500" e passa a dizer: "Não foi possível concluir — nada foi alterado. Tente de novo; se
+   persistir, avise o Adm." O código HTTP segue registrado no console (e no objeto do erro) para o
+   suporte.
+5. **Zerar saldo licitado no padrão do sistema (D16).** O único `window.confirm` nativo do sistema
+   (Fornecedores › item licitado) virou `AlertDialog` — o confirm nativo não acompanhava o tema
+   escuro e o "não exibir mais diálogos" do navegador fazia o zerar parar de funcionar naquele
+   navegador para sempre. Cancelar volta ao diálogo do item sem gravar; confirmar grava.
+
+**Correção de regressão (achada testando o item 5):** desde a v0.54, o "Salvar" do item licitado
+falhava SEMPRE com "Fornecedor não encontrado" — o PATCH passou a conferir a existência do
+fornecedor pelo `id` do corpo, mas a tela mandava o id do ITEM LICITADO nesse campo. Cada id voltou
+ao seu lugar (fornecedor no topo do corpo, item dentro de `licit.id`) e o salvar voltou a gravar.
+
+**Conferência rápida:** 1) Cadastros › Calendário: com o ano seguinte já preparado, não há botão
+"Preparar"; selecionando um ano anterior, ele aparece e prepara; 2) como Estoquista, a pendência
+"aguardando distribuição" no Iniciar não clica; 3) no celular, o calendário do Iniciar mostra a
+semana inteira; 4) zerar um saldo licitado pergunta na janela padrão do sistema e SALVA.
+
+1. Faça upload do `Alimenta-LRV-v0.61-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.61-patch.zip
+   ```
+2. **Sem passo de banco** — não rode `db:push`, SQL nem seed.
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.61: Preparar ano esperto (D6), pendência de distribuição por papel (D13), calendário compacto no celular (D14), erro em português (D15), zerar saldo no AlertDialog (D16) + regressão do salvar item licitado (v0.54)" && git push origin main
+   ```
 
 ---
 
