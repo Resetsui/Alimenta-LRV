@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.57
+# LRV Alimenta · v0.58
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,56 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.58 (contagem e estoque: fluxo completo e API mais rígida — achados D3–D9 da auditoria; sem passo de banco, ~1 min + deploy)
+
+Quarto lote da auditoria da base v0.56 (relatório `Auditoria-v056-relatorio.md`): fecha os
+achados **D3, D4, D5, D7, D8 e D9**. Nada muda fora do Estoque CD; o schema do banco NÃO
+muda — não rode `db:push`, SQL nem seed.
+
+**O que mudou:**
+
+- **Contagens em paralelo não nascem mais (D3):** duas ou mais chamadas de "Iniciar contagem"
+  no mesmo instante se serializam no servidor — quem chega depois recebe a contagem já aberta
+  (a tela avisa que ela "foi retomada"). Antes, podiam nascer 2 ou 3 contagens em paralelo,
+  invisíveis para a tela para sempre.
+- **Excluir produto que já foi contado volta a dar aviso claro (D4):** o histórico de contagem
+  física agora conta como histórico — a exclusão responde "Produto com histórico — desative em
+  vez de excluir" em vez de "Erro 500" (regressão introduzida pela v0.56).
+- **Cancelar e Reabrir contagem ganharam botão (D5):** "Cancelar contagem" (pede motivo; vai
+  para a auditoria) na faixa "em andamento" e dentro da janela de contagem; "Reabrir contagem"
+  no detalhe de uma contagem concluída que ainda não teve o estoque corrigido. As duas ações
+  já existiam na API — faltava a tela.
+- **Valores inválidos são rejeitados, nunca viram zero (D7):** a API da contagem e o ajuste
+  manual passam a aceitar só números de verdade (0 ou mais). Antes, certos corpos estranhos
+  eram aceitos por conversão silenciosa (`true` virava 1, texto só de espaços virava 0 e um
+  valor nulo no ajuste manual ZERAVA o estoque físico). A tela nunca envia isso — a mudança
+  protege contra corpos malformados, que agora respondem 400/422 em vez de "Erro 500".
+- **A observação não se perde mais ao "Salvar e continuar depois" (D8):** a observação da
+  contagem viaja junto em todo salvamento, não só na conclusão.
+- **Faixa "disponível negativo" ficou sincera (D9):** item com disponível exatamente 0 (sem
+  estoque e sem reserva) saiu da faixa — não há nada a cobrir; a lista passa a mostrar só os
+  de fato negativos.
+
+**Conferência rápida (Estoque CD):** 1) "Contagem física" → digite um valor e uma observação →
+"Salvar e continuar depois" → "Continuar contagem": valor e observação continuam lá; 2) na
+faixa azul, "Cancelar contagem" com motivo → a contagem vira "cancelada" no histórico;
+3) conclua uma contagem com diferença → "Conferir e corrigir" → "Reabrir contagem" volta ela
+para "em andamento"; 4) tente excluir um produto que já foi contado → aviso claro
+(não "Erro 500").
+
+1. Faça upload do `Alimenta-LRV-v0.58-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.58-patch.zip
+   ```
+2. **Sem passo de banco** — o schema não mudou (não rode `db:push`, SQL nem seed).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.58: contagem completa (cancelar/reabrir/observação) + API mais rígida (D3–D9)" && git push origin main
+   ```
+4. Conferência: rode os 4 passos do bloco acima na tela.
 
 ---
 

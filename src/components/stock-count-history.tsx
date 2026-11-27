@@ -175,6 +175,27 @@ export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMo
     disponivelDepois: Math.round((it.fisicoAgora + it.diferenca - it.comprometidoAgora) * 100) / 100,
   }));
 
+  // D5 (v0.58): reabrir contagem concluída — só enquanto NENHUM item tiver
+  // tido o estoque corrigido por ela (o servidor também barra)
+  const podeReabrir = canMove && detail?.status === "CONCLUIDA"
+    && (detail.items?.length ?? 0) > 0
+    && (detail.items ?? []).every((it) => it.ajustadoPara === null);
+
+  const reabrir = async () => {
+    if (!count) return;
+    setBusy(true);
+    try {
+      const r = await api<{ count: ContagemView }>("/api/stock/contagem", {
+        method: "POST", body: JSON.stringify({ acao: "reopen", id: count.id }),
+      });
+      toast.success(`Contagem nº ${r.count.number} reaberta — voltou para “em andamento”.`);
+      onOpenChange(false);
+      onCorrigido();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally { setBusy(false); }
+  };
+
   return (
     <Dialog open={count !== null} onOpenChange={(o) => !o && onOpenChange(false)}>
       {/* v0.57 — largura com o prefixo sm: (sem ele valia o sm:max-w-lg do padrão:
@@ -266,6 +287,11 @@ export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMo
               <p className="text-[11px] text-muted-foreground flex-1 min-w-48">
                 A correção aplica a <b>diferença</b> (contado − sistema) sobre o saldo atual e nunca mexe no comprometido.
               </p>
+              {podeReabrir && (
+                <Button size="sm" variant="outline" onClick={() => void reabrir()} disabled={busy}>
+                  Reabrir contagem
+                </Button>
+              )}
               {canMove && detail.status === "CONCLUIDA" && pendentes.length > 0 && (
                 <Button size="sm" onClick={() => { setAvisos(null); setAlvo("tudo"); }}>
                   Corrigir todas as diferenças ({pendentes.length})

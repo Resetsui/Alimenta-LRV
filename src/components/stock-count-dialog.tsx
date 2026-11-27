@@ -54,7 +54,7 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
   onOpenChange: (o: boolean) => void;
   countId: string | null;
   produtos: StockRowLite[];
-  // chamado quando a contagem é concluída (a tela recarrega histórico e saldo)
+  // chamado quando a contagem é concluída ou cancelada (a tela recarrega histórico e saldo)
   onSaved: (v: ContagemView) => void;
 }) {
   const [detail, setDetail] = useState<ContagemView | null>(null);
@@ -70,6 +70,12 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
   const fila = useRef<Promise<unknown>>(Promise.resolve());
   const inputs = useRef(new Map<string, HTMLInputElement>());
   const idRef = useRef<string | null>(null);
+  // D8 (v0.58): a observação viaja junto em cada salvamento (o flush roda fora
+  // do ciclo do estado — por isso o espelho em ref)
+  const obsRef = useRef("");
+  // D5 (v0.58): cancelar a contagem daqui de dentro (motivo obrigatório)
+  const [cancelando, setCancelando] = useState(false);
+  const [motivoCancel, setMotivoCancel] = useState("");
 
   const digitar = (id: string, v: string) => {
     draftsRef.current = { ...draftsRef.current, [id]: v };
@@ -91,7 +97,7 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
       setSituacao("salvando");
       try {
         const r = await api<{ count: ContagemView }>("/api/stock/contagem", {
-          method: "POST", body: JSON.stringify({ acao: "save", id, itens }),
+          method: "POST", body: JSON.stringify({ acao: "save", id, itens, observacao: obsRef.current }),
         });
         setDetail(r.count);
         return true;
@@ -138,7 +144,8 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
         for (const it of r.count.items ?? []) d[it.productId] = fmtQty(it.contado);
         draftsRef.current = d;
         setDrafts(d);
-        setObs(r.count.note ?? "");
+        obsRef.current = r.count.note ?? "";
+        setObs(obsRef.current);
         setDetail(r.count);
         setSituacao("pronto");
       })
@@ -172,6 +179,28 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
+      setSituacao("pronto");
+    }
+  };
+
+  // D5 (v0.58): cancelar a contagem aberta por engano — motivo obrigatório
+  // (vai para a trilha). Antes de cancelar, deixa terminar qualquer salvamento
+  // em curso, para não cruzar com a fila.
+  const cancelar = async () => {
+    const id = idRef.current;
+    if (!id || !detail) return;
+    setSituacao("fechando");
+    await fila.current.catch(() => undefined);
+    try {
+      await api("/api/stock/contagem", {
+        method: "POST", body: JSON.stringify({ acao: "cancel", id, motivo: motivoCancel.trim() }),
+      });
+      toast.success(`Contagem nº ${detail.number} cancelada.`);
+      dirty.current = new Set();
+      setCancelando(false);
+      onSaved(detail);
+    } catch (e) {
+      toast.error((e as Error).message);
       setSituacao("pronto");
     }
   };
@@ -338,13 +367,19 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
             Enter ou ↓ vai para o item de baixo · ↑ para o de cima · deixe em branco o que não foi contado.
           </p>
           <Textarea
-            rows={2} value={obs} onChange={(e) => setObs(e.target.value)}
+            rows={2} value={obs} onChange={(e) => { obsRef.current = e.target.value; setObs(e.target.value); }}
             placeholder="Observação da contagem (opcional) — ex.: contagem de fechamento de mês"
             className="text-sm"
           />
         </div>
 
         <DialogFooter>
+          <Button
+            variant="outline" className="border-destructive/50 text-destructive hover:bg-destructive/10"
+            onClick={() => { setMotivoCancel(""); setCancelando(true); }} disabled={situacao !== "pronto"}
+          >
+            Cancelar contagem
+          </Button>
           <Button variant="outline" onClick={() => void fechar()} disabled={situacao === "carregando"}>
             Salvar e continuar depois
           </Button>
@@ -354,6 +389,30 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
           </Button>
         </DialogFooter>
       </DialogContent>
+
+      {/* D5 (v0.58): cancelamento com motivo — o mesmo da faixa "em andamento" */}
+      <Dialog open={cancelando} onOpenChange={(o) => { if (!o && situacao !== "fechando") setCancelando(false); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cancelar a contagem nº {detail?.number ?? "…"}?</DialogTitle>
+            <DialogDescription>
+              Ela fica marcada como <b>cancelada</b> no histórico e os valores digitados nela são descartados. A contagem nunca altera o saldo.
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea
+            rows={2} value={motivoCancel} onChange={(e) => setMotivoCancel(e.target.value)}
+            placeholder="Motivo do cancelamento (obrigatório — vai para a auditoria)"
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCancelando(false)} disabled={situacao === "fechando"}>
+              Manter contagem
+            </Button>
+            <Button variant="destructive" onClick={() => void cancelar()} disabled={motivoCancel.trim().length < 3 || situacao === "fechando"}>
+              {situacao === "fechando" && <LoaderCircle className="w-4 h-4 animate-spin" />} Cancelar contagem
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }

@@ -76,6 +76,10 @@ export function EstoqueView() {
   const [detalhe, setDetalhe] = useState<ContagemView | null>(null);
   const [ajusteManual, setAjusteManual] = useState(false);
   const [abrindo, setAbrindo] = useState(false);
+  // D5 (v0.58): cancelar a contagem em andamento direto da faixa (motivo → trilha)
+  const [cancelando, setCancelando] = useState<ContagemView | null>(null);
+  const [motivoCancel, setMotivoCancel] = useState("");
+  const [cancelBusy, setCancelBusy] = useState(false);
 
   const load = async () => {
     const [estoque, lista] = await Promise.all([
@@ -110,6 +114,22 @@ export function EstoqueView() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally { setAbrindo(false); }
+  };
+
+  // D5 (v0.58): cancelamento pela faixa — motivo obrigatório, vai para a trilha
+  const cancelarContagem = async () => {
+    if (!cancelando) return;
+    setCancelBusy(true);
+    try {
+      await api("/api/stock/contagem", {
+        method: "POST", body: JSON.stringify({ acao: "cancel", id: cancelando.id, motivo: motivoCancel.trim() }),
+      });
+      toast.success(`Contagem nº ${cancelando.number} cancelada.`);
+      setCancelando(null);
+      recarregarTudo();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally { setCancelBusy(false); }
   };
 
   const submit = async () => {
@@ -148,7 +168,9 @@ export function EstoqueView() {
   // diferentes (kg + un + L…) não produz informação; CONTAR itens sim
   const itensFalta = data.products.filter((p) => p.available <= 0).length;
   const itensDespachar = data.products.filter((p) => p.toDispatch > 0).length;
-  const negativos = data.products.filter((p) => p.available <= 0);
+  // D9 (v0.58): a faixa diz "disponível negativo" — item com disponível
+  // exatamente 0 (sem estoque e sem reserva) não tem nada a cobrir
+  const negativos = data.products.filter((p) => p.available < 0);
 
   // v0.56 — faixas da contagem: uma em andamento, e a última concluída que
   // ainda tem diferença sem correção
@@ -196,6 +218,14 @@ export function EstoqueView() {
           </span>
           {canMove && <Button size="sm" className="h-8" onClick={() => setContando(emAndamento)}><Play className="w-3.5 h-3.5" /> Continuar contagem</Button>}
           <Button size="sm" variant="outline" className="h-8" onClick={() => setDetalhe(emAndamento)}>Ver</Button>
+          {canMove && (
+            <Button
+              size="sm" variant="outline" className="h-8 border-destructive/50 text-destructive hover:bg-destructive/10"
+              onClick={() => { setMotivoCancel(""); setCancelando(emAndamento); }}
+            >
+              Cancelar contagem
+            </Button>
+          )}
         </div>
       )}
 
@@ -238,7 +268,7 @@ export function EstoqueView() {
               )}
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              só pendências {negativos.length > 0 ? `(${negativos.length})` : ""}
+              só pendências {itensFalta > 0 ? `(${itensFalta})` : ""}
             </button>
             <span className="text-xs text-muted-foreground tabular-nums">
               {visibleProducts.length} de {data.products.length} itens
@@ -475,6 +505,28 @@ export function EstoqueView() {
             <Button variant="outline" onClick={() => setDlg(null)}>Cancelar</Button>
             <Button onClick={() => void submit()} disabled={busy}>
               {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Registrar"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* D5 (v0.58): cancelamento da contagem em andamento, com motivo */}
+      <Dialog open={cancelando !== null} onOpenChange={(o) => { if (!o && !cancelBusy) setCancelando(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cancelar a contagem nº {cancelando?.number ?? "…"}?</DialogTitle>
+            <DialogDescription>
+              Ela fica marcada como <b>cancelada</b> no histórico e os valores digitados nela são descartados. A contagem nunca altera o saldo.
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea
+            rows={2} value={motivoCancel} onChange={(e) => setMotivoCancel(e.target.value)}
+            placeholder="Motivo do cancelamento (obrigatório — vai para a auditoria)"
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCancelando(null)} disabled={cancelBusy}>Manter contagem</Button>
+            <Button variant="destructive" onClick={() => void cancelarContagem()} disabled={cancelBusy || motivoCancel.trim().length < 3}>
+              {cancelBusy && <LoaderCircle className="w-4 h-4 animate-spin" />} Cancelar contagem
             </Button>
           </DialogFooter>
         </DialogContent>

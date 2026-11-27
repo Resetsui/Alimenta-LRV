@@ -285,16 +285,19 @@ export async function DELETE(req: Request) {
   if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const p = await db.product.findUnique({ where: { id: b.id } });
   if (!p) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
-  const [entries, movements, licits, fits] = await Promise.all([
+  // D4 (v0.58): item de contagem física também é histórico — sem esta checagem,
+  // excluir produto que já foi contado estourava 500 (a FK do banco barrava)
+  const [entries, movements, licits, fits, countItems] = await Promise.all([
     db.weekEntry.count({ where: { productId: p.id } }),
     db.stockMovement.count({ where: { productId: p.id } }),
     db.licitation.count({ where: { productId: p.id } }),
     db.fit.count({ where: { productId: p.id } }),
+    db.stockCountItem.count({ where: { productId: p.id } }),
   ]);
-  const total = entries + movements + licits + fits;
+  const total = entries + movements + licits + fits + countItems;
   if (total > 0) {
     return NextResponse.json(
-      { error: "Produto com histórico — desative em vez de excluir", usage: { entries, movements, licits, fits, total } },
+      { error: "Produto com histórico — desative em vez de excluir", usage: { entries, movements, licits, fits, contagens: countItems, total } },
       { status: 409 },
     );
   }

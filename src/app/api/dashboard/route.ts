@@ -322,7 +322,9 @@ export async function GET(req: Request) {
   const layers = await stockLayers(prods.map((p) => p.id));
   const alerts = prods
     .map((p) => ({ name: p.name, available: layers.get(p.id)?.available ?? 0, unit: p.unit }))
-    .filter((p) => p.available <= 0)
+    // D9 (v0.58): a faixa diz "disponível negativo" — item com disponível
+    // exatamente 0 (sem estoque e sem reserva) não tem nada a cobrir
+    .filter((p) => p.available < 0)
     .sort((a, b) => a.available - b.available);
 
   // v0.18 — semana em andamento (card de abertura do Iniciar): a cabeça do

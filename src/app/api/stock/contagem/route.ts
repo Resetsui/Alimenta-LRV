@@ -16,7 +16,7 @@ import { contagemBase, contagemDetalhe, totaisPorContagem, ajustarContagem, lock
 //   GET                      → { atual, historico }  (cabeçalhos, sem itens)
 //   GET ?id=                 → { count } com os itens e o saldo ATUAL de cada um
 //   POST { acao: "start"  }  → abre a contagem (ou devolve a que já está em andamento)
-//   POST { acao: "save", id, itens: [{productId, contado|null}] }  → salva o que foi digitado
+//   POST { acao: "save", id, itens: [{productId, contado|null}], observacao? }  → salva o que foi digitado
 //   POST { acao: "finish", id, observacao? }  → conclui
 //   POST { acao: "reopen", id }               → volta a ficar em andamento (sem ajuste ainda)
 //   POST { acao: "cancel", id, motivo }       → cancela (motivo obrigatório)
@@ -56,6 +56,19 @@ async function trata(fn: () => Promise<Response>): Promise<Response> {
 
 const texto = (v: unknown, max: number): string => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
+// D7 (v0.58): número estrito — aceita number finito ≥ 0 ou string numérica
+// limpa ("12", "12.5"). Antes Number(v) aceitava por coerção: true → 1,
+// "   " → 0, "0x10" → 16, null → 0. Qualquer outra coisa volta null (rejeita).
+function numeroEstrito(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? v : null;
+  if (typeof v === "string") {
+    const s = v.trim();
+    if (!s || !/^\d+(\.\d+)?$/.test(s)) return null;
+    return Number(s);
+  }
+  return null;
+}
+
 function idDaContagem(body: Body): string {
   const id = texto(body.id, 64);
   if (!id) throw new Rejeitado("Contagem não informada.", 400);
@@ -72,10 +85,9 @@ function normalizaItens(v: unknown): { productId: string; contado: number | null
     const productId = texto(it.productId, 64);
     if (!productId) throw new Rejeitado("Item sem produto.", 400);
     if (it.contado === null) return { productId, contado: null };
-    const n = Number(it.contado);
-    if (it.contado === undefined || it.contado === "" || !Number.isFinite(n) || n < 0) {
-      throw new Rejeitado("Quantidade contada inválida — use apenas números (0 ou mais).", 422);
-    }
+    // D7 (v0.58): validação estrita — Number(v) aceitava por coerção
+    const n = numeroEstrito(it.contado);
+    if (n === null) throw new Rejeitado("Quantidade contada inválida — use apenas números (0 ou mais).", 422);
     return { productId, contado: round2(n) };
   });
 }
@@ -153,7 +165,12 @@ export async function POST(req: Request) {
   if (!canMoveStock(me)) {
     return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista" }, { status: 403 });
   }
-  const body = (await req.json().catch(() => ({}))) as Body;
+  // D7/D12 (v0.58): corpo que não é objeto (null, lista, texto) responde 400
+  // em vez de derrubar a rota com TypeError ao ler body.acao
+  const body = (await req.json().catch(() => null)) as Body | null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Corpo inválido — envie um objeto JSON." }, { status: 400 });
+  }
   switch (body.acao) {
     case "start": return inicia(me, body);
     case "save": return salva(body);
@@ -172,41 +189,61 @@ export async function POST(req: Request) {
 // ─── ações ───────────────────────────────────────────────────────────────────
 async function inicia(me: Sessao, body: Body): Promise<Response> {
   const obs = texto(body.observacao, 300);
-  // já existe uma em andamento: continua nela (uma contagem de cada vez)
+  // já existe uma em andamento: continua nela (uma contagem de cada vez). A
+  // checagem fora da transação só cobre o caso comum; a decisão de verdade é
+  // REPETIDA dentro da transação, depois da trava — D3 (v0.58): sem isso, dois
+  // "iniciar" simultâneos passavam juntos pela checagem e nasciam contagens
+  // paralelas, das quais a tela só mostrava a de número mais alto.
   const aberta = await db.stockCount.findFirst({ where: { status: "EM_ANDAMENTO" }, orderBy: { number: "desc" } });
   if (aberta) return NextResponse.json({ count: await resumo(aberta), retomada: true });
 
-  const count = await db.$transaction(async (tx) => {
+  const r = await db.$transaction(async (tx): Promise<{ criou: boolean; count: StockCount }> => {
     // numeração sequencial sob trava: dois "iniciar" no mesmo instante não
     // recebem o mesmo número
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"contagem:numero"})::bigint)`;
+    // com a trava na mão, confere de novo: o 2º "iniciar" vê a contagem que o
+    // 1º acabou de criar e a retoma, em vez de criar outra em paralelo
+    const paralela = await tx.stockCount.findFirst({ where: { status: "EM_ANDAMENTO" }, orderBy: { number: "desc" } });
+    if (paralela) return { criou: false, count: paralela };
     const ultima = await tx.stockCount.aggregate({ _max: { number: true } });
-    return tx.stockCount.create({
-      data: { number: (ultima._max.number ?? 0) + 1, note: obs || null, startedBy: me.id },
-    });
+    return {
+      criou: true,
+      count: await tx.stockCount.create({
+        data: { number: (ultima._max.number ?? 0) + 1, note: obs || null, startedBy: me.id },
+      }),
+    };
   }, { timeout: 15000, maxWait: 10000 });
 
+  if (!r.criou) return NextResponse.json({ count: await resumo(r.count), retomada: true });
   await sign({
     userId: me.id, userName: me.name, action: "CONTAGEM_INICIAR", entity: "contagem",
-    entityId: count.id, detail: { numero: count.number, observacao: obs || null },
+    entityId: r.count.id, detail: { numero: r.count.number, observacao: obs || null },
   });
-  return NextResponse.json({ count: await resumo(count), retomada: false });
+  return NextResponse.json({ count: await resumo(r.count), retomada: false });
 }
 
 // salvamento automático da tela: o que foi digitado vai chegando aos poucos.
 // Cada pacote repete TUDO que ainda não foi confirmado — por isso a gravação é
 // idempotente (upsert) e o valor que não mudou mantém a foto do 1º momento.
 async function salva(body: Body): Promise<Response> {
-  const id = idDaContagem(body);
-  const itens = normalizaItens(body.itens);
   return trata(async () => {
+    // D7 (v0.58): validação dos itens e do id DENTRO do trata — corpo ruim
+    // responde 400/422 em vez de 500
+    const id = idDaContagem(body);
+    const itens = normalizaItens(body.itens);
+    // D8 (v0.58): a observação viaja em todo salvamento, não só na conclusão —
+    // "salvar e continuar depois" não perde mais a nota digitada
+    const obs = body.observacao === undefined ? undefined : texto(body.observacao, 300);
     const count = await db.$transaction(async (tx) => {
       await lockContagem(tx, id);
-      const c = await tx.stockCount.findUnique({ where: { id } });
-      if (!c) throw new Rejeitado("Contagem não encontrada.", 404);
-      if (c.status !== "EM_ANDAMENTO") {
+      const c0 = await tx.stockCount.findUnique({ where: { id } });
+      if (!c0) throw new Rejeitado("Contagem não encontrada.", 404);
+      if (c0.status !== "EM_ANDAMENTO") {
         throw new Rejeitado("Esta contagem já foi concluída ou cancelada — não aceita mais alteração.", 409);
       }
+      const c = obs !== undefined
+        ? await tx.stockCount.update({ where: { id }, data: { note: obs || null } })
+        : c0;
 
       const ids = [...new Set(itens.map((i) => i.productId))];
       if (ids.length > 0) {
@@ -243,9 +280,10 @@ async function salva(body: Body): Promise<Response> {
 }
 
 async function conclui(me: Sessao, body: Body): Promise<Response> {
-  const id = idDaContagem(body);
-  const obs = body.observacao === undefined ? undefined : texto(body.observacao, 300);
   return trata(async () => {
+    // D7 (v0.58): parsing dentro do trata — corpo ruim responde 400, não 500
+    const id = idDaContagem(body);
+    const obs = body.observacao === undefined ? undefined : texto(body.observacao, 300);
     const { count, contados, divergentes, abaixo } = await db.$transaction(async (tx) => {
       await lockContagem(tx, id);
       const c = await tx.stockCount.findUnique({ where: { id } });
@@ -274,8 +312,8 @@ async function conclui(me: Sessao, body: Body): Promise<Response> {
 }
 
 async function reabre(me: Sessao, body: Body): Promise<Response> {
-  const id = idDaContagem(body);
   return trata(async () => {
+    const id = idDaContagem(body);
     const count = await db.$transaction(async (tx) => {
       await lockContagem(tx, id);
       const c = await tx.stockCount.findUnique({ where: { id } });
@@ -296,12 +334,10 @@ async function reabre(me: Sessao, body: Body): Promise<Response> {
 }
 
 async function cancela(me: Sessao, body: Body): Promise<Response> {
-  const id = idDaContagem(body);
-  const motivo = texto(body.motivo, 300);
-  if (motivo.length < 3) {
-    return NextResponse.json({ error: "Descreva o motivo do cancelamento (mínimo 3 letras)." }, { status: 422 });
-  }
   return trata(async () => {
+    const id = idDaContagem(body);
+    const motivo = texto(body.motivo, 300);
+    if (motivo.length < 3) throw new Rejeitado("Descreva o motivo do cancelamento (mínimo 3 letras).", 422);
     const count = await db.$transaction(async (tx) => {
       await lockContagem(tx, id);
       const c = await tx.stockCount.findUnique({ where: { id } });
@@ -323,11 +359,11 @@ async function cancela(me: Sessao, body: Body): Promise<Response> {
 
 // correção pela contagem: leva o físico de cada item até o valor contado
 async function corrige(me: Sessao, body: Body): Promise<Response> {
-  const id = idDaContagem(body);
-  const itens = Array.isArray(body.itens)
-    ? body.itens.filter((x): x is string => typeof x === "string" && x.length > 0)
-    : [];
   return trata(async () => {
+    const id = idDaContagem(body);
+    const itens = Array.isArray(body.itens)
+      ? body.itens.filter((x): x is string => typeof x === "string" && x.length > 0)
+      : [];
     const r = await db.$transaction(async (tx) => {
       await lockContagem(tx, id);
       const c = await tx.stockCount.findUnique({ where: { id } });
@@ -381,8 +417,10 @@ async function ajusteManual(me: Sessao, body: Body): Promise<Response> {
   const productId = texto(body.productId, 64);
   const motivo = texto(body.motivo, 200);
   if (!productId) return NextResponse.json({ error: "Escolha o produto." }, { status: 400 });
-  const novo = Number(body.novoFisico);
-  if (body.novoFisico === undefined || body.novoFisico === "" || !Number.isFinite(novo) || novo < 0) {
+  // D7 (v0.58): validação estrita — antes, null passava (Number(null) = 0) e
+  // o estoque físico ia para zero sem erro
+  const novo = numeroEstrito(body.novoFisico);
+  if (novo === null) {
     return NextResponse.json({ error: "Novo estoque físico inválido — use um número (0 ou mais)." }, { status: 422 });
   }
   if (motivo.length < 3) {
