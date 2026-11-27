@@ -15,6 +15,11 @@ import type { Prisma } from "@prisma/client";
 // v0.56 — cada registro volta com a frase pronta em português (`text` +
 // `badge` de lib/audit-text). A trilha continua guardando o JSON cru: é o que
 // a busca livre procura e o que a tela mostra em "detalhes técnicos".
+// v0.62 (D17) — período e paginação: ?from=&to= (ISO completo com o fuso do
+// NAVEGADOR — o período cobre exatamente o que a tela mostra em data/hora; o
+// "até" sai da tela como 23:59:59.999 do dia), ?skip= para as páginas e
+// `total` na resposta (count com o MESMO where, período e filtros — é o que
+// a tela usa para saber quando parar de paginar e o que o CSV espera).
 export async function GET(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
@@ -28,8 +33,27 @@ export async function GET(req: Request) {
   const user = url.searchParams.get("user") ?? "";
   const entity = url.searchParams.get("entity") ?? "";
   const q = (url.searchParams.get("q") ?? "").trim();
+  // v0.62 (D17) — período e skip com o mesmo rigor da v0.59: valor presente e
+  // inválido → 422 (não 500 e não "silenciosamente ignora o filtro")
+  const quando = (v: string): Date | null => {
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const fromRaw = url.searchParams.get("from") ?? "";
+  const toRaw = url.searchParams.get("to") ?? "";
+  if (fromRaw && !quando(fromRaw)) return NextResponse.json({ error: "from não é uma data válida" }, { status: 422 });
+  if (toRaw && !quando(toRaw)) return NextResponse.json({ error: "to não é uma data válida" }, { status: 422 });
+  const skipRaw = Number(url.searchParams.get("skip") ?? 0);
+  const skip = Number.isFinite(skipRaw) && skipRaw >= 0 ? Math.floor(skipRaw) : null;
+  if (skip === null) return NextResponse.json({ error: "skip deve ser número ≥ 0" }, { status: 422 });
 
   const where: Prisma.AuditLogWhereInput = {};
+  if (fromRaw || toRaw) {
+    const periodo: Prisma.DateTimeFilter = {};
+    if (fromRaw) periodo.gte = quando(fromRaw) as Date;
+    if (toRaw) periodo.lte = quando(toRaw) as Date;
+    where.createdAt = periodo;
+  }
   if (action) where.action = action;
   if (user) where.userName = user;
   if (entity) where.entity = entity;
@@ -46,11 +70,15 @@ export async function GET(req: Request) {
     ];
   }
 
-  const [logs, actions, users, entities] = await Promise.all([
-    db.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, take }),
+  // v0.62 (D17) — o total conta com o MESMO where (período + filtros); os
+  // facets continuam da trilha INTEIRA: encolhê-los pelo período faria as
+  // opções sumirem dos seletores e as escolhas atuais virarem inválidas.
+  const [logs, actions, users, entities, total] = await Promise.all([
+    db.auditLog.findMany({ where, orderBy: { createdAt: "desc" }, take, skip }),
     db.auditLog.groupBy({ by: ["action"] }),
     db.auditLog.groupBy({ by: ["userName"] }),
     db.auditLog.groupBy({ by: ["entity"] }),
+    db.auditLog.count({ where }),
   ]);
 
   // v0.56 — nomes para a frase: a trilha guarda ID (semana, escola, produto,
@@ -131,6 +159,8 @@ export async function GET(req: Request) {
       users: users.map((r) => r.userName).sort((a, b) => a.localeCompare(b, "pt-BR")),
       entities: entities.map((r) => r.entity).sort((a, b) => a.localeCompare(b, "pt-BR")),
     },
+    // v0.62 (D17) — total do filtro atual: a tela pagina com skip até ele
+    total,
   });
 }
 

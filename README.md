@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.61
+# LRV Alimenta · v0.62
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,43 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.62 (tela Auditoria: período, paginação e CSV — achado D17 da auditoria; sem passo de banco, ~1 min + deploy)
+
+Último lote da auditoria da base v0.56 (relatório `Auditoria-v056-relatorio.md`). A tela Auditoria
+mostrava só os 300 registros mais recentes — para consultar um mês antigo era obrigatório acertar
+outro filtro, e trocar dois filtros rápido podia deixar na tela a resposta do filtro antigo. O patch
+leva **2 arquivos** (`views/auditoria.tsx` e `api/audit/route.ts`), sem passo de banco (a trilha já
+tem índice de data).
+
+1. **Filtro por período.** Campos "de" e "até" (datas) junto dos demais filtros; o dia considerado é
+   o que a tela mostra (fuso do navegador) — o "até" inclui o dia inteiro. Data inválida na URL
+   responde 422, no mesmo rigor das demais rotas.
+2. **Paginação por acúmulo.** O contador agora mostra "300 de 1.240 registros" (o `total` da busca
+   vem da API, contado com os MESMOS filtros) e o botão **"Carregar mais — faltam N"** soma 300 por
+   clique até esgotar, sem duplicar linhas.
+3. **Exportar CSV.** Gera no navegador (sem rota nova de download) o CSV do filtro atual INTEIRO —
+   percorre as páginas com teto de segurança de 5.000 linhas e avisa se cortar. Formato pronto para
+   planilha: BOM UTF-8, separador `;`, colunas data · usuário · ação · tipo · frase · motivo ·
+   detalhes técnicos.
+4. **Guarda de sequência.** Só a resposta da carga mais recente atualiza a tela — trocar filtros em
+   sequência rápida não mistura resultados.
+
+**Conferência rápida:** 1) filtrar um dia antigo (ex.: o go-live) e conferir que o contador bate com
+a trilha; 2) paginar até o fim e ver o botão sumir; 3) exportar o CSV e abrir na planilha (acentos e
+`;` corretos); 4) trocar de busca rápido e ver que a lista final corresponde à última.
+
+1. Faça upload do `Alimenta-LRV-v0.62-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.62-patch.zip
+   ```
+2. **Sem passo de banco** — não rode `db:push`, SQL nem seed.
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.62: Auditoria com período, paginação por acúmulo, total da busca e exportação CSV (D17)" && git push origin main
+   ```
 
 ---
 
