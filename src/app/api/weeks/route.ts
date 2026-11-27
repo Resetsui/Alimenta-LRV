@@ -6,6 +6,7 @@ import { sign } from "@/lib/audit";
 import { fmtBR, pipelineDefaults, mondaysOf, semesterOf, CLOSE_HOUR_UTC } from "@/lib/calendar";
 import { reserveWeek, releaseWeekReservations } from "@/lib/estoque";
 import { closeCheck } from "@/lib/fechamento";
+import { leCorpo, corpoRuim } from "@/lib/body";
 
 // /api/weeks — GET lista | PATCH editar datas | POST ações (close/reopen/prepareYear)
 export async function GET(req: Request) {
@@ -64,11 +65,13 @@ export async function PATCH(req: Request) {
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
 
-  const body = await req.json() as {
-    id: string; startDate?: string; closeDue?: string; dispatchFrom?: string;
+  // D12 (v0.59): corpo que não é objeto responde 400 em vez de 500
+  const body = (await leCorpo(req)) as {
+    id?: string; startDate?: string; closeDue?: string; dispatchFrom?: string;
     dispatchTo?: string; deliveryDate?: string; note?: string | null;
     shiftFollowing?: boolean;
-  };
+  } | null;
+  if (!body) return corpoRuim();
   // v0.54 — corpo validado ANTES de tocar o banco: id ausente virava P2002/
   // P2025 cru (500) no findUnique, e data malformada ("xx" ou número)
   // virava Invalid Date que explodia no update com mensagem indecifrável.
@@ -192,9 +195,12 @@ export async function POST(req: Request) {
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
 
-  const body = await req.json() as {
+  // D12 (v0.59): corpo que não é objeto (null, lista, texto) responde 400 em
+  // vez de derrubar a rota com TypeError ao ler body.action
+  const body = (await leCorpo(req)) as {
     action: string; weekId?: string; reason?: string; value?: number; acknowledge?: boolean;
-  };
+  } | null;
+  if (!body) return corpoRuim();
 
   if (body.action === "close" && body.weekId) {
     const week = await db.week.findUnique({ where: { id: body.weekId } });

@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.58
+# LRV Alimenta · v0.59
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,50 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.59 (servidor: acesso, API rígida e cabeçalhos — achados D10–D12 e D18; sem passo de banco, ~1 min + deploy)
+
+Quinto lote da auditoria da base v0.56 (relatório `Auditoria-v056-relatorio.md`): fecha os
+achados **D10, D11, D12 e D18**. Nada muda visualmente fora da tela de login; o schema do
+banco NÃO muda — não rode `db:push`, SQL nem seed.
+
+**O que mudou:**
+
+- **A lista de usuários é só do Adm de verdade (D10):** `GET /api/users` passou a exigir Adm,
+  como já exigiam criar/editar/excluir contas. A tela já escondia a aba de Nutrição e do
+  Estoquista — a API agora esconde também (antes, qualquer logado puxava nome, e-mail, papel
+  e último acesso de todos os usuários direto pelo navegador).
+- **E-mail de login em maiúscula entra (D11):** o servidor normaliza o que foi digitado
+  (espaços fora, minúsculas) antes de procurar a conta — `Nutri1@lrv.mt.gov.br` e
+  `␣nutri1@lrv.mt.gov.br␣` entram normalmente. O campo de login também pede ao teclado do
+  celular para não capitalizar (`autoCapitalize="none"`).
+- **Corpo com tipo errado responde 4xx, nunca "Erro 500" (D12):** um guard comum nas rotas de
+  escrita (9 arquivos): corpo que não é objeto JSON → 400; `id` que não é string → 422. Os 13
+  pontos que a auditoria derrubava com 500 passam a responder como devido — e o POST de
+  escolas com `name: ["x"]`, que chegava a CRIAR a escola "x", responde 422 sem criar nada.
+  `GET /api/reports?year=zzz` → 422. Nenhum cliente legítimo muda: as telas sempre mandam
+  objeto com id string.
+- **Cabeçalhos de segurança (D18):** toda resposta ganha `X-Frame-Options: DENY` (a página
+  não abre dentro de iframe), `X-Content-Type-Options: nosniff` e `Referrer-Policy:
+  strict-origin-when-cross-origin`, e o `X-Powered-By: Next.js` saiu do ar. CSP fica para
+  depois — exige teste fino de fontes e scripts.
+
+**Conferência rápida:** 1) logue com o e-mail TODO em maiúscula → entra normalmente;
+2) logado como Nutrição, DevTools → Network: `/api/users` responde 403 (a aba Usuários
+continua nem aparecendo para esse papel); 3) `curl -sI https://SEU-ENDERECO/` mostra os 3
+cabeçalhos e não mostra `X-Powered-By`.
+
+1. Faça upload do `Alimenta-LRV-v0.59-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.59-patch.zip
+   ```
+2. **Sem passo de banco** — o schema não mudou (não rode `db:push`, SQL nem seed).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.59: /api/users só Adm + login com e-mail maiúsculo + corpo malformado vira 4xx + cabeçalhos de segurança (D10–D12, D18)" && git push origin main
+   ```
 
 ---
 

@@ -29,7 +29,13 @@ export const authOptions: NextAuthOptions = {
         // rede inteira por causa do anti-abuso seria pior que o risco.
         // Conta legítima raramente erra 5× seguidas; quem errar, espera a
         // janela cair (ou pede ao Adm para conferir a senha).
-        const emailKey = credentials.email.toLowerCase();
+        // D11 (v0.59): o e-mail digitado é normalizado (espaço fora, minúsculo)
+        // ANTES de tudo — o cadastro grava em minúsculo; buscar como digitado
+        // ("Nutri1@…", com espaço) era "Email ou senha inválidos". O contador
+        // de tentativas usa a mesma chave normalizada, então a versão
+        // maiúscula e a minúscula dividem o mesmo limite de 5 tentativas.
+        const email = credentials.email.trim().toLowerCase();
+        const emailKey = email;
         const WINDOW_MS = 15 * 60 * 1000;
         const MAX_TRIES = 5;
         try {
@@ -52,7 +58,7 @@ export const authOptions: NextAuthOptions = {
         // vez de "senha inválida". Só retorna null o que É falha de
         // autenticação (conta inexistente, desativada, senha errada).
         try {
-          const user = await db.user.findUnique({ where: { email: credentials.email } });
+          const user = await db.user.findUnique({ where: { email } });
           const ok = user?.active ? await compare(credentials.password, user.password) : false;
           // registra a tentativa (fail-open: falha do contador não derruba o login)
           try {

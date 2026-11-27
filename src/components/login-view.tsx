@@ -113,6 +113,8 @@ export function LoginView() {
               <Label htmlFor="email">Email</Label>
               <Input
                 id="email" type="email" required autoComplete="username"
+                // D11 (v0.59): teclado de celular não capitaliza o e-mail
+                autoCapitalize="none"
                 value={email} onChange={(e) => setEmail(e.target.value)}
                 placeholder="voce@lrv.mt.gov.br" className="h-11"
               />

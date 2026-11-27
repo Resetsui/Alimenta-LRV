@@ -5,6 +5,7 @@ import { sign } from "@/lib/audit";
 import { confirmGuideStock } from "@/lib/estoque";
 import { fmtBR } from "@/lib/calendar";
 import { resolveUserNames } from "@/lib/usernames";
+import { leCorpo, corpoRuim } from "@/lib/body";
 
 // /api/guides — guias de despacho do CD (2 vias) + confirmação + suplemento
 export async function GET(req: Request) {
@@ -51,10 +52,13 @@ export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  const body = await req.json() as {
+  // D12 (v0.59): corpo que não é objeto (null, lista, texto) responde 400 em
+  // vez de derrubar a rota com TypeError ao ler body.action
+  const body = (await leCorpo(req)) as {
     action: string; guideId?: string; guideIds?: string[];
     weekId?: string; schoolId?: string; items?: { productId: string; quantity: number }[]; reason?: string;
-  };
+  } | null;
+  if (!body) return corpoRuim();
 
   // Confirmar despacho físico (estocista/admin) — baixa o estoque
   // v0.16 — a baixa é atômica (transação com trava na guia): clique duplo ou

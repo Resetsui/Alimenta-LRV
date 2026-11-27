@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
+import { leCorpo, idTexto, corpoRuim } from "@/lib/body";
 
 // /api/schools — cadastro de unidades (escolas + padaria)
 export async function GET() {
@@ -27,8 +28,11 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as Record<string, unknown>;
-  const name = String(b?.name ?? "").trim();
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
+  // D12 (v0.59): name tem que ser string — String(["x"]) ia além e CRIAVA a
+  // escola "x" (não só derrubava a rota)
+  const name = typeof b.name === "string" ? b.name.trim() : "";
   if (!name) return NextResponse.json({ error: "Nome da escola obrigatório" }, { status: 422 });
   const studentsPartial = Math.max(0, Number(b?.studentsPartial ?? 0) || 0);
   const studentsIntegral = Math.max(0, Number(b?.studentsIntegral ?? 0) || 0);
@@ -59,9 +63,13 @@ export async function POST(req: Request) {
 export async function PATCH(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as { id: string; [k: string]: unknown };
-  if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
-  const { id, ...rest } = b;
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
+  // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
+  const id = idTexto(b.id);
+  if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  const rest: Record<string, unknown> = { ...b };
+  delete rest.id;
 
   // v0.17 — whitelist de campos: só o que é campo de verdade da escola passa.
   // (A tela de edição mandava o objeto inteiro — com usage — e salvar dava
@@ -112,9 +120,12 @@ export async function PATCH(req: Request) {
 export async function DELETE(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as { id?: string };
-  if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
-  const s = await db.school.findUnique({ where: { id: b.id } });
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
+  // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
+  const id = idTexto(b.id);
+  if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  const s = await db.school.findUnique({ where: { id } });
   if (!s) return NextResponse.json({ error: "Escola não encontrada" }, { status: 404 });
   const [entries, guides, fits] = await Promise.all([
     db.weekEntry.count({ where: { schoolId: s.id } }),

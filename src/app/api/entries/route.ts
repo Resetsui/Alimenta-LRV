@@ -6,6 +6,7 @@ import { stockLayers } from "@/lib/estoque";
 import { sign } from "@/lib/audit";
 import { fmtBR } from "@/lib/calendar";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
+import { leCorpo, corpoRuim } from "@/lib/body";
 import { resolveUserNames } from "@/lib/usernames";
 import { estimateRef, licitPrice } from "@/lib/pricing";
 
@@ -158,10 +159,13 @@ export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
-  const body = await req.json() as {
+  // D12 (v0.59): corpo que não é objeto (null, lista, texto) responde 400 em
+  // vez de derrubar a rota com TypeError ao ler body.action
+  const body = (await leCorpo(req)) as {
     action?: string; weekId?: string; schoolId?: string; productId?: string;
     quantity?: number; values?: Record<string, number>; fixes?: { productId: string; final: number }[];
-  };
+  } | null;
+  if (!body) return corpoRuim();
 
   // ── 2ª digitação cega: entrega de UMA escola inteira ────────────────────────
   if (body.action === "check" && body.weekId && body.schoolId && body.values) {

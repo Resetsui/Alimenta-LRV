@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
+import { leCorpo, idTexto, corpoRuim } from "@/lib/body";
 
 // /api/suppliers — fornecedores + itens licitados (espelho do contratos; travado no saldo)
 // GET traz usage (contagem de histórico) por fornecedor — v0.16: o diálogo de
@@ -57,7 +58,9 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as Record<string, unknown>;
+  // D12 (v0.59): corpo que não é objeto responde 400 em vez de 500
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
   // v0.44 — whitelist como nos demais cadastros (o corpo ia INTEIRO para o
   // create com "as never": qualquer campo estranho entrava no banco)
   const name = typeof b?.name === "string" ? b.name.trim() : "";
@@ -81,9 +84,11 @@ export async function POST(req: Request) {
 export async function PATCH(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as Record<string, unknown>;
-  if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
-  const id = String(b.id);
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
+  // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
+  const id = idTexto(b.id);
+  if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
 
   // v0.54 — o alvo é conferido UMA vez aqui: update em id inexistente
   // estourava P2025 cru (500) em qualquer um dos 3 ramos de baixo (licit,
@@ -198,8 +203,10 @@ export async function PATCH(req: Request) {
 export async function PUT(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as Record<string, unknown>;
-  const id = String(b?.id ?? "");
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
+  // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
+  const id = idTexto(b.id);
   if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
   const name = typeof b.name === "string" ? b.name.trim() : "";
   if (!name) return NextResponse.json({ error: "Nome do fornecedor obrigatório" }, { status: 422 });
@@ -233,9 +240,12 @@ export async function PUT(req: Request) {
 export async function DELETE(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as { id?: string };
-  if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
-  const s = await db.supplier.findUnique({ where: { id: b.id } });
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
+  // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
+  const id = idTexto(b.id);
+  if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  const s = await db.supplier.findUnique({ where: { id } });
   if (!s) return NextResponse.json({ error: "Fornecedor não encontrado" }, { status: 404 });
   const [licits, orders, fits] = await Promise.all([
     db.licitation.count({ where: { supplierId: s.id } }),

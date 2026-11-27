@@ -64,16 +64,22 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const type = url.searchParams.get("type") ?? "month";
-  const year = Number(url.searchParams.get("year") ?? new Date().getFullYear());
+  // D12 (v0.59): Number("zzz") virava data inválida e derrubava a rota (500) —
+  // ano e mês agora precisam ser inteiros de verdade
+  const anoBruto = url.searchParams.get("year");
+  const year = anoBruto === null ? new Date().getFullYear() : Number(anoBruto);
   const month = Number(url.searchParams.get("month") ?? 0);
   const semester = Number(url.searchParams.get("semester") ?? 0);
   const schoolIdsParam = (url.searchParams.get("schoolIds") ?? "")
     .split(",").map((s) => s.trim()).filter(Boolean);
 
+  if (!Number.isInteger(year)) {
+    return NextResponse.json({ error: "year inválido — use um número inteiro (ex.: 2025)" }, { status: 422 });
+  }
   if (!["month", "semester", "year"].includes(type)) {
     return NextResponse.json({ error: "type inválido (month | semester | year)" }, { status: 422 });
   }
-  if (type === "month" && (month < 2 || month > 12)) {
+  if (type === "month" && (!Number.isInteger(month) || month < 2 || month > 12)) {
     return NextResponse.json({ error: "month inválido (2..12)" }, { status: 422 });
   }
   if (type === "semester" && semester !== 1 && semester !== 2) {

@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { orderedCategories, catRankFn, CAT_ORDER_KEY } from "@/lib/cat-order";
+import { leCorpo, idTexto, corpoRuim } from "@/lib/body";
 
 // /api/products — catálogo (produto × item de licitação separados — junção, não posição)
 // A ordem que importa tem DOIS níveis, e o Cadastros mostra exatamente o que
@@ -59,7 +60,9 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as Record<string, unknown>;
+  // D12 (v0.59): corpo que não é objeto responde 400 em vez de 500
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
   const name = String(b?.name ?? "").trim();
   const unit = String(b?.unit ?? "").trim();
   const category = String(b?.category ?? "").trim();
@@ -99,7 +102,9 @@ export async function POST(req: Request) {
 export async function PATCH(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as { id?: string; [k: string]: unknown };
+  // D12 (v0.59): corpo que não é objeto responde 400 em vez de 500
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
 
   // reordenar CATEGORIAS (setinha ↑/↓ do título da categoria no Cadastros):
   // troca a categoria com a vizinha na lista salva. A lista é normalizada
@@ -156,8 +161,11 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ ok: true, count: moved });
   }
 
-  if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
-  const { id, ...rest } = b;
+  // D12 (v0.59): id que não é string não chega ao Prisma — 422 em vez de 500
+  const id = idTexto(b.id);
+  if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  const rest: Record<string, unknown> = { ...b };
+  delete rest.id;
 
   // v0.16 — whitelist de campos: só o que é campo de verdade do produto passa.
   // (A tela antiga mandava o objeto inteiro — com usage e licitations — e a
@@ -281,9 +289,12 @@ export async function PATCH(req: Request) {
 export async function DELETE(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
-  const b = await req.json() as { id?: string };
-  if (!b?.id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
-  const p = await db.product.findUnique({ where: { id: b.id } });
+  const b = await leCorpo(req);
+  if (!b) return corpoRuim();
+  // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
+  const id = idTexto(b.id);
+  if (!id) return NextResponse.json({ error: "id obrigatório" }, { status: 422 });
+  const p = await db.product.findUnique({ where: { id } });
   if (!p) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
   // D4 (v0.58): item de contagem física também é histórico — sem esta checagem,
   // excluir produto que já foi contado estourava 500 (a FK do banco barrava)
