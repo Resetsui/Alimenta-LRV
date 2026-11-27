@@ -452,7 +452,7 @@ export function EstoqueView() {
       </Card>
 
       <Dialog open={!!dlg} onOpenChange={(o) => !o && setDlg(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>
               {dlg === "ENTRADA" && "Entrada de estoque (NF)"}
@@ -512,7 +512,7 @@ export function EstoqueView() {
 
       {/* D5 (v0.58): cancelamento da contagem em andamento, com motivo */}
       <Dialog open={cancelando !== null} onOpenChange={(o) => { if (!o && !cancelBusy) setCancelando(null); }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Cancelar a contagem nº {cancelando?.number ?? "…"}?</DialogTitle>
             <DialogDescription>

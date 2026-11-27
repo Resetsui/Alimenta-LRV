@@ -78,7 +78,7 @@ export function CloseWeekDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="sm:max-w-[min(32rem,calc(100%-2rem))]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {check ? <AlertTriangle className="w-5 h-5 text-amber-500" /> : <CheckCircle2 className="w-5 h-5 text-primary" />}

@@ -168,7 +168,7 @@ export function BlindCheckDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col">
+      <DialogContent className="sm:max-w-[min(42rem,calc(100%-2rem))] max-h-[90vh] flex flex-col">
         <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2 flex-wrap">
             <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", ph.dot)} />

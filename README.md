@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.59
+# LRV Alimenta · v0.60
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,47 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.60 (janelas: o resto do sistema — achado D2 da auditoria; sem passo de banco, ~1 min + deploy)
+
+Terceiro lote da auditoria da base v0.56 (relatório `Auditoria-v056-relatorio.md`): fecha o
+achado **D2** — as janelas que ficaram fora da v0.57. Mesma receita já validada lá: cada
+`max-w-*` sem `sm:` virou `sm:max-w-[min(Xrem,calc(100%-2rem))]`, com X = a largura que a
+janela sempre pediu. Mudança só de apresentação; o schema do banco NÃO muda — não rode
+`db:push`, SQL nem seed. São **24 janelas em 8 arquivos** (as 22 do plano + 2 que surgiram
+com a v0.58: as pequenas de contagem, e 2 que a contagem da auditoria não separou — a 2ª
+janela do estoque e a do cancelamento de contagem; todas com o mesmo defeito e a mesma
+correção).
+
+**O que mudou na prática:**
+
+- **Desktop:** quem pedia 672 ou 768px volta a abrir com 672/768 (hoje era cortado para 512)
+  e quem pedia 384/448 deixa de ser alargado para 512. "Rotas de impressão", "2ª digitação
+  cega" e "Pedido Extra Fornecedor" voltam ao tamanho cheio; as confirmações pequenas deixam
+  de parecer gigantes.
+- **Celular:** todas as janelas passam a ter a margem de 16px de cada lado que o padrão do
+  sistema já prevê (hoje encostam nas bordas e a "2ª digitação" transborda 8px — agora cabem
+  nos 358px úteis de uma tela de 390px).
+- **Tablet (768px):** quem pede mais que 736px é limitado à tela com a mesma margem — é o
+  `min()` fazendo o trabalho.
+
+**Conferência rápida:** no computador, abra "Rotas de impressão" ou "Pedido Extra
+Fornecedor" — a janela abre maior que as demais (672/768px) e centralizada; no celular,
+abra qualquer janela (ex.: editar uma escola) — fica com 16px de folga de cada lado, sem
+rolagem lateral.
+
+1. Faça upload do `Alimenta-LRV-v0.60-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.60-patch.zip
+   ```
+2. **Sem passo de banco** — mudança só de classes de apresentação (não rode `db:push`, SQL
+   nem seed).
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.60: janelas com o padrão min(X, tela-2rem) nas 24 restantes — largura cheia no desktop e margem de 16px no celular (D2)" && git push origin main
+   ```
 
 ---
 

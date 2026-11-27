@@ -138,7 +138,7 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="sm:max-w-[min(48rem,calc(100%-2rem))]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {mode === "estocavel" ? <Package className="w-4 h-4" /> : <FilePlus2 className="w-4 h-4" />}

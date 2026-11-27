@@ -705,7 +705,7 @@ export function ImpressosView() {
 
       {/* ── Diálogo: lançamento extra (suplemento) ─────────────────────── */}
       <Dialog open={supOpen} onOpenChange={setSupOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="sm:max-w-[min(32rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><PackagePlus className="w-4 h-4" /> Pedido Extra Estoque</DialogTitle>
             <DialogDescription>
@@ -803,7 +803,7 @@ export function ImpressosView() {
           Aqui o usuário vê o motivo da recusa e decide: reenviar tudo, enviar
           só os demais, ou nada. */}
       <Dialog open={avisoRecusados !== null} onOpenChange={(o) => !o && setAvisoRecusados(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="sm:max-w-[min(32rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
               <AlertTriangle className="w-4 h-4" /> Pedido recusado no contratos
@@ -917,7 +917,7 @@ function RoutesDialog({ supplier, schools, onClose, onSaved }: {
 
   return (
     <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="sm:max-w-[min(42rem,calc(100%-2rem))]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Route className="w-4 h-4" /> Rotas de impressão — {supplier.name}</DialogTitle>
           <DialogDescription>

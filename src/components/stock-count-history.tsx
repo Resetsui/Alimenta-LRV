@@ -304,7 +304,7 @@ export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMo
 
       {/* confirmação da correção — vira aviso quando há item abaixo do comprometido */}
       <Dialog open={alvo !== null} onOpenChange={(o) => { if (!o && !busy) { setAlvo(null); setAvisos(null); } }}>
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-[min(32rem,calc(100%-2rem))] max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               {listaAvisos.length > 0 && <AlertTriangle className="w-5 h-5 text-amber-600" />}
@@ -402,7 +402,7 @@ export function ManualAdjustDialog({ open, onOpenChange, produtos, onAjustado }:
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onOpenChange(false)}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><AlertTriangle className="w-5 h-5 text-amber-600" /> Ajuste manual de saldo</DialogTitle>
           <DialogDescription>

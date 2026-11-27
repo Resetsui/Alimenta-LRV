@@ -410,7 +410,7 @@ function EscolasTab() {
       </CardContent></Card>
 
       <Dialog open={!!edit} onOpenChange={(o) => { if (!o) { setEdit(null); setIsNew(false); } }}>
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-[min(32rem,calc(100%-2rem))] max-h-[85vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{isNew ? "Nova escola" : "Editar escola"}</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2 space-y-1.5"><Label>Nome</Label><Input value={form.name ?? ""} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
@@ -736,7 +736,7 @@ function ProdutosTab() {
       </datalist>
 
       <Dialog open={!!edit} onOpenChange={(o) => { if (!o) { setEdit(null); setIsNew(false); } }}>
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-[min(32rem,calc(100%-2rem))] max-h-[85vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{isNew ? "Novo produto" : "Editar produto"}</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2 space-y-1.5">
@@ -829,7 +829,7 @@ function ProdutosTab() {
           da categoria passam para o novo nome de uma vez; se já existir uma
           categoria com o novo nome, as duas se JUNTAM */}
       <Dialog open={!!renameCat} onOpenChange={(o) => !o && setRenameCat(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Renomear categoria</DialogTitle>
             <DialogDescription>
@@ -1094,7 +1094,7 @@ function FornecedoresTab() {
       {/* v0.20 — relatório da sincronização de saldos com o contratos: o que
           veio, o que mudou, o que ficou de fora (e por quê) */}
       <Dialog open={!!syncReport} onOpenChange={(o) => !o && setSyncReport(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="sm:max-w-[min(32rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Sincronização de saldos — sistema de contratos</DialogTitle>
             <DialogDescription>
@@ -1258,7 +1258,7 @@ function FornecedoresTab() {
       </Dialog>
 
       <Dialog open={!!editLicit} onOpenChange={(o) => !o && setEditLicit(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Item licitado — {editLicit?.product}</DialogTitle>
             <DialogDescription>{editLicit?.supplier} · ajuste fino da capacidade; o saldo trava a distribuição.</DialogDescription>
@@ -1287,7 +1287,7 @@ function FornecedoresTab() {
       </Dialog>
 
       <Dialog open={newOpen} onOpenChange={setNewOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="sm:max-w-[min(24rem,calc(100%-2rem))]">
           <DialogHeader><DialogTitle>Novo fornecedor</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5"><Label>Nome</Label><Input value={newSup.name} onChange={(e) => setNewSup((s) => ({ ...s, name: e.target.value }))} /></div>
@@ -1308,7 +1308,7 @@ function FornecedoresTab() {
       </Dialog>
 
       <Dialog open={!!editSup} onOpenChange={(o) => !o && setEditSup(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Editar fornecedor</DialogTitle>
             <DialogDescription>Nome, CNPJ, e-mail e telefone saem nos pedidos e no contato com a assessoria.</DialogDescription>
@@ -1498,7 +1498,7 @@ function UsuariosTab() {
       </CardContent></Card>
 
       <Dialog open={newOpen} onOpenChange={setNewOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="sm:max-w-[min(24rem,calc(100%-2rem))]">
           <DialogHeader><DialogTitle>Nova conta</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5"><Label>Nome</Label><Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
@@ -1524,7 +1524,7 @@ function UsuariosTab() {
       </Dialog>
 
       <Dialog open={!!assignOf} onOpenChange={(o) => !o && setAssignOf(null)}>
-        <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))] max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Escolas de {assignOf?.name}</DialogTitle>
             <DialogDescription>Organizacional — a pessoa pode lançar em qualquer escola; estas aparecem primeiro.</DialogDescription>
@@ -1552,7 +1552,7 @@ function UsuariosTab() {
       </Dialog>
 
       <Dialog open={!!editOf} onOpenChange={(o) => !o && setEditOf(null)}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="sm:max-w-[min(24rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Editar conta</DialogTitle>
             <DialogDescription>{editOf?.email}</DialogDescription>
@@ -1748,7 +1748,7 @@ function CalendarioTab() {
       ))}
 
       <Dialog open={!!editId} onOpenChange={(o) => !o && setEditId(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Ajustar datas (feriado / recesso)</DialogTitle>
             <DialogDescription>As datas seguem a data de início; o rótulo da semana muda junto.</DialogDescription>
@@ -1783,7 +1783,7 @@ function CalendarioTab() {
       </Dialog>
 
       <Dialog open={!!reopenOf} onOpenChange={(o) => !o && setReopenOf(null)}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="sm:max-w-[min(24rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><RotateCcw className="w-4 h-4" /> Reabrir {reopenOf?.label}</DialogTitle>
             <DialogDescription>
@@ -1802,7 +1802,7 @@ function CalendarioTab() {
       </Dialog>
 
       <Dialog open={prepareYear} onOpenChange={setPrepareYear}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="sm:max-w-[min(24rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Preparar ano {year + 1}?</DialogTitle>
             <DialogDescription>

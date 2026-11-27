@@ -392,7 +392,7 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
 
       {/* D5 (v0.58): cancelamento com motivo — o mesmo da faixa "em andamento" */}
       <Dialog open={cancelando} onOpenChange={(o) => { if (!o && situacao !== "fechando") setCancelando(false); }}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-[min(28rem,calc(100%-2rem))]">
           <DialogHeader>
             <DialogTitle>Cancelar a contagem nº {detail?.number ?? "…"}?</DialogTitle>
             <DialogDescription>
