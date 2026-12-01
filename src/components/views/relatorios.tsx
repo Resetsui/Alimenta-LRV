@@ -504,11 +504,13 @@ export function RelatoriosView() {
 
   const doPrint = () => setTimeout(() => window.print(), 100);
 
-  // ── v0.64 — XLSX da baixa no Betha ──────────────────────────────────────────
-  // Abas: "Betha · por escola" (fluxo da baixa: escola a escola), "Betha · por
-  // produto" (o recorte pedido: nome > código > escola > quantidade, com
-  // autofiltro), "Betha · matriz" (conferência visual: linha = produto, coluna
-  // = escola) e "Sem código" (só quando falta código — cadastrar antes).
+  // ── v0.6.5 — XLSX da baixa no Betha em MATRIZ ──────────────────────────────
+  // O gestor usou a v0.6.4 e pediu um formato "fácil de ler e condensado":
+  // coluna A = produto, B = código e da C em diante UMA COLUNA POR ESCOLA
+  // com a quantidade pedida no período. Zero fica em branco para o
+  // olho achar o que tem pedido. Uma aba de dados ("Baixa Betha") + "Sem
+  // código" quando falta código — as abas de lista da v0.6.4 saíram. PERÍODO
+  // SEM PEDIDO não exporta planilha vazia: avisa e deixa tentar outro recorte.
   // SEMPRE todas as unidades com pedido no período: a baixa é da rede inteira,
   // independente do filtro de unidades da tela (uma marcação esquecida aqui
   // não pode encolher a baixa lá).
@@ -518,76 +520,42 @@ export function RelatoriosView() {
       const q = new URLSearchParams({ year: String(year), month: String(bethaMonth) });
       if (bethaMode === "week" && bethaWeek) q.set("weekId", bethaWeek);
       const r = await api<BethaData>(`/api/reports/betha?${q.toString()}`);
+      if (r.rows.length === 0 || r.schools.length === 0) {
+        toast.error(`Nenhum pedido lançado em ${r.period.label} — nada para dar baixa`);
+        return;
+      }
       const XLSX = await import("xlsx");
       const wb = XLSX.utils.book_new();
       const gerado = new Date().toLocaleString("pt-BR");
       const codigoOuVazio = (c: string | null) => c ?? ""; // vazio = sem código (fica na aba "Sem código")
 
-      // aba 1 — por escola: ordena produto A→Z dentro de cada escola
-      const linhasEscola: (string | number)[][] = [];
-      for (const s of r.schools) {
-        for (const row of r.rows) {
-          const qtd = row.bySchool[s.id] ?? 0;
-          if (qtd > 0) linhasEscola.push([s.name, row.name, codigoOuVazio(row.codigo), row.unit, qtd]);
-        }
-      }
+      // aba 1 — a matriz da baixa: linha = produto, coluna = escola.
+      // Quantidade 0 entra em BRANCO (planilha de leitura, não de zeros);
+      // nomes das escolas abreviados pela MESMA régua da tela (EM/Cr./Int.)
       const wsA = XLSX.utils.aoa_to_sheet([
         [`Baixa no Betha — ${r.period.label}`],
         [`Quantidade pedida por escola · gerado em ${gerado}`],
-        [],
-        ["Escola", "Produto", "Código", "Un", "Quantidade"],
-        ...linhasEscola,
+        ["Produto", "Código", ...r.schools.map((s) => shortSchool(s.name, 20)), "TOTAL"],
+        ...r.rows.map((row) => [
+          row.name, codigoOuVazio(row.codigo),
+          ...r.schools.map((s) => row.bySchool[s.id] ?? ""),
+          row.total,
+        ]),
       ]);
-      wsA["!cols"] = [{ wch: 40 }, { wch: 36 }, { wch: 12 }, { wch: 6 }, { wch: 12 }];
-      XLSX.utils.book_append_sheet(wb, wsA, "Betha · por escola");
+      wsA["!cols"] = [{ wch: 34 }, { wch: 12 }, ...r.schools.map(() => ({ wch: 14 })), { wch: 10 }];
+      XLSX.utils.book_append_sheet(wb, wsA, "Baixa Betha");
 
-      // aba 2 — por produto: o recorte pedido pelo Betha (nome > código > escola)
-      const linhasProduto: (string | number)[][] = [];
-      for (const row of r.rows) {
-        for (const s of r.schools) {
-          const qtd = row.bySchool[s.id] ?? 0;
-          if (qtd > 0) linhasProduto.push([row.name, codigoOuVazio(row.codigo), row.unit, s.name, qtd]);
-        }
-      }
-      const wsB = XLSX.utils.aoa_to_sheet([
-        [`Baixa no Betha — ${r.period.label}`],
-        [`Quantidade pedida por escola · gerado em ${gerado}`],
-        [],
-        ["Produto", "Código", "Un", "Escola", "Quantidade"],
-        ...linhasProduto,
-      ]);
-      wsB["!cols"] = [{ wch: 36 }, { wch: 12 }, { wch: 6 }, { wch: 40 }, { wch: 12 }];
-      // autofiltro no cabeçalho (linha 4) para filtrar por escola/código
-      wsB["!autofilter"] = { ref: `A4:E${4 + linhasProduto.length}` };
-      XLSX.utils.book_append_sheet(wb, wsB, "Betha · por produto");
-
-      // aba 3 — matriz de conferência (linha = produto, coluna = escola)
-      if (r.schools.length > 0) {
-        const wsC = XLSX.utils.aoa_to_sheet([
-          [`Baixa no Betha — conferência — ${r.period.label}`],
-          [],
-          ["Produto", "Código", "Un", ...r.schools.map((s) => shortSchool(s.name, 16)), "TOTAL"],
-          ...r.rows.map((row) => [
-            row.name, codigoOuVazio(row.codigo), row.unit,
-            ...r.schools.map((s) => row.bySchool[s.id] ?? 0),
-            row.total,
-          ]),
-        ]);
-        wsC["!cols"] = [{ wch: 36 }, { wch: 12 }, { wch: 6 }, ...r.schools.map(() => ({ wch: 12 })), { wch: 10 }];
-        XLSX.utils.book_append_sheet(wb, wsC, "Betha · matriz");
-      }
-
-      // aba 4 — pendências: itens usados no período que estão sem código
+      // aba 2 — pendências: itens usados no período que estão sem código
       if (r.semCodigo.length > 0) {
-        const wsD = XLSX.utils.aoa_to_sheet([
+        const wsB = XLSX.utils.aoa_to_sheet([
           ["Itens SEM código — cadastrar antes de fechar a baixa no Betha"],
-          ["O código fica no Cadastros › Produtos › campo “Código (CD)” — vale para todo item, estocável ou não."],
+          ["O código fica no Cadastros › Produtos › campo “Código (CD / Betha)” — vale para todo item, estocável ou não."],
           [],
           ["Produto", "Categoria", "Un", "Marca"],
           ...r.semCodigo.map((p) => [p.name, p.category, p.unit, p.brand ?? ""]),
         ]);
-        wsD["!cols"] = [{ wch: 36 }, { wch: 26 }, { wch: 6 }, { wch: 18 }];
-        XLSX.utils.book_append_sheet(wb, wsD, "Sem código");
+        wsB["!cols"] = [{ wch: 36 }, { wch: 26 }, { wch: 6 }, { wch: 18 }];
+        XLSX.utils.book_append_sheet(wb, wsB, "Sem código");
       }
 
       const fname = `baixa-betha-${r.period.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.xlsx`;

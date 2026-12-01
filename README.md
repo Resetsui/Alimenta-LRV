@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.4
+# LRV Alimenta · v0.6.5
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -2628,6 +2628,32 @@ recomenda para deploys no Vercel.
   montado fora da tela do sistema — nada da interface (tabelas, colunas
   congeladas) vaza para o papel em nenhuma impressão (pedidos, guias e
   relatórios).
+
+## Atualizando para a v0.6.5 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `Alimenta-LRV-v0.65-patch.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.65-patch.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+## O que mudou na v0.6.5 (planilha da baixa em formato matriz)
+
+- **A planilha do Betha agora é UMA matriz condensada** (ajuste pedido pelo
+  gestor depois de usar a v0.6.4): **coluna A = produto, B = código e da
+  coluna C em diante UMA COLUNA POR ESCOLA**, com a quantidade pedida por
+  cada uma no período — sem coluna de unidade, só o essencial para a baixa.
+  Zero fica em branco — o olho só encontra o que tem pedido. Última coluna =
+  TOTAL do produto. As duas abas de lista da v0.6.4 (“por escola” e “por
+  produto”) saíram: a matriz responde o que elas respondiam de forma mais
+  legível. A aba “Sem código” continua, só quando existe pendência.
+- **Período sem pedido não exporta mais planilha vazia**: avisa (“Nenhum
+  pedido lançado em …”) e mantém o popover aberto para escolher outro recorte.
 
 ## Atualizando para a v0.6.4 (patch — no Codespace, ~1 min)
 

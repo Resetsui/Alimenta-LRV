@@ -1,4 +1,4 @@
-# Como exportar a baixa do Betha — v0.6.4
+# Como exportar a baixa do Betha — v0.6.5
 
 **Para quem:** auxiliar administrativo e estoquista.
 **O que resolve:** a planilha que a baixa no Betha precisa — nome do produto,
@@ -13,18 +13,22 @@ código e a quantidade pedida **por escola** no período.
 3. Confira **ano** e **mês** nos seletores do popover (independem dos filtros
    da tela de relatório) e clique em **Exportar planilha da baixa**.
 4. O arquivo sai como `baixa-betha-<período>.xlsx` no seu download.
+   Período sem nenhum pedido lançado avisa e não gera planilha vazia.
 
 ## O que vem na planilha
 
-| Aba | Como usar |
-| --- | --- |
-| **Betha · por escola** | Todas as linhas agrupadas por escola (produto A→Z dentro de cada uma) — o fluxo natural de dar baixa escola a escola. |
-| **Betha · por produto** | As mesmas linhas no recorte nome → código → escola → quantidade, com autofiltro para filtrar por escola ou código. |
-| **Betha · matriz** | Linha = produto, coluna = escola, última coluna = total do produto — conferência visual rápida. |
-| **Sem código** | Só aparece quando falta código: são os itens usados no período que ainda não têm o código da prefeitura. |
+**Aba “Baixa Betha” — uma matriz única e condensada:**
 
-Colunas da baixa: **Escola · Produto · Código · Un · Quantidade** (a unidade
-ajuda a conferir kg/L/unidade na hora de digitar).
+- **Coluna A** = nome do produto · **Coluna B** = código
+- **Da coluna C em diante: uma coluna por escola**, com a quantidade pedida
+  por ela no período — célula **em branco** significa nada pedido
+- **Última coluna** = TOTAL do produto no período
+- As escolas seguem a ordem da rede (Creche → Infantil → Regular → Integral →
+  Interior → Produção) e os nomes vêm abreviados na régua do sistema
+  (EM = Escola Municipal, Cr. = Creche, Int. = Interior)
+
+**Aba “Sem código”** — só aparece quando falta código: os itens usados no
+período que ainda não têm o código da prefeitura.
 
 ## Itens sem código — resolver antes de fechar a baixa
 
