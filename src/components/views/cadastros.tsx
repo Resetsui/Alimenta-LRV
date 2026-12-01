@@ -104,6 +104,7 @@ export function CadastrosView() {
   }
 
   const canUsers = isAdmin(me); // gestão de usuários + backup: somente Adm
+  const canVinculos = isGestor(me); // vínculos de contrato: mesmo gate da API (Adm ou Nutrição)
 
   // v0.16 — backup COMPLETO em JSON (o XLSX abaixo é para leitura; este é o
   // plano B do sistema: tudo — cadastros, semanas, lançamentos, estoque e
@@ -257,12 +258,14 @@ export function CadastrosView() {
           <TabsTrigger value="escolas">Escolas</TabsTrigger>
           <TabsTrigger value="produtos">Produtos</TabsTrigger>
           <TabsTrigger value="fornecedores">Fornecedores</TabsTrigger>
+          {canVinculos && <TabsTrigger value="vinculos">Vínculos</TabsTrigger>}
           {canUsers && <TabsTrigger value="usuarios">Usuários</TabsTrigger>}
           <TabsTrigger value="calendario">Calendário</TabsTrigger>
         </TabsList>
         <TabsContent value="escolas" className="mt-3"><EscolasTab /></TabsContent>
         <TabsContent value="produtos" className="mt-3"><ProdutosTab /></TabsContent>
         <TabsContent value="fornecedores" className="mt-3"><FornecedoresTab /></TabsContent>
+        {canVinculos && <TabsContent value="vinculos" className="mt-3"><VinculosTab /></TabsContent>}
         {canUsers && <TabsContent value="usuarios" className="mt-3"><UsuariosTab /></TabsContent>}
         <TabsContent value="calendario" className="mt-3"><CalendarioTab /></TabsContent>
       </Tabs>
@@ -1906,6 +1909,302 @@ function CalendarioTab() {
         </Dialog>
       )}
     </>
+  );
+}
+
+// ─── VÍNCULOS DE CONTRATO (v0.6.6) ───────────────────────────────────────────
+// A dúvida do gestor: "como eu sei que a Abobrinha é o item do contrato se eu
+// já renomeei e troquei a categoria?" e "o gás do meu estoque e o gás do
+// contrato estão os dois ativos — qual vale?". Esta aba responde ao vivo com
+// /api/vinculos: quem está casado (e com QUAL nome cru casa lá), quem não tem
+// vínculo, e os pares que parecem o mesmo item (duplicata → lixeira no que
+// não casa). Correção é pelos cadastros existentes: DE_PARA aqui, lixeira
+// aqui, renomear na aba Produtos — e depois Sincronizar saldos.
+interface VinculoLink {
+  licitId: string; productId: string; productName: string; unit: string; category: string;
+  isStockable: boolean; supplierId: string; supplierName: string; isAF: boolean;
+  licitName: string | null; balance: number; balanceMoney: number | null;
+  balanceTotal: number | null; price: number; emUso: boolean; foraSync: boolean;
+}
+interface VinculoSem {
+  productId: string; productName: string; unit: string; category: string;
+  isStockable: boolean; emUso: boolean;
+}
+interface VinculoMini {
+  id: string; name: string; unit: string; category: string; isStockable: boolean; contrato: string | null;
+}
+interface VinculosData {
+  lastSync: { at: string; via: string; atualizados: number; itensCriados: number } | null;
+  stats: {
+    produtos: number; casados: number; deParaVazio: number; saldo0: number; foraSync: number;
+    semVinculo: number; semVinculoPerecEmUso: number; duplicatas: number;
+  };
+  links: VinculoLink[];
+  semVinculo: VinculoSem[];
+  duplicatas: { a: VinculoMini; b: VinculoMini; motivo: string }[];
+}
+
+function VinculosTab() {
+  const [data, setData] = useState<VinculosData | null>(null);
+  const [busca, setBusca] = useState("");
+  const [soPend, setSoPend] = useState(true); // pendências primeiro — o "tudo" é para conferir de vez
+  const [mostroEstoc, setMostroEstoc] = useState(false); // estocável CD sem vínculo é normal — ruído por padrão
+  const [syncing, setSyncing] = useState(false);
+  const [dePara, setDePara] = useState<{ link: VinculoLink; value: string } | null>(null);
+  const [lixeira, setLixeira] = useState<{ productId: string; productName: string } | null>(null);
+
+  const load = () => api<VinculosData>("/api/vinculos").then(setData).catch((e) => toast.error(e.message));
+  useEffect(() => { load(); }, []);
+
+  const runSync = async () => {
+    setSyncing(true);
+    try {
+      const r = await api<{ atualizados: number; itensCriados: number; fornecedoresCriados?: string[] }>(
+        "/api/sync-saldos", { method: "POST" });
+      toast.success(`Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados`);
+      await load();
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setSyncing(false); }
+  };
+
+  const salvarDePara = async () => {
+    if (!dePara) return;
+    try {
+      const valor = dePara.value.trim();
+      await api("/api/suppliers", {
+        method: "PATCH",
+        body: JSON.stringify({ id: dePara.link.supplierId, licit: { id: dePara.link.licitId, licitName: valor === "" ? null : valor } }),
+      });
+      toast.success(`Nome na licitação gravado — ${dePara.link.productName} casa agora pelo nome cru`);
+      setDePara(null);
+      await load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
+  const confirmarLixeira = async () => {
+    if (!lixeira) return;
+    try {
+      await api("/api/products", { method: "PATCH", body: JSON.stringify({ id: lixeira.productId, active: false }) });
+      toast.success(`${lixeira.productName} inativado — sai do lançamento e do casamento (histórico intacto)`);
+      setLixeira(null);
+      await load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
+  if (!data) return <Loading />;
+  // pendência de vínculo: casa pelo nome do produto (renomear quebra), saldo
+  // zerado ou saldo que não veio da última sincronização
+  const pend = (l: VinculoLink) => !l.licitName || l.balance <= 0.001 || l.foraSync;
+  const q = busca.trim().toLowerCase();
+  const casa = (s: string) => q === "" || s.toLowerCase().includes(q);
+  const linksVis = data.links.filter((l) =>
+    (!soPend || pend(l)) && casa(`${l.productName} ${l.supplierName} ${l.licitName ?? ""}`));
+  const semVis = data.semVinculo.filter((s) =>
+    (mostroEstoc || !s.isStockable) && casa(`${s.productName} ${s.category}`));
+  const fmtDin = (v: number | null) =>
+    v == null ? "" : ` · R$ ${v.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}`;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2 items-center">
+        <Button size="sm" variant="secondary" onClick={runSync} disabled={syncing} title="Lê os empenhos ativos do contratos e atualiza os saldos dos vínculos">
+          {syncing ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          Sincronizar saldos
+        </Button>
+        <span className="text-xs text-muted-foreground">
+          {data.lastSync
+            ? `última sync ${new Date(data.lastSync.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} (${data.lastSync.via})`
+            : "nunca sincronizou — o saldo mostrado pode estar velho"}
+          {" · perecível = saldo do contratos · estocável CD = saldo físico do estoque"}
+        </span>
+      </div>
+
+      {/* contagens — o raio-X de cabeça: se tudo verde/zero, o sync está sadio */}
+      <div className="flex flex-wrap gap-1.5">
+        <Badge variant="outline" className="h-6 text-xs">{data.stats.casados} casados com o contrato</Badge>
+        {data.stats.deParaVazio > 0 && (
+          <Badge className="h-6 text-xs bg-amber-500 text-white" title="Casam pelo nome do produto — renomear quebra o casamento">
+            {data.stats.deParaVazio} sem nome na licitação
+          </Badge>
+        )}
+        {data.stats.saldo0 > 0 && (
+          <Badge className="h-6 text-xs bg-red-600 text-white" title="Saldo do contrato zerado — na bandeja estes itens bloqueiam a confirmação até haver empenho novo lá">
+            {data.stats.saldo0} saldo 0
+          </Badge>
+        )}
+        {data.stats.foraSync > 0 && (
+          <Badge className="h-6 text-xs bg-amber-500 text-white" title="NÃO vieram da última sincronização (planilha antiga ou contrato encerrado) — o saldo deles parou de se atualizar">
+            {data.stats.foraSync} fora do contratos
+          </Badge>
+        )}
+        <Badge variant="outline" className="h-6 text-xs">{data.stats.semVinculo} sem vínculo</Badge>
+        {data.stats.semVinculoPerecEmUso > 0 && (
+          <Badge className="h-6 text-xs bg-red-600 text-white" title="Perecível sem vínculo que aparece nos pedidos recentes — a bandeja sai com o nome do produto">
+            {data.stats.semVinculoPerecEmUso} perecível sem vínculo EM USO
+          </Badge>
+        )}
+        {data.stats.duplicatas > 0 && (
+          <Badge className="h-6 text-xs bg-amber-500 text-white" title="Pares de produtos ativos que parecem o mesmo item — mantenha o casado e lixeire o outro">
+            {data.stats.duplicatas} duplicata{data.stats.duplicatas > 1 ? "s" : ""} provável{data.stats.duplicatas > 1 ? "is" : ""}
+          </Badge>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="buscar produto, fornecedor ou nome no contrato" className="h-8 w-72 pl-8 text-sm" />
+        </div>
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+          <Switch checked={!soPend} onCheckedChange={(v) => setSoPend(!v)} /> mostrar todos os vínculos
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+          <Switch checked={mostroEstoc} onCheckedChange={setMostroEstoc} /> mostrar estocáveis CD sem vínculo
+        </label>
+      </div>
+
+      {/* 1 — casados: a resposta da "Abobrinha". O nome à direita é o que CASA
+          no contratos mesmo depois de renomear e mudar a categoria aqui. */}
+      <Card><CardContent className="p-0">
+        <div className="px-4 py-2.5 border-b text-sm font-semibold">
+          Casados com o contrato
+          <span className="font-normal text-muted-foreground"> — o nome que casa lá e o saldo de onde ele veio</span>
+        </div>
+        <div className="max-h-[26rem] overflow-y-auto thin-scroll divide-y">
+          {linksVis.map((l) => (
+            <div key={l.licitId} className="px-4 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <span className="font-medium">{l.productName}</span>
+              <span className="text-xs text-muted-foreground">({l.unit})</span>
+              {l.isAF && <Badge className="h-5 bg-emerald-600 text-white text-[10px]"><Leaf className="w-3 h-3" /> AF</Badge>}
+              <span className="text-xs text-muted-foreground truncate max-w-56" title={`fornecedor: ${l.supplierName}`}>{l.supplierName}</span>
+              {l.emUso && <Badge variant="outline" className="h-5 text-[10px]">em uso</Badge>}
+              {!l.licitName && (
+                <Badge className="h-5 text-[10px] bg-amber-500 text-white" title="Casa pelo nome do produto — renomear o produto quebra o casamento. Preencha o nome na licitação (lápis à direita).">
+                  sem nome na licitação
+                </Badge>
+              )}
+              {l.balance <= 0.001 && (
+                <Badge className="h-5 text-[10px] bg-red-600 text-white" title="Saldo do contrato zerado — na bandeja, o item volta SALDO_INSUFICIENTE e bloqueia a confirmação">
+                  saldo 0
+                </Badge>
+              )}
+              {l.foraSync && (
+                <Badge className="h-5 text-[10px] bg-amber-500 text-white" title="Este vínculo NÃO veio da última sincronização — item de planilha antiga ou contrato encerrado; o saldo dele está congelado">
+                  fora do contratos
+                </Badge>
+              )}
+              <span className="ml-auto text-xs text-muted-foreground tabular-nums shrink-0">
+                casa como{" "}
+                <span className={cn("font-medium", l.licitName ? "text-foreground" : "text-amber-600")} title={l.licitName ?? "Sem DE_PARA: casamento pelo nome do produto"}>
+                  {l.licitName ? l.licitName : "(nome do produto)"}
+                </span>
+                {` · saldo ${l.balance.toLocaleString("pt-BR")}${fmtDin(l.balanceMoney)}${l.balanceTotal != null ? ` · teto ${l.balanceTotal.toLocaleString("pt-BR")}` : ""}`}
+              </span>
+              <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setDePara({ link: l, value: l.licitName ?? "" })} title="Corrigir o nome na licitação (DE_PARA)" aria-label="Corrigir nome na licitação">
+                <Pencil className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+          ))}
+          {linksVis.length === 0 && <div className="px-4 py-6 text-sm text-muted-foreground">Nenhum vínculo no recorte atual.</div>}
+        </div>
+      </CardContent></Card>
+
+      {/* 2 — sem vínculo: perecível aqui é risco na bandeja; estocável CD é
+          a natureza dele (compra/estoque próprio), só aparece se ligar o filtro */}
+      <Card><CardContent className="p-0">
+        <div className="px-4 py-2.5 border-b text-sm font-semibold">
+          Sem vínculo com o contrato
+          <span className="font-normal text-muted-foreground"> — perecível aqui é risco na bandeja; estocável CD é normal</span>
+        </div>
+        <div className="max-h-72 overflow-y-auto thin-scroll divide-y">
+          {semVis.map((s) => (
+            <div key={s.productId} className="px-4 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <span className="font-medium">{s.productName}</span>
+              <span className="text-xs text-muted-foreground">({s.unit})</span>
+              {s.isStockable
+                ? <Badge variant="outline" className="h-5 text-[10px]">estocável CD — normal</Badge>
+                : <Badge className="h-5 text-[10px] bg-amber-500 text-white">perecível sem vínculo</Badge>}
+              {s.emUso && <Badge variant="outline" className="h-5 text-[10px]">em uso</Badge>}
+              <span className="ml-auto text-xs text-muted-foreground truncate max-w-72">
+                {s.isStockable ? "não vai para a bandeja · saldo válido = físico" : "se for pedido, a bandeja sai com ESTE nome — pode não casar lá"}
+              </span>
+              <Button size="sm" variant="ghost" className="h-8 w-8 p-0 shrink-0" onClick={() => setLixeira({ productId: s.productId, productName: s.productName })} title="Inativar (lixeira) — o histórico fica" aria-label="Inativar produto">
+                <PowerOff className="w-3.5 h-3.5 text-amber-500" />
+              </Button>
+            </div>
+          ))}
+          {semVis.length === 0 && <div className="px-4 py-6 text-sm text-muted-foreground">Nada sem vínculo neste recorte.</div>}
+        </div>
+      </CardContent></Card>
+
+      {/* 3 — duplicatas: o caso do "gás" — o do estoque e o do contrato vivos
+          ao mesmo tempo. Regra: fica o que casa com o contrato (com saldo), o
+          outro ganha a lixeira. O motivo diz por que o par foi suspeitado. */}
+      <Card><CardContent className="p-0">
+        <div className="px-4 py-2.5 border-b text-sm font-semibold">
+          Duplicatas prováveis
+          <span className="font-normal text-muted-foreground"> — mantenha o casado com o contrato e lixeire o outro</span>
+        </div>
+        <div className="max-h-72 overflow-y-auto thin-scroll divide-y">
+          {data.duplicatas.map((d, i) => (
+            <div key={`${d.a.id}:${d.b.id}:${i}`} className="px-4 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              {[d.a, d.b].map((m) => (
+                <span key={m.id} className="inline-flex items-center gap-1.5 min-w-0">
+                  <span className="font-medium truncate max-w-56" title={m.name}>{m.name}</span>
+                  <span className="text-xs text-muted-foreground">({m.unit})</span>
+                  {m.contrato
+                    ? <Badge variant="outline" className="h-5 text-[10px] shrink-0">casado: {m.contrato}</Badge>
+                    : <Badge variant="outline" className="h-5 text-[10px] shrink-0 text-muted-foreground">sem vínculo</Badge>}
+                  <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setLixeira({ productId: m.id, productName: m.name })} title="Inativar este" aria-label="Inativar produto">
+                    <PowerOff className="w-3.5 h-3.5 text-amber-500" />
+                  </Button>
+                </span>
+              ))}
+              <Badge variant="outline" className="h-5 text-[10px] shrink-0">{d.motivo}</Badge>
+            </div>
+          ))}
+          {data.duplicatas.length === 0 && <div className="px-4 py-6 text-sm text-muted-foreground">Nenhuma duplicata suspeita — catálogo limpo.</div>}
+        </div>
+      </CardContent></Card>
+
+      {dePara && (
+        <Dialog open onOpenChange={(v) => !v && setDePara(null)}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Nome na licitação (DE_PARA)</DialogTitle>
+              <DialogDescription>
+                É o nome CRU do item no sistema do contratos — o que a sincronização e a bandeja usam para casar.
+                Renomear o produto NÃO mexe aqui; este campo é a âncora do vínculo.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="text-sm text-muted-foreground">
+              Produto: <span className="font-medium text-foreground">{dePara.link.productName}</span> · fornecedor {dePara.link.supplierName}
+            </div>
+            <Input value={dePara.value} onChange={(e) => setDePara({ ...dePara, value: e.target.value })} placeholder="ex.: TOMATE LONGA VIDA SALG KG" className="qty-input" />
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDePara(null)}>Cancelar</Button>
+              <Button onClick={salvarDePara}>Gravar</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      <AlertDialog open={!!lixeira} onOpenChange={(v) => !v && setLixeira(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Inativar “{lixeira?.productName}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Sai do lançamento, da grade e do casamento com o contrato (o histórico fica intacto).
+              Use quando é o gêmeo duplicado e o OUTRO é o que casa com o contrato.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmarLixeira}>Inativar</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   );
 }
 

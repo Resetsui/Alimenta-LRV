@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.5
+# LRV Alimenta · v0.6.6
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -2628,6 +2628,50 @@ recomenda para deploys no Vercel.
   montado fora da tela do sistema — nada da interface (tabelas, colunas
   congeladas) vaza para o papel em nenhuma impressão (pedidos, guias e
   relatórios).
+
+## Atualizando para a v0.6.6 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `Alimenta-LRV-v0.66-patch.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.66-patch.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+## O que mudou na v0.6.6 (aba Vínculos de contrato)
+
+- **Cadastros › Vínculos — o raio-X de quem vem do contrato** (pergunta do
+  gestor: "como sei que a Abobrinha é o item do contrato se eu já renomeei e
+  mudei a categoria?", "o gás do meu estoque e o gás do contrato estão os dois
+  ativos — qual vale?"). Para cada vínculo a aba mostra AO VIVO: produto local,
+  fornecedor, **o nome cru que casa no contratos (DE_PARA)** e o saldo em
+  unidade / R$ / teto licitado, com três flags: **sem nome na licitação**
+  (renomear o produto quebraria o casamento — corrigir pelo lápis na própria
+  linha), **saldo 0** (esses itens bloqueiam a confirmação na bandeja até
+  haver empenho novo lá) e **fora do contratos** (o saldo NÃO veio da última
+  sincronização — planilha antiga ou contrato encerrado; o espelho dele parou
+  de se atualizar). Busca por produto/fornecedor e filtro **só pendências**
+  (padrão) — com tudo verde, o sync está sadio.
+- **Sem vínculo, separado por natureza**: **perecível** sem vínculo é RISCO
+  (se for pedido, a bandeja sai com o nome do produto e pode não casar lá) e
+  fica sempre visível, com marca de "em uso" (pedidos das últimas 8 semanas);
+  **estocável CD** sem vínculo é NORMAL (compra/estoque próprio, nunca sai na
+  bandeja, saldo válido = o físico) e só aparece com o interruptor. Lixeira
+  na linha, com confirmação — o histórico fica intacto.
+- **Duplicatas prováveis** — pares de produtos ATIVOS que parecem o mesmo
+  item: mesmo nome normalizado, um nome contém o outro, ou compartilham um
+  **identificador único com número** ("p45" — exatamente o caso do gás;
+  tamanho de embalagem tipo "500g" NÃO conta, é coincidência de pacote). A
+  regra: mantém o que casa com o contrato e lixeira o outro — 1 clique com
+  confirmação. A noção de "mesmo nome" é a MESMA função norm() da
+  sincronização: a tela nunca trata como duplicata um par que o sync considera
+  distinto.
+- **Sincronizar saldos também está aqui**: corrigiu DE_PARA, lixeirou o
+  gêmeo, renomeou o importado → clicou, sincronizou, os flags viram na hora.
 
 ## Atualizando para a v0.6.5 (patch — no Codespace, ~1 min)
 
