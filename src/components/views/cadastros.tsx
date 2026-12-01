@@ -786,7 +786,14 @@ function ProdutosTab() {
               <Switch id="stk" checked={form.isStockable ?? false} onCheckedChange={(v) => setForm((f) => ({ ...f, isStockable: v }))} />
               <Label htmlFor="stk">Estocável (sai do CD)</Label>
             </div>
-            <div className="space-y-1.5"><Label>Código (CD)</Label><Input value={form.licitCode ?? ""} onChange={(e) => setForm((f) => ({ ...f, licitCode: e.target.value }))} /></div>
+            {/* v0.64 — o código vale para TODO item (estocável ou não): é o
+                mesmo código do Betha (prefeitura) e da planilha do CD; a baixa
+                (Relatórios › Betha) precisa dele em cada produto */}
+            <div className="space-y-1.5">
+              <Label>Código (CD / Betha)</Label>
+              <Input value={form.licitCode ?? ""} onChange={(e) => setForm((f) => ({ ...f, licitCode: e.target.value }))} />
+              <p className="text-[11px] text-muted-foreground">código do item na prefeitura — preencha para todo produto, estocável ou não; a exportação de baixa do Betha usa este código.</p>
+            </div>
             <div className="space-y-1.5"><Label>Marca aprovada</Label><Input value={form.approvedBrand ?? ""} onChange={(e) => setForm((f) => ({ ...f, approvedBrand: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Preço ref. 1º sem</Label><Input type="number" step="any" value={form.price ?? 0} onChange={(e) => setForm((f) => ({ ...f, price: Number(e.target.value) }))} /></div>
             <div className="space-y-1.5"><Label>Preço ref. 2º sem</Label><Input type="number" step="any" value={form.price2 ?? 0} onChange={(e) => setForm((f) => ({ ...f, price2: e.target.value === "" ? null : Number(e.target.value) }))} /></div>

@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.63
+# LRV Alimenta · v0.6.4
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -2628,6 +2628,43 @@ recomenda para deploys no Vercel.
   montado fora da tela do sistema — nada da interface (tabelas, colunas
   congeladas) vaza para o papel em nenhuma impressão (pedidos, guias e
   relatórios).
+
+## Atualizando para a v0.6.4 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `Alimenta-LRV-v0.64-patch.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.64-patch.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+## O que mudou na v0.6.4 (baixa no Betha + marca do produto)
+
+- **Export Betha na tela Relatórios.** Botão novo **Betha** ao lado do XLSX: o
+  auxiliar administrativo ou o estoquista escolhe **por semana** ou **mês
+  completo** (com ano e mês próprios do popover, independentes da aba ativa) e
+  sai a planilha `baixa-betha-<período>.xlsx` com o que a baixa precisa:
+  **nome do produto, código e quantidade pedida POR ESCOLA**. Quatro
+  abas: “Betha · por escola” (escola a escola), “Betha · por produto” (com
+  autofiltro), “Betha · matriz” (produto × escola para conferência) e
+  “Sem código”. A fonte é a mesma do relatório de consumo (os lançamentos das
+  escolas) e o export vale **sempre para todas as unidades com pedido** — o
+  filtro de unidades da tela não encolhe a baixa por engano.
+- **O código do item agora é do Betha também.** O campo do cadastro que antes
+  era só “Código (CD)” virou **“Código (CD / Betha)”**, com a dica de preencher
+  para TODO item — estocável ou não (hortaliça, fruta, carne também precisam de
+  código para a baixa). Itens usados no período que estão sem código saem com a
+  célula vazia no export e listados na aba “Sem código”, com aviso na hora do
+  download.
+- **Marca aprovada em mais lugares (sem poluir).** Já existia no cadastro, no
+  CSV de cadastros, no selo do lançamento e na guia impressa. Agora também: na
+  tela **Estoque CD** (mesma linha da categoria, texto discreto) e como coluna
+  **“Marca”** no XLSX “Por produto” do relatório de consumo. Na tela do
+  relatório não entrou de propósito — é informação secundária.
 
 ## Atualizando para a v0.6.3 (patch — no Codespace, ~1 min)
 

@@ -6,7 +6,7 @@ import { api, fmtQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { PHASE_ORDER, phaseOf } from "@/lib/phases";
 import { shortSchool } from "@/lib/school-format";
-import { semesterOf } from "@/lib/calendar";
+import { semesterOf, fmtBR } from "@/lib/calendar";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -18,7 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   FileBarChart, LoaderCircle, FileSpreadsheet, Printer, School, LayoutGrid,
   Search, X, TrendingUp, Activity, Wallet, CalendarDays, UtensilsCrossed, ChevronDown,
-  ArrowUp, ArrowDown, ChevronsUpDown,
+  ArrowUp, ArrowDown, ChevronsUpDown, Landmark,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { CatDot } from "@/lib/cat-tone";
@@ -60,7 +60,7 @@ interface SchoolLite {
 }
 interface Row {
   productId: string; name: string; unit: string; category: string;
-  origin: string; isStockable: boolean;
+  origin: string; isStockable: boolean; brand: string | null;
   total: number; value: number; avgPrice: number; sem1: number; sem2: number;
   byTime: number[]; bySchool: Record<string, number>;
 }
@@ -87,6 +87,20 @@ interface ReportData {
   bySchool: SchoolAgg[];
   rows: Row[];
   rodape?: string;
+}
+
+// v0.64 — resposta do /api/reports/betha (baixa da prefeitura: semana ou mês)
+interface BethaRow {
+  productId: string; name: string; unit: string; category: string;
+  brand: string | null; codigo: string | null; total: number;
+  bySchool: Record<string, number>;
+}
+interface BethaData {
+  year: number; month: number; weekId: string | null;
+  period: { label: string; semanas: number; de: string | null; ate: string | null };
+  schools: { id: string; name: string; isProduction: boolean }[];
+  rows: BethaRow[];
+  semCodigo: { id: string; name: string; unit: string; category: string; brand: string | null }[];
 }
 
 const MESES = ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
@@ -210,6 +224,33 @@ export function RelatoriosView() {
   const [rankSort, setRankSort] = useState<SortState>({ key: "custo", dir: -1 });
   const [prodSort, setProdSort] = useState<SortState | null>(null);
   const [matSort, setMatSort] = useState<SortState | null>(null);
+
+  // ── v0.64 — export Betha (baixa da prefeitura) ─────────────────────────────
+  // O auxiliar administrativo/estoquista pega aqui a planilha e dá baixa lá:
+  // nome do produto, código do cadastro e a quantidade pedida POR ESCOLA no
+  // período — uma SEMANA ou o MÊS COMPLETO (as duas opções do popover).
+  const [bethaOpen, setBethaOpen] = useState(false);
+  const [bethaMode, setBethaMode] = useState<"week" | "month">("month");
+  const [bethaMonth, setBethaMonth] = useState(month);
+  const [bethaWeek, setBethaWeek] = useState("");
+  const [bethaWeeks, setBethaWeeks] = useState<{ id: string; startDate: string; endDate: string; monthIndex: number }[]>([]);
+  const [bethaBusy, setBethaBusy] = useState(false);
+
+  // semanas do ano escolhido — só carrega quando o popover abre (o ano é o
+  // mesmo seletor da tela); trocar de ano limpa a semana marcada
+  useEffect(() => {
+    if (!bethaOpen) return;
+    api<{ weeks: { id: string; startDate: string; endDate: string; monthIndex: number }[] }>(`/api/weeks?year=${year}`)
+      .then((r) => setBethaWeeks(r.weeks ?? []))
+      .catch(() => setBethaWeeks([]));
+    setBethaWeek("");
+  }, [bethaOpen, year]);
+
+  // o mês do Betha nasce do filtro da tela, mas o popover tem o dele — o
+  // export é semana/mês e não depende da aba (mensal/semestral/anual) ativa
+  const semanasDoMes = bethaWeeks
+    .filter((w) => w.monthIndex === bethaMonth)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
 
   // catálogo de unidades (filtro) + anos disponíveis (do calendário real)
   useEffect(() => {
@@ -362,8 +403,10 @@ export function RelatoriosView() {
     ws0["!cols"] = [{ wch: 36 }, { wch: 64 }];
     XLSX.utils.book_append_sheet(wb, ws0, "Resumo");
 
-    // aba 2 — por produto (× semana/mês) com autofiltro e rodapé de custo
-    const head1 = ["Produto", "Un", "Categoria", ...data.timeCols.map((x) => x.label), "TOTAL",
+    // aba 2 — por produto (× semana/mês) com autofiltro e rodapé de custo.
+    // v0.64 — coluna "Marca" (informação secundária do cadastro): ajuda a
+    // conferir item por item sem mudar nada na tela
+    const head1 = ["Produto", "Un", "Categoria", "Marca", ...data.timeCols.map((x) => x.label), "TOTAL",
       ...(isYear ? ["1º sem", "2º sem"] : []), "Custo est. (R$)", "Preço médio (R$)"];
     const ws1 = XLSX.utils.aoa_to_sheet([
       [`Relatório de consumo — ${data.period.label} — ${selLabel}`],
@@ -371,21 +414,22 @@ export function RelatoriosView() {
       [],
       head1,
       ...data.rows.map((r) => [
-        r.name, r.unit, r.category, ...r.byTime.map((v) => v), r.total,
+        r.name, r.unit, r.category, r.brand ?? "", ...r.byTime.map((v) => v), r.total,
         ...(isYear ? [r.sem1, r.sem2] : []), Number(r.value.toFixed(2)), Number(r.avgPrice.toFixed(3)),
       ]),
       // rodapé: só o R$ soma (quantidades não somam kg com un — mesma regra
       // do Estoque CD); uma célula de custo por coluna de tempo. v0.43: a
       // célula do TOTAL entra como vazia ANTES dos semestres — sem ela o R$
-      // geral caía na coluna "1º sem" e tudo deslocava uma coluna à esquerda
-      ["CUSTO ESTIMADO (R$)", "", "",
+      // geral caía na coluna "1º sem" e tudo deslocava uma coluna à esquerda.
+      // v0.64: uma vazia a mais pela coluna Marca
+      ["CUSTO ESTIMADO (R$)", "", "", "",
         ...data.timeCols.map((tc) => Number(tc.custo.toFixed(2))),
         "",
         ...(isYear ? [Number(data.totals.custoSem1.toFixed(2)), Number(data.totals.custoSem2.toFixed(2))] : []),
         Number(data.totals.custo.toFixed(2)), ""],
     ]);
     ws1["!cols"] = [
-      { wch: 32 }, { wch: 5 }, { wch: 24 },
+      { wch: 32 }, { wch: 5 }, { wch: 24 }, { wch: 18 },
       ...data.timeCols.map(() => ({ wch: 10 })), { wch: 10 },
       ...(isYear ? [{ wch: 9 }, { wch: 9 }] : []),
       { wch: 15 }, { wch: 14 },
@@ -460,6 +504,107 @@ export function RelatoriosView() {
 
   const doPrint = () => setTimeout(() => window.print(), 100);
 
+  // ── v0.64 — XLSX da baixa no Betha ──────────────────────────────────────────
+  // Abas: "Betha · por escola" (fluxo da baixa: escola a escola), "Betha · por
+  // produto" (o recorte pedido: nome > código > escola > quantidade, com
+  // autofiltro), "Betha · matriz" (conferência visual: linha = produto, coluna
+  // = escola) e "Sem código" (só quando falta código — cadastrar antes).
+  // SEMPRE todas as unidades com pedido no período: a baixa é da rede inteira,
+  // independente do filtro de unidades da tela (uma marcação esquecida aqui
+  // não pode encolher a baixa lá).
+  const exportBetha = async () => {
+    setBethaBusy(true);
+    try {
+      const q = new URLSearchParams({ year: String(year), month: String(bethaMonth) });
+      if (bethaMode === "week" && bethaWeek) q.set("weekId", bethaWeek);
+      const r = await api<BethaData>(`/api/reports/betha?${q.toString()}`);
+      const XLSX = await import("xlsx");
+      const wb = XLSX.utils.book_new();
+      const gerado = new Date().toLocaleString("pt-BR");
+      const codigoOuVazio = (c: string | null) => c ?? ""; // vazio = sem código (fica na aba "Sem código")
+
+      // aba 1 — por escola: ordena produto A→Z dentro de cada escola
+      const linhasEscola: (string | number)[][] = [];
+      for (const s of r.schools) {
+        for (const row of r.rows) {
+          const qtd = row.bySchool[s.id] ?? 0;
+          if (qtd > 0) linhasEscola.push([s.name, row.name, codigoOuVazio(row.codigo), row.unit, qtd]);
+        }
+      }
+      const wsA = XLSX.utils.aoa_to_sheet([
+        [`Baixa no Betha — ${r.period.label}`],
+        [`Quantidade pedida por escola · gerado em ${gerado}`],
+        [],
+        ["Escola", "Produto", "Código", "Un", "Quantidade"],
+        ...linhasEscola,
+      ]);
+      wsA["!cols"] = [{ wch: 40 }, { wch: 36 }, { wch: 12 }, { wch: 6 }, { wch: 12 }];
+      XLSX.utils.book_append_sheet(wb, wsA, "Betha · por escola");
+
+      // aba 2 — por produto: o recorte pedido pelo Betha (nome > código > escola)
+      const linhasProduto: (string | number)[][] = [];
+      for (const row of r.rows) {
+        for (const s of r.schools) {
+          const qtd = row.bySchool[s.id] ?? 0;
+          if (qtd > 0) linhasProduto.push([row.name, codigoOuVazio(row.codigo), row.unit, s.name, qtd]);
+        }
+      }
+      const wsB = XLSX.utils.aoa_to_sheet([
+        [`Baixa no Betha — ${r.period.label}`],
+        [`Quantidade pedida por escola · gerado em ${gerado}`],
+        [],
+        ["Produto", "Código", "Un", "Escola", "Quantidade"],
+        ...linhasProduto,
+      ]);
+      wsB["!cols"] = [{ wch: 36 }, { wch: 12 }, { wch: 6 }, { wch: 40 }, { wch: 12 }];
+      // autofiltro no cabeçalho (linha 4) para filtrar por escola/código
+      wsB["!autofilter"] = { ref: `A4:E${4 + linhasProduto.length}` };
+      XLSX.utils.book_append_sheet(wb, wsB, "Betha · por produto");
+
+      // aba 3 — matriz de conferência (linha = produto, coluna = escola)
+      if (r.schools.length > 0) {
+        const wsC = XLSX.utils.aoa_to_sheet([
+          [`Baixa no Betha — conferência — ${r.period.label}`],
+          [],
+          ["Produto", "Código", "Un", ...r.schools.map((s) => shortSchool(s.name, 16)), "TOTAL"],
+          ...r.rows.map((row) => [
+            row.name, codigoOuVazio(row.codigo), row.unit,
+            ...r.schools.map((s) => row.bySchool[s.id] ?? 0),
+            row.total,
+          ]),
+        ]);
+        wsC["!cols"] = [{ wch: 36 }, { wch: 12 }, { wch: 6 }, ...r.schools.map(() => ({ wch: 12 })), { wch: 10 }];
+        XLSX.utils.book_append_sheet(wb, wsC, "Betha · matriz");
+      }
+
+      // aba 4 — pendências: itens usados no período que estão sem código
+      if (r.semCodigo.length > 0) {
+        const wsD = XLSX.utils.aoa_to_sheet([
+          ["Itens SEM código — cadastrar antes de fechar a baixa no Betha"],
+          ["O código fica no Cadastros › Produtos › campo “Código (CD)” — vale para todo item, estocável ou não."],
+          [],
+          ["Produto", "Categoria", "Un", "Marca"],
+          ...r.semCodigo.map((p) => [p.name, p.category, p.unit, p.brand ?? ""]),
+        ]);
+        wsD["!cols"] = [{ wch: 36 }, { wch: 26 }, { wch: 6 }, { wch: 18 }];
+        XLSX.utils.book_append_sheet(wb, wsD, "Sem código");
+      }
+
+      const fname = `baixa-betha-${r.period.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.xlsx`;
+      XLSX.writeFile(wb, fname);
+      if (r.semCodigo.length > 0) {
+        toast.warning(`XLSX exportado — ${r.semCodigo.length} item(ns) sem código (aba “Sem código”)`);
+      } else {
+        toast.success("XLSX exportado");
+      }
+      setBethaOpen(false);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBethaBusy(false);
+    }
+  };
+
   // colunas da tabela de produto (o cabeçalho usa a MESMA lista canônica da API):
   // produto + un + timeCols (+ 1º/2º sem no anual) + TOTAL + custo est. + R$/un
   const prodCols = (data?.timeCols.length ?? 0) + 5 + (isYear ? 2 : 0);
@@ -471,6 +616,65 @@ export function RelatoriosView() {
           <Button variant="outline" onClick={exportXlsx} disabled={!data || data.rows.length === 0}>
             <FileSpreadsheet className="w-4 h-4" /> XLSX
           </Button>
+          {/* v0.64 — baixa no Betha: semana ou mês completo, quantidade por escola */}
+          <Popover open={bethaOpen} onOpenChange={setBethaOpen}>
+            <PopoverTrigger asChild>
+              <Button variant="outline" data-rep="betha">
+                <Landmark className="w-4 h-4" /> Betha
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-80" align="end">
+              <div className="space-y-3">
+                <div>
+                  <div className="text-sm font-semibold">Baixa no Betha</div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Planilha para o auxiliar/estoquista dar baixa lá: nome, código e quantidade pedida por escola.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button size="sm" variant={bethaMode === "week" ? "default" : "outline"} onClick={() => setBethaMode("week")}>
+                    Por semana
+                  </Button>
+                  <Button size="sm" variant={bethaMode === "month" ? "default" : "outline"} onClick={() => setBethaMode("month")}>
+                    Mês completo
+                  </Button>
+                </div>
+                <Select
+                  value={String(bethaMonth)}
+                  onValueChange={(v) => { setBethaMonth(Number(v)); setBethaWeek(""); }}
+                >
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {MESES.slice(2).map((m, i) => <SelectItem key={m} value={String(i + 2)}>{m} de {year}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                {bethaMode === "week" && (
+                  <Select value={bethaWeek} onValueChange={setBethaWeek}>
+                    <SelectTrigger className="h-9"><SelectValue placeholder="escolha a semana" /></SelectTrigger>
+                    <SelectContent>
+                      {semanasDoMes.length === 0 && (
+                        <div className="px-3 py-2 text-xs text-muted-foreground">Nenhuma semana deste mês no calendário.</div>
+                      )}
+                      {semanasDoMes.map((w) => (
+                        <SelectItem key={w.id} value={w.id}>
+                          Semana de {fmtBR(new Date(w.startDate))}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                <Button className="w-full" onClick={exportBetha} disabled={bethaBusy || (bethaMode === "week" && !bethaWeek)}>
+                  {bethaBusy
+                    ? <LoaderCircle className="w-4 h-4 animate-spin" />
+                    : <FileSpreadsheet className="w-4 h-4" />}
+                  Exportar planilha da baixa
+                </Button>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  Sempre todas as unidades com pedido no período. Itens sem código saem com a célula vazia e numa aba “Sem código”.
+                </p>
+              </div>
+            </PopoverContent>
+          </Popover>
           <Button variant="outline" onClick={doPrint} disabled={!data || data.rows.length === 0}>
             <Printer className="w-4 h-4" /> Imprimir
           </Button>

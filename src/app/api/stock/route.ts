@@ -67,6 +67,8 @@ export async function GET() {
       const l = layers.get(p.id) ?? { physical: 0, committed: 0, available: 0 };
       return {
         id: p.id, name: p.name, unit: p.unit, category: p.category, licitCode: p.licitCode,
+        // v0.64 — marca aprovada aparece na linha da categoria do estoque
+        approvedBrand: p.approvedBrand,
         active: p.active,
         physical: l.physical, committed: l.committed, available: l.available,
         toDispatch: l.committed, // a despachar = comprometido

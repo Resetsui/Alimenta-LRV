@@ -242,6 +242,9 @@ export async function GET(req: Request) {
     return {
       productId: pid, name: p.name, unit: p.unit, category: p.category,
       origin: p.origin, isStockable: p.isStockable,
+      // v0.64 — marca aprovada vai junto (informação secundária): só sai na
+      // coluna "Marca" do XLSX "Por produto"; na tela não entra para não poluir
+      brand: p.approvedBrand,
       total: pa.total, value: pa.value,
       avgPrice: pa.total > 0 ? pa.value / pa.total : 0,
       sem1: pa.sem1, sem2: pa.sem2,

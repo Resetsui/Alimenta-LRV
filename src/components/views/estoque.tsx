@@ -30,6 +30,7 @@ import { ProductCombobox } from "@/components/product-combobox";
 
 interface StockRow {
   id: string; name: string; unit: string; category: string; licitCode: string | null; active: boolean;
+  approvedBrand: string | null;
   physical: number; committed: number; available: number; toDispatch: number;
 }
 interface Movement { id: string; type: string; quantity: number; note: string | null; nf: string | null; createdAt: string; product: string; unit: string; by: string }
@@ -319,6 +320,9 @@ export function EstoqueView() {
                           usada no preview e na grade */}
                       <span className="block text-[10px] text-muted-foreground font-normal">
                         <CatDot cat={p.category} className="mr-1" />{p.category}
+                        {/* v0.64 — marca aprovada: informação secundária, na MESMA
+                            linha da categoria (não cria linha nem chama atenção) */}
+                        {p.approvedBrand && <span> · {p.approvedBrand}</span>}
                       </span>
                     </td>
                     <td className="px-2 py-1.5 text-xs text-muted-foreground">{p.licitCode ?? "—"}</td>
