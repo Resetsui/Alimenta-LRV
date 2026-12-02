@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { leCorpo, corpoRuim } from "@/lib/body";
 import { requireSession, isGestor } from "@/lib/auth";
 import { suggestPlan, applyPlan, type ApplyPlanItem } from "@/lib/distribuicao";
 import { fmtBR } from "@/lib/calendar";
@@ -32,7 +33,9 @@ export async function POST(req: Request) {
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição distribui" }, { status: 403 });
 
-  const body = await req.json() as { weekId: string; plans: ApplyPlanItem[] };
+  // v0.6.9 — JSON inválido responde 400 (era 500)
+  const body = (await leCorpo(req)) as { weekId: string; plans: ApplyPlanItem[] } | null;
+  if (!body) return corpoRuim();
   if (!body?.weekId || !Array.isArray(body.plans)) {
     return NextResponse.json({ error: "weekId e plans obrigatórios" }, { status: 400 });
   }

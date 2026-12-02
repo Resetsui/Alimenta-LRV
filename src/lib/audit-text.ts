@@ -35,6 +35,12 @@ export const ACTION_LABEL: Record<string, string> = {
   DISTRIBUIR: "Distribuição",
   DESPACHAR: "Despacho",
   SUPLEMENTO: "Guia suplementar",
+  // v0.6.9 — ações da aba Vínculos e do reset apareciam com o nome cru
+  CONFIRMAR_DUPLICATA: "Vínculo (está correto)",
+  REABRIR_DUPLICATA: "Vínculo (reabrir par)",
+  DESIGNORAR_CONTRATO: "Vínculo (deixar de ignorar)",
+  MESCLAR_PRODUTO: "Vínculo (mesclar)",
+  RESET_TESTES: "Reset de testes",
   CONFERIR: "Conferência",
   RESOLVER_CONFERENCIA: "Conferência",
   LANÇAR: "Lançamento",
@@ -382,6 +388,16 @@ export function describe(entry: AuditEntry): string {
       return `resolveu as divergências da conferência de ${school()} na semana ${wk()} — ${plural(n("aplicados"), "valor definido", "valores definidos")}, ${plural(n("removidos"), "linha removida", "linhas removidas")}`;
     case "DESPACHAR":
       return `confirmou o despacho da guia nº ${str(d.numero) || nm("guia")} para ${school()} — ${plural(n("itens"), "item", "itens")} · semana ${semanaDe(d.semana) || wk()}${d.lote ? " (lote da rota)" : ""}`;
+    case "CONFIRMAR_DUPLICATA":
+      return `marcou o par como correto (não é duplicata) — ${str(d.par).replace("|", " × ")}`;
+    case "REABRIR_DUPLICATA":
+      return `reabriu o par para nova análise — ${str(d.par).replace("|", " × ")}`;
+    case "DESIGNORAR_CONTRATO":
+      return `tirou da lista de ignorados do contrato o item “${str(d.nomeNormalizado)}” — volta a casar na próxima sincronização`;
+    case "MESCLAR_PRODUTO":
+      return `mesclou produtos — manteve “${str(d.manter)}” e removeu “${str(d.remover)}” (${n("itensMovidos")} de fornecedor movidos, ${n("itensFundidos")} fundidos)`;
+    case "RESET_TESTES":
+      return "rodou o reset de testes (catálogo, lançamentos e semanas de teste)";
     case "SUPLEMENTO":
       return `gerou guia suplementar para ${school()} — ${plural(n("itens"), "item", "itens")} · semana ${semanaDe(d.semana) || wk()}`;
 

@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.8
+# LRV Alimenta · v0.6.9
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -2628,6 +2628,32 @@ recomenda para deploys no Vercel.
   montado fora da tela do sistema — nada da interface (tabelas, colunas
   congeladas) vaza para o papel em nenhuma impressão (pedidos, guias e
   relatórios).
+
+## Atualizando para a v0.6.9 (patch da auditoria total de 02/12/2026)
+
+Correções da auditoria completa da base v0.6.8 (relatório `Auditoria-v068-relatorio.md`):
+
+1. **Ponte do recebimento reativada** — desde 13/11 a sincronização falhava ao ler os pedidos do contratos (consultava a tabela `Recebimento`, que na verdade se chama `recebimentos` no schema `controle`) e desligava a fase 2 em silêncio: recebimento de CD sinalizado lá **não virava entrada** no estoque daqui. A trilha mostrava `SYNC_SALDOS … recebimentos='ponte indisponível'` em toda corrida.
+2. **Saída de estoque sem trava** — `Perda`/`Baixa` (tela Estoque) e a **guia suplementar** aceitavam quantidade acima do saldo e deixavam o físico negativo sem aviso. Agora respondem 422 com o saldo disponível. Entrada e devolução seguem livres.
+3. **Corpos malformados** — JSON inválido em pedidos, estoque, distribuição, atribuições e bandeja respondiam HTTP 500; agora respondem 400. Quantidade de movimento só aceita número (ou texto numérico).
+4. **Trilha de auditoria** — as ações da aba Vínculos (está correto, reabrir par, deixar de ignorar, mesclar) e o reset apareciam com o nome cru; agora têm rótulo e frase.
+5. Pequenos: o backup JSON informa a versão certa; excluir produto também confere guias de despacho; “deslocar semanas seguintes” no calendário não cruza a fronteira do ano; `db-v051.sql` ganha o prefixo `controle.`; arquivo `.env.example` incluído.
+
+### Como aplicar (no Codespace, ~2 min)
+
+```bash
+cd /workspaces/Alimenta-LRV
+unzip Alimenta-LRV-v0.69-patch.zip -d .
+bun run build
+git add -A && git commit -m "v0.6.9: ponte do recebimento, trava de estoque e robustez (auditoria v0.6.8)" && git push
+```
+
+NÃO rode `bun run seed` na atualização — o seed zera o banco. NÃO é preciso `bun run db:push`: este patch não muda o banco.
+
+### Depois de aplicar: a primeira sincronização (importante)
+
+1. Entre como Adm e sincronize (aba Vínculos ou o botão de sincronizar). A resposta da trilha passa a mostrar `recebimentos` com contagem em vez de “ponte indisponível”.
+2. **Os recebimentos de CD sinalizados no contratos DEPOIS de 13/11 nunca viraram entrada aqui.** Na primeira sincronização eles entram todos de uma vez (nota “Contratos · Semana …”). Se o estoquista lançou alguma dessas entradas à mão nesse período, ela vai contar duas vezes: compare as entradas manuais desde 13/11 com as que a sincronização criar e ajuste a diferença — o caminho mais seguro é fazer a **contagem física do CD logo depois** da primeira sincronização.
 
 ## Atualizando para a v0.6.8 (patch + reset de testes — no Codespace, ~5 min)
 

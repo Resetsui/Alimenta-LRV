@@ -166,6 +166,9 @@ export async function PATCH(req: Request) {
           -- o deslocamento não reescreve o passado. FECHADA/ABERTA seguintes
           -- andam junto (operação ainda por vir).
           AND "status" <> 'ENVIADA'
+          -- v0.6.9 — o deslocamento não pode levar a semana para outro ano
+          -- (ela sumiria das listagens do ano, que filtram por yearId)
+          AND EXTRACT(YEAR FROM "startDate" + (${deltaDays} * interval '1 day')) = ${week.startDate.getUTCFullYear()}
       `;
       return { updated: u, moved: n };
     }, { timeout: 30000, maxWait: 15000 });

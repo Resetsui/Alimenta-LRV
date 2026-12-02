@@ -112,7 +112,9 @@ export async function POST(req: Request) {
   // volta na resposta em `recusados` para a tela avisar.
   let body: { weekId?: string; reenviarRecusados?: boolean };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "Corpo inválido" }, { status: 400, headers: NO_STORE }); }
-  const weekId = body.weekId ?? "";
+  // v0.6.9 — corpo null e weekId não-texto respondem 400 (era 500)
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Corpo inválido" }, { status: 400, headers: NO_STORE });
+  const weekId = typeof body.weekId === "string" ? body.weekId : "";
   const reenviar = body.reenviarRecusados === true;
   if (!weekId) return NextResponse.json({ error: "weekId é obrigatório" }, { status: 400, headers: NO_STORE });
 

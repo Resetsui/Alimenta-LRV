@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { leCorpo, corpoRuim } from "@/lib/body";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 
@@ -21,7 +22,9 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me || !isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
-  const b = await req.json() as { userId: string; schoolIds: string[] };
+  // v0.6.9 — JSON inválido responde 400 (era 500)
+  const b = (await leCorpo(req)) as { userId: string; schoolIds: string[] } | null;
+  if (!b) return corpoRuim();
   if (!b?.userId || !Array.isArray(b.schoolIds)) {
     return NextResponse.json({ error: "userId e schoolIds[] obrigatórios" }, { status: 422 });
   }

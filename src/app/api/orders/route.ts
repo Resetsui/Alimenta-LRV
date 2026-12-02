@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { leCorpo, corpoRuim } from "@/lib/body";
 import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { fmtBR } from "@/lib/calendar";
@@ -201,11 +202,12 @@ export async function POST(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
 
-  const b = await req.json() as {
+  const b = (await leCorpo(req)) as {
     action?: string; weekId?: string; supplierId?: string;
     items?: { productId: string; schoolId?: string | null; quantity: number }[]; reason?: string;
     cd?: boolean; schoolIds?: string[];
-  };
+  } | null;
+  if (!b) return corpoRuim(); // v0.6.9 — JSON inválido responde 400 (era 500)
   if (b?.action !== "extra" || !b.weekId || !b.supplierId || !Array.isArray(b.items)) {
     return NextResponse.json({ error: "action=extra, weekId, supplierId e items obrigatórios" }, { status: 422 });
   }

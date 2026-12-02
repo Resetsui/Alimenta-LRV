@@ -792,7 +792,7 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       WHERE o.status <> 'CANCELADO'
         AND (
           o.created_at >= now() - interval '18 months'
-          OR oi.id IN (SELECT "orderItemId" FROM "Recebimento" WHERE "orderItemId" IS NOT NULL)
+          OR oi.id IN (SELECT order_item_id FROM controle.recebimentos WHERE order_item_id IS NOT NULL)
         )
     `;
   } catch {

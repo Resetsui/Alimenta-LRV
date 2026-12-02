@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db, lockWeek } from "@/lib/db";
 import { requireSession, isGestor, canMoveStock } from "@/lib/auth";
 import { sign } from "@/lib/audit";
-import { confirmGuideStock } from "@/lib/estoque";
+import { confirmGuideStock, stockLayers } from "@/lib/estoque";
 import { fmtBR } from "@/lib/calendar";
 import { resolveUserNames } from "@/lib/usernames";
 import { leCorpo, corpoRuim } from "@/lib/body";
@@ -158,6 +158,20 @@ export async function POST(req: Request) {
     }
     if (valid.length === 0) {
       return NextResponse.json({ error: "Nenhum item válido — guia suplementar não nasce vazia" }, { status: 422 });
+    }
+
+    // v0.6.9 — a guia suplementar baixa o estoque AGORA: não pode passar do
+    // disponível (antes 500 kg com 21 kg disponíveis despachava e deixava o
+    // físico negativo em silêncio)
+    const camadas = await stockLayers(valid.map((v) => v.p.id));
+    const acima = valid.filter((v) => v.qty > (camadas.get(v.p.id)?.available ?? 0) + 0.001);
+    if (acima.length > 0) {
+      return NextResponse.json(
+        { error: `Saída maior que o disponível no CD — nada gravado: ${acima
+          .map((v) => `${v.p.name} (pedido ${v.qty}, disponível ${camadas.get(v.p.id)?.available ?? 0} ${v.p.unit})`)
+          .join("; ")}. Para compra, use pedido extra.` },
+        { status: 422 },
+      );
     }
 
     // v0.16 — guia + itens + baixa do estoque numa transação única (antes:

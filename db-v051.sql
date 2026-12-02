@@ -13,5 +13,5 @@
 -- gravando). Nota: CREATE INDEX CONCURRENTLY não pode rodar dentro de bloco
 -- transacional — se o editor reclamar, rode uma linha por vez sem BEGIN.
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "AuditLog_userName_idx" ON "AuditLog" ("userName");
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "AuditLog_action_idx" ON "AuditLog" ("action");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "AuditLog_userName_idx" ON controle."AuditLog" ("userName");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "AuditLog_action_idx" ON controle."AuditLog" ("action");

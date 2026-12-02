@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { leCorpo, corpoRuim } from "@/lib/body";
 import { requireSession, canMoveStock } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { stockLayers } from "@/lib/estoque";
@@ -130,17 +131,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista" }, { status: 403 });
   }
 
-  const body = await req.json() as { productId: string; type: string; quantity: number; note?: string; nf?: string; force?: boolean };
+  // v0.6.9 — corpo validado (JSON inválido/não-objeto responde 400, não 500)
+  const body = (await leCorpo(req)) as { productId: string; type: string; quantity: number; note?: string; nf?: string; force?: boolean } | null;
+  if (!body) return corpoRuim();
   const TYPES = ["ENTRADA", "PERDA", "BAIXA", "DEVOLUCAO"];
   if (!body?.productId || !TYPES.includes(body.type)) {
     return NextResponse.json({
       error: "productId e type (ENTRADA|PERDA|BAIXA|DEVOLUCAO) obrigatórios — contagem de prateleira é pelo botão “Contagem física”",
     }, { status: 400 });
   }
-  const q = Number(body.quantity);
+  // v0.6.9 — quantidade só como número (ou texto numérico): true virava 1 e "" virava 0
+  const rawQ = body.quantity as unknown;
+  const q = typeof rawQ === "number" ? rawQ : typeof rawQ === "string" && rawQ.trim() !== "" ? Number(rawQ) : NaN;
   if (!Number.isFinite(q) || q <= 0) return NextResponse.json({ error: "Quantidade inválida" }, { status: 422 });
   const prod = await db.product.findUnique({ where: { id: body.productId } });
   if (!prod?.isStockable) return NextResponse.json({ error: "Produto não é estocável" }, { status: 422 });
+  // v0.6.9 — perda/baixa acima do físico deixava o estoque negativo sem aviso
+  if (body.type === "PERDA" || body.type === "BAIXA") {
+    const fisico = (await stockLayers([prod.id])).get(prod.id)?.physical ?? 0;
+    if (q > fisico + 0.001) {
+      return NextResponse.json(
+        { error: `Saída maior que o estoque físico (${fisico} ${prod.unit}) — confira a quantidade; para corrigir o saldo use “Contagem física”`, fisico },
+        { status: 422 },
+      );
+    }
+  }
 
   await db.stockMovement.create({
     data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
