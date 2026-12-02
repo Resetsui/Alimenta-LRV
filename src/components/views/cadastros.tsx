@@ -51,6 +51,17 @@ interface SyncReport {
   // gravado (o seguro do nome livre para produtos antigos)
   licitPreenchidos?: number;
   semSaldoNoContratos: string[];
+  // v0.6.10 — o ciclo do contrato: itens que a sync desativou/reativou (o par
+  // sumiu/voltou no contratos), contratos vencidos (saldo não contado) e o nº
+  // dos contratos regravado nos fornecedores
+  semestrePreco?: number;
+  itensForaDoContrato?: string[];
+  itensReativados?: string[];
+  contratosVencidos?: { numero: string; fornecedor: string; fim: string }[];
+  contratosPorFornecedor?: { fornecedor: string; contratos: string; anterior: string | null }[];
+  // item de planilha que recebeu de volta o 1º sem do produto (sync antiga
+  // tinha posto o preço do contrato nas duas colunas)
+  preco1SemRestaurado?: string[];
   // v0.6.8 — CD com vínculo (preço/nome cru atualizados, saldo do contrato
   // NÃO gravado — o estoque de CD é físico) e itens do contratos que o
   // gestor tirou do catálogo (Setting contratoIgnorados — não nascem de novo)
@@ -991,12 +1002,15 @@ function FornecedoresTab() {
       // tirou do catálogo e a sync deixou de recriar
       const cd = r.cdVinculados ?? 0;
       const ignorados = r.ignoradosPulados ?? 0;
+      // v0.6.10 — item que saiu da grade porque o par sumiu do contratos
+      const fora = r.itensForaDoContrato?.length ?? 0;
       toast.success(
         `Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados`
         + (novos > 0 ? `, ${novos} produtos novos do contratos` : "")
         + (entradas > 0 ? `, ${entradas} entrada${entradas > 1 ? "s" : ""} no estoque` : "")
         + (cd > 0 ? `, ${cd} CD com vínculo (sem saldo do contrato)` : "")
-        + (ignorados > 0 ? `, ${ignorados} ignorado${ignorados > 1 ? "s" : ""} não recriado${ignorados > 1 ? "s" : ""}` : ""),
+        + (ignorados > 0 ? `, ${ignorados} ignorado${ignorados > 1 ? "s" : ""} não recriado${ignorados > 1 ? "s" : ""}` : "")
+        + (fora > 0 ? `, ${fora} item${fora > 1 ? "s" : ""} desativado${fora > 1 ? "s" : ""} (fora do contratos)` : ""),
       );
       load();
     } catch (e) { toast.error((e as Error).message); }
@@ -1358,6 +1372,63 @@ function FornecedoresTab() {
                   e renomear o importado com o nome bonito — nome de inativo não bloqueia, e a sincronização segue encontrando o importado. Zere ou inative pelo lápis se não servir.
                 </div>
               </div>
+            )}
+            {(syncReport?.itensForaDoContrato?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Desativados nesta sincronização — o contratos não tem mais este par ({syncReport!.itensForaDoContrato!.length})</div>
+                <div className="text-muted-foreground leading-relaxed">
+                  {syncReport!.itensForaDoContrato!.slice(0, 40).join(" · ")}
+                  {syncReport!.itensForaDoContrato!.length > 40 && " …"}
+                </div>
+                <div className="text-muted-foreground">
+                  Item que veio do contratos e saiu de lá (contrato vencido ou excluído, fornecedor fora do item), ou item de planilha antiga de um produto que hoje vem do contratos com outros fornecedores.
+                  Nada é apagado: o item só sai da grade e volta sozinho quando o par reaparecer no contratos. Se o item ainda vale, confira lá o contrato e o empenho dele.
+                </div>
+              </div>
+            )}
+            {(syncReport?.itensReativados?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Reativados — o par voltou ao contratos ({syncReport!.itensReativados!.length})</div>
+                <div className="text-muted-foreground leading-relaxed">{syncReport!.itensReativados!.slice(0, 40).join(" · ")}</div>
+              </div>
+            )}
+            {(syncReport?.contratosVencidos?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Contratos vencidos — saldo não contado ({syncReport!.contratosVencidos!.length})</div>
+                <div className="text-muted-foreground leading-relaxed">
+                  {syncReport!.contratosVencidos!.slice(0, 40).map((c) => `${c.numero} — ${c.fornecedor} (até ${c.fim})`).join(" · ")}
+                </div>
+                <div className="text-muted-foreground">
+                  O contratos recusa pedido em contrato vencido, então o saldo dele deixou de entrar aqui. Prorrogado lá, volta a valer na próxima sincronização.
+                </div>
+              </div>
+            )}
+            {(syncReport?.contratosPorFornecedor?.length ?? 0) > 0 && (
+              <div className="text-xs space-y-1">
+                <div className="font-semibold">Nº do contrato atualizado nos fornecedores ({syncReport!.contratosPorFornecedor!.length})</div>
+                <div className="mt-1 space-y-0.5 text-muted-foreground max-h-40 overflow-y-auto thin-scroll">
+                  {syncReport!.contratosPorFornecedor!.map((c) => (
+                    <div key={c.fornecedor}>{c.fornecedor}: {c.anterior ?? "—"} → {c.contratos}</div>
+                  ))}
+                </div>
+                <div className="text-muted-foreground">
+                  Vem do contratos a cada sincronização — todos os contratos não vencidos do fornecedor.
+                </div>
+              </div>
+            )}
+            {(syncReport?.preco1SemRestaurado?.length ?? 0) > 0 && (
+              <details className="text-xs" open>
+                <summary className="font-semibold cursor-pointer">Preço 1º sem recuperado do produto ({syncReport!.preco1SemRestaurado!.length})</summary>
+                <div className="mt-1 space-y-0.5 text-muted-foreground max-h-40 overflow-y-auto thin-scroll">
+                  {syncReport!.preco1SemRestaurado!.map((x) => (
+                    <div key={x} className="tabular-nums">{x}</div>
+                  ))}
+                </div>
+                <div className="text-muted-foreground">
+                  A sincronização antiga tinha gravado o preço do contrato por cima do 1º sem destes itens (1º sem = 2º sem).
+                  O item recebeu de volta o 1º sem do produto, que veio da planilha; o 2º sem continua sendo o preço do contrato.
+                </div>
+              </details>
             )}
             {(syncReport?.mudancas?.length ?? 0) > 0 && (
               <details className="text-xs">

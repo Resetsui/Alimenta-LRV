@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.9
+# LRV Alimenta · v0.6.10
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -2628,6 +2628,45 @@ recomenda para deploys no Vercel.
   montado fora da tela do sistema — nada da interface (tabelas, colunas
   congeladas) vaza para o papel em nenhuma impressão (pedidos, guias e
   relatórios).
+
+## Atualizando para a v0.6.10 (ciclo do contrato — no Codespace, ~2 min)
+
+O que a sincronização com o contratos passa a fazer (pedido do gestor em 02/12/2026). O patch é **cumulativo**: já contém tudo da v0.6.9, pode ser aplicado sobre a v0.6.8 ou sobre a v0.6.9.
+
+1. **Preço na coluna do semestre certo** — o preço do contrato era gravado sempre no “Preço 1º sem”. Agora vai para a coluna do semestre de hoje (fev–jul = 1º semestre, ago–jan = 2º semestre). Na primeira sincronização depois do patch são reparados, de uma vez só, os itens criados neste semestre: (a) os que estavam com o preço só no 1º sem ganham o valor no 2º sem e o 1º sem vai a zero (83 itens no backup de 02/12); (b) os itens de planilha que já tinham o 2º sem e ficaram com 1º sem = 2º sem = preço do contrato recebem de volta o 1º sem do produto (71 itens no backup de 02/12) — é o bloco **Preço 1º sem recuperado do produto** do relatório.
+2. **Contrato vencido não é saldo** — o contratos recusa pedido em contrato vencido; esse saldo deixa de entrar na soma aqui e some da grade. Contrato prorrogado lá volta a valer sozinho.
+3. **Item que o contratos tirou sai da grade** — item licitado ativo cujo par (produto × fornecedor) não veio do contratos é **desativado**, quando (a) ele nasceu da sincronização (contrato vencido ou excluído lá, fornecedor fora do item) ou (b) é item de planilha antiga de um produto que hoje existe no contratos com outros fornecedores — é o caso da *Carne de Ovino × Primavera*, que só o Jeison tem lá. **Nada é apagado**: o par voltando ao contratos, o item reativa sozinho, com a capacidade semanal dele. Item que **você** desativou à mão continua inativo, como sempre.
+4. **Troca de fornecedor não cria produto** — mesmo item com fornecedor novo → nasce só o item licitado do par novo, dentro do mesmo produto. Produto novo só nasce quando o **nome** do item no contrato não casa com nenhum produto ativo (pelo nome ou pelo “nome na licitação”); aí a aba Vínculos aponta a duplicata provável e “manter este” junta tudo no produto certo.
+5. **Nº do contrato do fornecedor vem do contratos** — a cada sincronização, todos os contratos não vencidos do fornecedor (COOPERLAF: `103/2026 · 111/2026`). O que estiver digitado à mão em fornecedor que não está no contratos não é tocado.
+6. **Relatório sem falso “atualizado”** — item com saldo em R$ igual a zero entrava em “atualizados” e em “mudanças de saldo 0 → 0” em toda sincronização (39 itens por corrida no backup de 02/12). Agora a segunda sincronização seguida fica com 0 atualizados.
+
+### Como aplicar (no Codespace, ~2 min)
+
+```bash
+cd /workspaces/Alimenta-LRV
+unzip Alimenta-LRV-v0.610-patch.zip -d .
+bun run build
+git add -A && git commit -m "v0.6.10: ciclo do contrato (semestre do preço, contrato vencido, item fora do contratos, nº do contrato)" && git push
+```
+
+NÃO rode `bun run seed` na atualização — o seed zera o banco. NÃO é preciso `bun run db:push`: este patch não muda o banco (a lista dos itens desativados pela sincronização vai em `Setting`, que já existe).
+
+### Depois de aplicar: leia o relatório da primeira sincronização
+
+1. Entre como Adm e sincronize (aba Vínculos ou o botão de sincronizar). O relatório ganhou quatro blocos: **Desativados**, **Reativados**, **Contratos vencidos** e **Nº do contrato atualizado nos fornecedores**.
+2. Em “Desativados”, confira se algum item que você ainda usa saiu da grade. Se saiu, é porque o contratos não tem mais o par (produto × fornecedor) em contrato válido — resolva **lá** (empenho, contrato novo, prorrogação); na sincronização seguinte o item volta sozinho. A lista de “Aqui, mas sem empenho ativo” passa a mostrar só item de planilha de produto que não está no contratos.
+3. Na lista de itens de cada fornecedor, o preço do contrato deve estar na coluna **2º sem** (hoje). O 1º sem fica vazio nos itens criados pela sincronização depois de agosto; nos itens de planilha antiga fica o 1º sem da planilha (o mesmo do produto). A estimativa do lançamento não muda: ela já usava o preço do contrato.
+
+### Como o sistema se comporta quando a licitação vencer (resumo)
+
+| Situação lá no contratos | O que acontece aqui |
+| --- | --- |
+| Contrato venceu, ninguém renovou | Itens daquele contrato saem da grade (desativados), saldo não conta; aparecem em “Contratos vencidos” |
+| Mesmo item, mesmo fornecedor, contrato novo | Itens **reativam** com a capacidade e o histórico; preço na coluna do semestre corrente |
+| Mesmo item (mesmo nome), fornecedor novo | Só nasce o item licitado do fornecedor novo, dentro do mesmo produto — nenhum produto novo |
+| Mesmo item com outro nome no contrato | Nasce produto importado; a aba Vínculos aponta a duplicata e “manter este” junta (ou preencha o “nome na licitação” do item para casar de vez) |
+| Estocável (CD) | Uma linha por produto, saldo zero (estoque é físico); fornecedor diferente só troca o vínculo |
+| Perecível com 2 fornecedores (ex.: carne em isca) | Um item licitado por fornecedor, cada um com o seu saldo; a distribuição respeita o saldo de cada item |
 
 ## Atualizando para a v0.6.9 (patch da auditoria total de 02/12/2026)
 

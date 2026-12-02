@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
-import { fmtBR } from "@/lib/calendar";
+import { fmtBR, semesterOf } from "@/lib/calendar";
 
 // /api/sync-saldos — sincroniza o espelho local (Licitation) com os saldos
 // REAIS do sistema de contratos (mesmo Supabase, schemas separados — o papel
@@ -96,6 +96,40 @@ import { fmtBR } from "@/lib/calendar";
 //   produto ativo (casaria → nasceria). Reverter na aba Vínculos.
 //   Entrada que volta a casar com um ativo sai da lista sozinha.
 //
+// v0.6.10 — O CICLO DO CONTRATO (pedido do gestor 2026-12-02):
+//   1. PREÇO NO SEMESTRE CERTO: o preço do contrato era gravado sempre no
+//      price (1º semestre) — em dezembro o 2º semestre ficava sem referência
+//      e o 1º mostrava o preço de um contrato que nem existia em fevereiro.
+//      Agora a coluna é a do semestre de hoje (calendar.semesterOf: fev–jul =
+//      1º, ago–jan = 2º). Na primeira corrida depois do patch, o preço que a
+//      sync antiga pôs na coluna errada (item/produto importado NASCIDO neste
+//      semestre, com a coluna do outro semestre vazia) MUDA de coluna — uma vez.
+//   2. CONTRATO VENCIDO NÃO É SALDO: o contratos recusa pedido em contrato
+//      vencido (endDate < agora) — esse saldo ninguém consegue pedir e deixou
+//      de entrar na soma (ia para o relatório "contratos vencidos"). Contrato
+//      prorrogado lá volta a valer aqui sozinho na corrida seguinte.
+//   3. ITEM QUE O CONTRATOS TIROU SAI DA GRADE: item licitado ATIVO cujo par
+//      (produto × fornecedor) não veio do contratos é DESATIVADO quando (a)
+//      ele nasceu da sync (tem licitName — contrato vencido/excluído lá, ou
+//      o fornecedor saiu do item) ou (b) é item de planilha antiga (sem
+//      licitName) de um produto que HOJE existe no contratos com outros
+//      fornecedores — o caso da "Carne de Ovino" que aparecia com a Primavera
+//      (planilha) e o Jeison (contratos): só o Jeison vende o item. NADA é
+//      apagado: quando o par volta (nova licitação, mesmo fornecedor), o item
+//      REATIVA com a capacidade e o histórico dele. Item de planilha de
+//      produto que não está no contratos continua como estava, e item
+//      desativado À MÃO pelo gestor nunca é reativado pela sync.
+//   4. TROCA DE FORNECEDOR NÃO CRIA PRODUTO: produto NOVO só nasce quando o
+//      NOME cru do item não casa com nenhum produto ativo (nome ou DE_PARA).
+//      Mesmo item, fornecedor novo → nasce só o ITEM LICITADO do par novo,
+//      dentro do mesmo produto (é a regra que já valia — agora explicada no
+//      relatório). Nome cru diferente → nasce produto, e a aba Vínculos
+//      aponta a duplicata provável ("manter este" junta tudo no produto
+//      certo).
+//   5. Nº DO CONTRATO DO FORNECEDOR vem do contratos a CADA corrida (antes
+//      só na criação do fornecedor, e ficava o do primeiro contrato visto):
+//      todos os contratos NÃO vencidos daquele fornecedor, por " · "
+//      (COOPERLAF: "103/2026 · 111/2026").
 // v0.24 — A PONTE DO RECEBIMENTO + A SINCRONIZAÇÃO AUTOMÁTICA (pedido do
 //   gestor 2026-10-26: "o estoque tem que receber entrada sinalizada no
 //   pedido do contratos… assim que baixasse o saldo lá, o controle também
@@ -174,6 +208,46 @@ const num = (v: unknown): number => {
   const n = typeof v === "number" ? v : Number(v);
   return Number.isFinite(n) ? n : 0;
 };
+
+// v0.6.10 — nº de contrato "número/ano" em ordem (103/2026 antes de 111/2026,
+// e o ano mais velho antes do mais novo); formato desconhecido vai por texto
+const ordenarContratos = (lista: string[]): string[] => [...lista].sort((a, b) => {
+  const pa = /^(\d+)\D*(\d{4})$/.exec(a.trim());
+  const pb = /^(\d+)\D*(\d{4})$/.exec(b.trim());
+  if (pa && pb) return Number(pa[2]) - Number(pb[2]) || Number(pa[1]) - Number(pb[1]);
+  return a.localeCompare(b, "pt-BR", { numeric: true });
+});
+
+// v0.6.10 — itens licitados que a PRÓPRIA sync desativou (o par sumiu do
+// contratos). Guardar os ids é o que separa "desativado pela sync" (reativa
+// sozinho quando o par volta) de "desativado à mão pelo gestor" (a sync nunca
+// mexe). Valor: [{ id, produto, fornecedor, licitName, at }].
+const DESATIVADOS_KEY = "licitForaDoContrato";
+interface DesativadoPelaSync { id: string; produto: string; fornecedor: string; licitName: string | null; at: string }
+function parseDesativados(value: string | null | undefined): DesativadoPelaSync[] {
+  if (!value) return [];
+  try {
+    const v: unknown = JSON.parse(value);
+    if (!Array.isArray(v)) return [];
+    return v.filter(
+      (x): x is DesativadoPelaSync =>
+        !!x && typeof x === "object" && typeof (x as DesativadoPelaSync).id === "string",
+    );
+  } catch {
+    return []; // valor corrompido = lista vazia; a próxima gravação regrava
+  }
+}
+async function lerDesativadosPelaSync(): Promise<DesativadoPelaSync[]> {
+  const row = await db.setting.findUnique({ where: { key: DESATIVADOS_KEY } });
+  return parseDesativados(row?.value);
+}
+async function salvarDesativadosPelaSync(lista: DesativadoPelaSync[]): Promise<void> {
+  await db.setting.upsert({
+    where: { key: DESATIVADOS_KEY },
+    update: { value: JSON.stringify(lista) },
+    create: { key: DESATIVADOS_KEY, value: JSON.stringify(lista) },
+  });
+}
 
 // ── lock anti-concorrência (v0.24) ───────────────────────────────────────────
 // Setting "saldoSyncLock" com {at: epoch_ms}. CAS no value: só toma o lock
@@ -292,20 +366,21 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   interface ContratoRow {
     product_id: string; product_name: string; unit: unknown; unit_price: unknown; quantidade_licitada: unknown;
     contract_id: string; contract_name: string; contract_number: string;
+    contract_end: Date | string | null; // v0.6.10 — endDate do contrato (vencido não é saldo)
     saldo_qtd: unknown; saldo_rs: unknown;
   }
   let rows: ContratoRow[];
   try {
     rows = await db.$queryRaw<ContratoRow[]>`
       SELECT p.id AS product_id, p.name AS product_name, p.unit, p.unit_price, p.quantidade_licitada,
-             c.id AS contract_id, c.name AS contract_name, c.contract_number,
+             c.id AS contract_id, c.name AS contract_name, c.contract_number, c.end_date AS contract_end,
              COALESCE(SUM(e.saldo_quantidade), 0) AS saldo_qtd,
              COALESCE(SUM(e.saldo_disponivel), 0) AS saldo_rs
       FROM public.empenhos e
       JOIN public.products p ON p.id = e.product_id
       JOIN public.contracts c ON c.id = e.contract_id
       WHERE e.deleted_at IS NULL AND c.deleted_at IS NULL
-      GROUP BY p.id, p.name, p.unit, p.unit_price, p.quantidade_licitada, c.id, c.name, c.contract_number
+      GROUP BY p.id, p.name, p.unit, p.unit_price, p.quantidade_licitada, c.id, c.name, c.contract_number, c.end_date
     `;
   } catch {
     return {
@@ -324,8 +399,8 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
     // renomeia), mas o SALDO do contrato NÃO é gravado nele — CD conta
     // entrada/saída física própria (regra do gestor). Ver "ehCd" no plano.
     db.product.findMany({ where: { active: true }, select: { id: true, name: true, isStockable: true } }),
-    db.supplier.findMany({ select: { id: true, name: true, isAF: true } }),
-    db.licitation.findMany({ select: { id: true, productId: true, supplierId: true, licitName: true } }),
+    db.supplier.findMany({ select: { id: true, name: true, isAF: true, contractNumber: true } }),
+    db.licitation.findMany({ select: { id: true, productId: true, supplierId: true, licitName: true, active: true } }),
     db.supplierOrder.findMany({ select: { supplierId: true }, distinct: ["supplierId"] }),
   ]);
 
@@ -449,10 +524,44 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   const ignorados = await lerIgnorados();
   const ignoradosNorms = new Set(ignorados.map((i) => i.n));
   let ignoradosPulados = 0;
+  // v0.6.10 — CONTRATO VENCIDO NÃO É SALDO. O contratos recusa pedido em
+  // contrato com endDate < agora (api/orders): o saldo dele não pode mais ser
+  // usado e deixou de entrar na soma (antes entrava — o item seguia na grade
+  // com um saldo que ninguém conseguia pedir). Mesma comparação do contratos;
+  // contrato prorrogado lá volta a valer aqui sozinho na corrida seguinte.
+  // As linhas vencidas só alimentam o relatório.
+  const contratoVencido = (r: ContratoRow): boolean => {
+    if (!r.contract_end) return false;
+    const d = new Date(r.contract_end);
+    return Number.isFinite(d.getTime()) && d.getTime() < syncStartedAt.getTime();
+  };
+  const fmtFim = (d: Date): string =>
+    `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
+  const contratosVencidos: { numero: string; fornecedor: string; fim: string }[] = [];
+  let linhasVencidas = 0;
+  // v0.6.10 — nº dos contratos NÃO vencidos de cada fornecedor (vai para o
+  // contractNumber do Supplier a cada corrida e para o relatório)
+  const numerosPorFornecedor = new Map<string, Set<string>>();
   for (const r of rows) {
+    if (contratoVencido(r)) {
+      linhasVencidas++;
+      if (r.contract_number && !contratosVencidos.some((c) => c.numero === r.contract_number)) {
+        contratosVencidos.push({
+          numero: r.contract_number, fornecedor: r.contract_name,
+          fim: fmtFim(new Date(r.contract_end as Date | string)),
+        });
+      }
+      continue;
+    }
     const pid = matchProduct(r.product_name);
     if (isPlaceholder(pid) && ignoradosNorms.has(norm(r.product_name))) { ignoradosPulados++; continue; }
     const sid = matchSupplier(r.contract_name);
+    if (r.contract_number) {
+      const fk = sid ?? `+${norm(r.contract_name)}`;
+      const conjunto = numerosPorFornecedor.get(fk) ?? new Set<string>();
+      conjunto.add(r.contract_number);
+      numerosPorFornecedor.set(fk, conjunto);
+    }
     const key = `${pid}|${sid ?? `+${norm(r.contract_name)}`}`;
     let a = agg.get(key);
     if (!a) {
@@ -534,7 +643,7 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   // ── decidir update × create (a unique (productId, supplierId) é GLOBAL —
   // o mapa cobre TODAS as licitações, ativas ou não) ─────────────────────────
   const existing = new Map(licits.map((l) => [`${l.productId}|${l.supplierId}`, l.id]));
-  const toUpdate: { id: string; saldo: number; saldoRs: number; licitado: number; price: number; licitName: string | null }[] = [];
+  const toUpdate: { id: string; saldo: number; saldoRs: number; licitado: number; price: number; licitName: string | null; ativo?: boolean; zerarOutroSemestre?: boolean }[] = [];
   const toCreate: (Agg & { price: number })[] = [];
   // v0.22 — backfill do licitName: item antigo que casou pelo nome do
   // produto e está com o campo vazio ganha o nome cru AQUI (é o seguro do
@@ -555,7 +664,44 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   // Antes, um CD com vínculo carregava o saldo do contrato (Sal pct com 100
   // de "saldo" que não era estoque) — a confusão que o gestor relatou.
   // Perecível segue como sempre: saldo = contratos.
+  // id real dos produtos novos (preenchido na transação) + nome por id (p/
+  // relatório de mudanças e pares somados — o produto novo não está no
+  // productById original)
+  const realIdByPlaceholder = new Map<string, string>();
+  const nameByRealId = new Map<string, string>();
+  // id real dos FORNECEDORES novos (v0.22) — preenchido na transação e usado
+  // DEPOIS dela para montar as chaves reais dos pares no relatório "sem
+  // empenho ativo" (a chave de agregação "+<razão social>" era o bug da
+  // primeira corrida: o item gravado leva o id real, o par nunca batia e o
+  // item recém-nascido era listado como se não tivesse vindo do contratos)
+  const realSupplierIdByNorm = new Map<string, string>();
+  const labelOf = (pid: string) =>
+    (isPlaceholder(pid) ? newProducts.get(pid)?.name : productById.get(pid))
+    ?? nameByRealId.get(pid) ?? "?";
+
   const ehCd = (pid: string) => !isPlaceholder(pid) && stockableById.has(pid);
+  // v0.6.10 — PREÇO NO SEMESTRE CERTO: a coluna que a sync grava é a do
+  // semestre de HOJE (calendar.semesterOf: fev–jul = 1º, ago–jan = 2º).
+  // Antes o preço do contrato ia sempre para price (1º semestre) — em
+  // dezembro o 2º semestre ficava sem referência e o 1º mostrava o preço de
+  // um contrato que nem existia em fevereiro.
+  const semestre = semesterOf(syncStartedAt.getUTCMonth() + 1);
+  // item/produto nascido DEPOIS do início do semestre corrente nunca viveu o
+  // outro semestre: preço que esteja na coluna do outro é o mesmo do contrato
+  // gravado no lugar errado pela sync antiga → muda de coluna (uma vez).
+  // (em janeiro o 2º semestre começou em agosto do ano ANTERIOR)
+  const anoInicio = semestre === 2 && syncStartedAt.getUTCMonth() === 0
+    ? syncStartedAt.getUTCFullYear() - 1
+    : syncStartedAt.getUTCFullYear();
+  const inicioSemestre = Date.UTC(anoInicio, semestre === 2 ? 7 : 1, 1);
+  const nasceuNoSemestre = (d: Date): boolean => d.getTime() >= inicioSemestre;
+  // v0.6.10 — item que a própria sync desativou (o par sumiu do contratos):
+  // com o par de volta, o item REATIVA na atualização dele (capacidade e
+  // histórico preservados). Item desativado à mão não está na lista e segue
+  // inativo, como sempre foi.
+  const desativadosPelaSync = new Set((await lerDesativadosPelaSync()).map((x) => x.id));
+  const reativados: string[] = [];
+  const reativadosIds = new Set<string>();
   for (const p of plans) {
     const cd = ehCd(p.productId);
     if (!p.supplierId) { toCreate.push({ ...p, price: priceOf(p) }); continue; }
@@ -564,24 +710,45 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       const licit = currentById.get(id);
       if (!licit) continue;
       const price = priceOf(p);
+      const voltaAtivo = !licit.active && desativadosPelaSync.has(id);
+      if (voltaAtivo) {
+        reativadosIds.add(id);
+        reativados.push(`${labelOf(p.productId)} — ${p.supplierName}`);
+      }
       // v0.44 — price/balanceMoney são Decimal(12,2) no banco: Number() na
       // comparação (o JSON e as contas continuam number)
       // v0.6.8 — CD: "saldo igual" = saldo AQUI zerado (o de lá não entra)
       const saldoIgual = cd
         ? Math.abs(licit.balance) < 0.001 && Math.abs(Number(licit.balanceMoney) || 0) < 0.001
-        : Math.abs(licit.balance - p.saldo) < 0.001 && Math.abs((Number(licit.balanceMoney) || -1) - p.saldoRs) < 0.001;
+        // v0.6.10 — saldo em R$ IGUAL A ZERO contava como "diferente" (o || -1
+        // tratava o 0 como ausente): item com saldo zerado entrava em
+        // "atualizados" e em "mudanças de saldo 0 → 0" em toda corrida
+        : Math.abs(licit.balance - p.saldo) < 0.001
+          && Math.abs((licit.balanceMoney == null ? -1 : Number(licit.balanceMoney)) - p.saldoRs) < 0.001;
+      // v0.6.10 — o preço conferido é o da coluna do semestre corrente
+      const precoAtual = Number(semestre === 2 ? licit.price2 : licit.price) || 0;
       const same =
         saldoIgual &&
         Math.abs((licit.balanceTotal ?? -1) - p.licitado) < 0.001 &&
-        (price <= 0 || Math.abs(Number(licit.price) - price) < 0.005);
+        (price <= 0 || Math.abs(precoAtual - price) < 0.005);
       // v0.22 — o seguro do nome livre para itens ANTIGOS: casou pelo nome
       // do produto e o campo está vazio → grava o nome cru junto (nunca
       // sobrescreve; item que já tem licitName, manual ou de sync, não é
       // tocado). Saldo igual → backfill puro, fora do contador "atualizados"
       const wantLicitName = !licit.licitName && p.licitName ? p.licitName : null;
-      if (same && !wantLicitName) continue;
-      if (!same) {
-        toUpdate.push({ id, saldo: cd ? 0 : p.saldo, saldoRs: cd ? 0 : p.saldoRs, licitado: p.licitado, price, licitName: wantLicitName });
+      // v0.6.10 — preço do contrato preso na coluna do 1º semestre (sync
+      // antiga) em item nascido da sync NESTE semestre com o 2º vazio: muda de
+      // coluna (o price vai a zero; o valor vai para o price2 no update abaixo)
+      const precoMudarDeColuna = semestre === 2 && !!licit.licitName && nasceuNoSemestre(licit.createdAt)
+        && !(Number(licit.price2) > 0) && Number(licit.price) > 0
+        && Math.abs(Number(licit.price) - price) < 0.005;
+      if (same && !wantLicitName && !voltaAtivo && !precoMudarDeColuna) continue;
+      if (!same || voltaAtivo || precoMudarDeColuna) {
+        toUpdate.push({
+          id, saldo: cd ? 0 : p.saldo, saldoRs: cd ? 0 : p.saldoRs, licitado: p.licitado, price, licitName: wantLicitName,
+          ...(voltaAtivo ? { ativo: true } : {}),
+          ...(precoMudarDeColuna ? { zerarOutroSemestre: true } : {}),
+        });
         // CD não entra no "de → para" do relatório: o que mudou foi preço ou
         // a limpeza do saldo de contrato que estava gravado nele
         if (!cd && changedRows.length < 200) {
@@ -614,20 +781,10 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
     .map((np) => ({ name: np.name, unit: np.unit, fornecedores: np.fornecedores, saldo: np.saldo }))
     .sort((a, b) => b.saldo - a.saldo || a.name.localeCompare(b.name, "pt-BR"));
 
-  // id real dos produtos novos (preenchido na transação) + nome por id (p/
-  // relatório de mudanças e pares somados — o produto novo não está no
-  // productById original)
-  const realIdByPlaceholder = new Map<string, string>();
-  const nameByRealId = new Map<string, string>();
-  // id real dos FORNECEDORES novos (v0.22) — preenchido na transação e usado
-  // DEPOIS dela para montar as chaves reais dos pares no relatório "sem
-  // empenho ativo" (a chave de agregação "+<razão social>" era o bug da
-  // primeira corrida: o item gravado leva o id real, o par nunca batia e o
-  // item recém-nascido era listado como se não tivesse vindo do contratos)
-  const realSupplierIdByNorm = new Map<string, string>();
-  const labelOf = (pid: string) =>
-    (isPlaceholder(pid) ? newProducts.get(pid)?.name : productById.get(pid))
-    ?? nameByRealId.get(pid) ?? "?";
+  // v0.6.10 — nº de contrato regravado nos fornecedores nesta corrida (relatório)
+  const contratosPorFornecedor: { fornecedor: string; contratos: string; anterior: string | null }[] = [];
+  // v0.6.10 — itens que receberam de volta o 1º sem do produto (relatório)
+  const preco1SemRestaurado: string[] = [];
 
   await db.$transaction(async (tx) => {
     // 1) resíduo da v0.20: remove órfãos-duplicata (sem licitação, sem pedido,
@@ -643,6 +800,22 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       realSupplierIdByNorm.set(norm(s.supplierName), created.id);
       createdSuppliers.push(s.supplierName);
     }
+    // 2b) v0.6.10 — Nº DO CONTRATO de cada fornecedor com contrato não
+    //     vencido lá: TODOS os contratos dele (o mesmo fornecedor pode ter 2
+    //     ativos — COOPERLAF: "103/2026 · 111/2026"). Antes o número era
+    //     gravado só na criação do fornecedor e ficava para sempre o do
+    //     primeiro contrato visto. O número digitado à mão num fornecedor que
+    //     NÃO está no contratos não é tocado.
+    for (const [fk, numeros] of numerosPorFornecedor) {
+      const sid = fk.startsWith("+") ? realSupplierIdByNorm.get(fk.slice(1)) : fk;
+      const atual = sid ? supplierById.get(sid) : undefined;
+      if (!sid || !atual) continue;
+      const texto = ordenarContratos([...numeros]).join(" · ");
+      const anterior = atual.contractNumber ?? null;
+      if (anterior === texto) continue;
+      await tx.supplier.update({ where: { id: sid }, data: { contractNumber: texto } });
+      contratosPorFornecedor.push({ fornecedor: atual.name, contratos: texto, anterior });
+    }
     // 3) PRODUTOS novos (v0.21): nascem com o nome exato da licitação, a
     //    unidade e o preço de referência de lá, na categoria de chegada —
     //    ordem alfabética dentro dela (adminOrder 0), estocável NÃO (vem de
@@ -652,11 +825,32 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
         data: {
           name: np.name, unit: np.unit, category: IMPORT_CATEGORY,
           origin: np.origin, isStockable: false, adminOrder: 0,
-          price: np.price,
+          // v0.6.10 — preço de referência na coluna do semestre corrente
+          price: semestre === 1 ? np.price : 0,
+          ...(semestre === 2 && np.price > 0 ? { price2: np.price } : {}),
         },
       });
       realIdByPlaceholder.set(np.key, created.id);
       nameByRealId.set(created.id, np.name);
+    }
+    // 3b) v0.6.10 — reparo único: produto IMPORTADO cujos itens licitados
+    //     nasceram TODOS da sync neste semestre (Product não tem createdAt;
+    //     item de sync nasce junto com o produto) com o preço de referência
+    //     preso na coluna do 1º semestre e o 2º vazio (a sync antiga gravava
+    //     sempre no price) → muda de coluna. Produto cadastrado à mão, ou
+    //     com item de planilha, não é tocado; nas corridas seguintes não sobra
+    //     nenhum com o 2º vazio e o passo não faz nada.
+    if (semestre === 2) {
+      const candidatos = await tx.product.findMany({
+        where: { category: IMPORT_CATEGORY, price: { gt: 0 }, price2: null },
+        select: { id: true, price: true, licitations: { select: { licitName: true, createdAt: true } } },
+      });
+      const presos = candidatos.filter(
+        (pr) => pr.licitations.length > 0 && pr.licitations.every((l) => l.licitName && nasceuNoSemestre(l.createdAt)),
+      );
+      await Promise.all(presos.map((pr) =>
+        tx.product.update({ where: { id: pr.id }, data: { price: 0, price2: pr.price } }),
+      ));
     }
     // 4) updates dos pares que já existem (v0.22: junto, quando faltava, o
     // nome cru no licitName — o seguro do nome livre)
@@ -680,11 +874,47 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
         where: { id: u.id },
         data: {
           balance: u.saldo, balanceMoney: u.saldoRs, balanceTotal: u.licitado,
-          ...(u.price > 0 && !touchedNow.has(u.id) ? { price: u.price } : {}),
+          // v0.6.10 — o preço vai para a coluna do semestre corrente (2º = price2)
+          ...(u.price > 0 && !touchedNow.has(u.id)
+            ? (semestre === 2 ? { price2: u.price } : { price: u.price })
+            : {}),
           ...(u.licitName && !touchedNow.has(u.id) ? { licitName: u.licitName } : {}),
+          ...(u.ativo ? { active: true } : {}),
+          ...(u.zerarOutroSemestre && !touchedNow.has(u.id) ? { price: 0 } : {}),
         },
       }),
     ));
+    // 3c) v0.6.10 — reparo irmão do "zerarOutroSemestre", para item de PLANILHA
+    //     nascido neste semestre que já tinha o 2º sem preenchido: a sync antiga
+    //     gravou o preço do contrato por cima do 1º sem (ficou 1º sem = 2º sem
+    //     = preço do contrato) e aquele passo não o pega, porque o 2º não
+    //     estava vazio. O 1º sem original sobrevive no produto (veio da mesma
+    //     planilha): o item recebe de volta o 1º sem do produto (0 quando o
+    //     produto não tem). Item nascido neste semestre nunca teve preço de
+    //     contrato no 1º sem, não há o que confundir; na corrida seguinte
+    //     1º ≠ 2º e o passo não faz nada. Roda depois do passo 4 (lê o price2
+    //     fresco desta corrida); item editado durante a corrida não é tocado.
+    if (semestre === 2) {
+      const candidatos = await tx.licitation.findMany({
+        where: { licitName: { not: null }, price: { gt: 0 } },
+        select: {
+          id: true, price: true, price2: true, createdAt: true, productId: true,
+          supplier: { select: { name: true } }, product: { select: { price: true } },
+        },
+      });
+      const sobrescritos = candidatos.filter((l) =>
+        nasceuNoSemestre(l.createdAt)
+        && Number(l.price2) > 0 && Math.abs(Number(l.price) - Number(l.price2)) < 0.005
+        && !touchedNow.has(l.id)
+        && Math.abs((Number(l.product.price) || 0) - Number(l.price)) >= 0.005);
+      await Promise.all(sobrescritos.map((l) =>
+        tx.licitation.update({ where: { id: l.id }, data: { price: Number(l.product.price) || 0 } })));
+      for (const l of sobrescritos) {
+        preco1SemRestaurado.push(
+          `${labelOf(l.productId)} — ${l.supplier.name}: ${Number(l.price).toFixed(2)} → ${(Number(l.product.price) || 0).toFixed(2)}`,
+        );
+      }
+    }
     // 4b) backfill puro (v0.22): saldo igual, só o licitName que faltava
     if (toLicitName.length > 0) {
       await Promise.all(toLicitName.map((u) =>
@@ -703,7 +933,9 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
             : p.productId,
           supplierId: p.supplierId ?? realSupplierIdByNorm.get(norm(p.supplierName))!,
           licitName: p.licitName,
-          price: p.price > 0 ? p.price : 0,
+          // v0.6.10 — preço na coluna do semestre corrente (a do outro fica vazia)
+          price: semestre === 1 && p.price > 0 ? p.price : 0,
+          ...(semestre === 2 && p.price > 0 ? { price2: p.price } : {}),
           // v0.6.8 — CD nasce/segue com saldo ZERO: o dele é o estoque físico
           balance: ehCd(p.productId) ? 0 : p.saldo,
           balanceMoney: ehCd(p.productId) ? 0 : p.saldoRs,
@@ -733,10 +965,42 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   const licitFull = await db.licitation.findMany({
     where: { active: true, product: { active: true } }, include: { product: true, supplier: true },
   });
-  const semSaldoNoContratos = licitFull
-    .filter((l) => !planKeys.has(`${l.productId}|${l.supplierId}`))
-    .map((l) => `${l.product.name} — ${l.supplier.name}`)
+  // v0.6.10 — quem NÃO veio do contratos nesta corrida. Sai da grade
+  // (DESATIVA, nada apaga) o item que veio de lá um dia (tem licitName — o
+  // contrato venceu/foi excluído lá ou o fornecedor saiu do item) ou o item
+  // de planilha antiga de um produto que HOJE existe no contratos com outros
+  // fornecedores (é o caso da "Carne de Ovino" da Primavera, planilha de
+  // 2025, ao lado do Jeison, que é quem tem o item no contratos). Saldo que
+  // ninguém consegue pedir não pode seguir na grade. Item de planilha de
+  // produto que não está no contratos continua como estava (lista de baixo).
+  const produtosComContrato = new Set(plans.map((p) => (isPlaceholder(p.productId) ? realIdByPlaceholder.get(p.productId) : p.productId)));
+  const foraDoContrato: typeof licitFull = [];
+  const semSaldoNoContratos: string[] = [];
+  for (const l of licitFull) {
+    if (planKeys.has(`${l.productId}|${l.supplierId}`)) continue;
+    if (l.licitName || produtosComContrato.has(l.productId)) foraDoContrato.push(l);
+    else semSaldoNoContratos.push(`${l.product.name} — ${l.supplier.name}`);
+  }
+  semSaldoNoContratos.sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const itensForaDoContrato = foraDoContrato
+    .map((l) => `${l.product.name} — ${l.supplier.name}${l.licitName ? "" : " (planilha antiga)"}`)
     .sort((a, b) => a.localeCompare(b, "pt-BR"));
+  if (foraDoContrato.length > 0) {
+    await db.licitation.updateMany({ where: { id: { in: foraDoContrato.map((l) => l.id) } }, data: { active: false } });
+  }
+  // a lista dos desativados pela sync = os de agora + os de corridas
+  // passadas que seguem inativos (o gestor reativou à mão → sai da lista e,
+  // se o par continuar fora do contratos, é desativado de novo por cima —
+  // quem manda no item que veio de lá é o contratos)
+  const licitById = new Map(licits.map((l) => [l.id, l] as const));
+  const desativadosAntes = (await lerDesativadosPelaSync())
+    .filter((x) => licitById.get(x.id)?.active === false && !reativadosIds.has(x.id));
+  await salvarDesativadosPelaSync([
+    ...desativadosAntes,
+    ...foraDoContrato.map((l) => ({
+      id: l.id, produto: l.product.name, fornecedor: l.supplier.name, licitName: l.licitName, at: syncStartedAt.toISOString(),
+    })),
+  ]);
 
   // pares onde 2+ linhas do contratos SOMARAM (transparência p/ o gestor)
   const agregados = plans
@@ -1056,6 +1320,14 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
     agregados,
     licitPreenchidos: toUpdate.filter((u) => u.licitName).length + toLicitName.length,
     semSaldoNoContratos,
+    // v0.6.10 — o ciclo do contrato
+    semestrePreco: semestre,
+    contratosVencidos,
+    linhasVencidas,
+    itensForaDoContrato,
+    itensReativados: [...reativados].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    contratosPorFornecedor,
+    preco1SemRestaurado: [...preco1SemRestaurado].sort((a, b) => a.localeCompare(b, "pt-BR")),
     // v0.6.8 — CD com vínculo mantido (preço/nome cru atualizados, saldo do
     // contrato NÃO gravado — o estoque deles é físico) e linhas do contratos
     // que o gestor excluiu de propósito (Setting contratoIgnorados)
@@ -1082,6 +1354,9 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       licitPreenchidos: summary.licitPreenchidos,
       fornecedoresRemovidos: orphanDupeIds.length, agregados: agregados.length,
       semSaldoNoContratos: semSaldoNoContratos.length,
+      foraDoContrato: itensForaDoContrato.length, reativados: reativados.length,
+      contratosVencidos: contratosVencidos.map((c) => c.numero),
+      preco1SemRestaurado: preco1SemRestaurado.length,
       cdVinculados: summary.cdVinculados, ignoradosPulados,
       recebimentos: pedidosOk
         ? { ...recebStats, emTransito: emTransito.length }

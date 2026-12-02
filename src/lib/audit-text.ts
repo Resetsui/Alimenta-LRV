@@ -418,6 +418,16 @@ export function describe(entry: AuditEntry): string {
       mais("fornecedoresRemovidos", "fornecedor removido", "fornecedores removidos");
       mais("agregados", "saldo agregado", "saldos agregados");
       mais("semSaldoNoContratos", "item sem saldo no contratos", "itens sem saldo no contratos");
+      // v0.6.10 — ciclo do contrato
+      mais("foraDoContrato", "item desativado — fora do contratos", "itens desativados — fora do contratos");
+      mais("reativados", "item reativado", "itens reativados");
+      mais("preco1SemRestaurado", "item com o 1º sem recuperado do produto", "itens com o 1º sem recuperado do produto");
+      if (Array.isArray(d.contratosVencidos) && d.contratosVencidos.length > 0) {
+        extras.push(
+          `${plural(d.contratosVencidos.length, "contrato vencido", "contratos vencidos")} — saldo não contado `
+          + `(${(d.contratosVencidos as unknown[]).map(str).filter(Boolean).join(", ")})`,
+        );
+      }
       let rec = "";
       if (d.recebimentos === "ponte indisponível") rec = " · recebimentos: ponte com o contratos indisponível";
       else if ("itens" in obj(d.recebimentos)) {
