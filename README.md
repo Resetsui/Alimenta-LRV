@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.6
+# LRV Alimenta · v0.6.7
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -2628,6 +2628,49 @@ recomenda para deploys no Vercel.
   montado fora da tela do sistema — nada da interface (tabelas, colunas
   congeladas) vaza para o papel em nenhuma impressão (pedidos, guias e
   relatórios).
+
+## Atualizando para a v0.6.7 (patch — no Codespace, ~1 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+
+1. Faça upload do `Alimenta-LRV-v0.67-patch.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.67-patch.zip
+   ```
+2. Reinicie o dev (`Ctrl+C` e `bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+## O que mudou na v0.6.7 (fechamento do ciclo de vínculos)
+
+- **"Está correto" na duplicata** (pedido do gestor: "a coxa s/ osso e a coxa
+  são dois itens, mas eu não consigo marcar que está certo"). Cada par da
+  lista ganhou o botão **✓ está correto**: grava a sua conferência (Setting
+  `dupOk` + auditoria) e o par **sai da lista** — deixa de incomodar para
+  sempre. Com o interruptor **"mostrar pares confirmados"** você revisa o que
+  confirmou e pode **reabrir** qualquer par. Nada de vínculo muda ao
+  confirmar — é a sua opinião registrada.
+- **Estocável CD NÃO casa mais com o contratos** (regra do gestor: lá o
+  estocável controla PEDIDO, aqui só estoque físico — vínculo duplica
+  informação e puxa saldo de contratos para dentro do estoque). A
+  sincronização agora **pula** qualquer linha do contratos que bata com
+  estocável ativo (por nome do produto OU pelo nome na licitação gravado) e
+  devolve no relatório `estocaveisPulados` ("N estocáveis CD fora do
+  contratos" no toast). Os vínculos indevidos que já existiam aparecem na
+  aba Vínculos com o selo vermelho **estocável CD com vínculo** e o ícone
+  **desligar** (com confirmação): o produto segue para o estoque, só perde o
+  espelho do contrato — o saldo válido volta a ser o físico.
+- **Inativo que não sumia, sumiu**: a grade de Produtos agora **esconde os
+  inativos por padrão** (interruptor "mostrar inativos (N)" traz de volta).
+  E a lixeira do duplicado antigo **exclui de verdade** agora: licitação
+  deixou de ser "histórico" (item de fornecedor apaga junto com o produto) —
+  trava de verdade é entrada/movimentação/guia/contagem/pedido de fornecedor
+  (essa checagem ganhou os pedidos CD, que faltavam).
+- **"Vem do contrato" na própria grade**: todo produto com vínculo vivo
+  ganha o selo verde **contrato** na linha da grade de Produtos — o tooltip
+  mostra o fornecedor e **o nome cru que casa lá** (o DE_PARA). A resposta
+  da "Abobrinha" agora aparece onde você estiver, não só na aba Vínculos.
 
 ## Atualizando para a v0.6.6 (patch — no Codespace, ~1 min)
 

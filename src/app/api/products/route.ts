@@ -351,21 +351,31 @@ export async function DELETE(req: Request) {
   if (!p) return NextResponse.json({ error: "Produto não encontrado" }, { status: 404 });
   // D4 (v0.58): item de contagem física também é histórico — sem esta checagem,
   // excluir produto que já foi contado estourava 500 (a FK do banco barrava)
-  const [entries, movements, licits, fits, countItems] = await Promise.all([
+  const [entries, movements, licits, fits, countItems, orderItems] = await Promise.all([
     db.weekEntry.count({ where: { productId: p.id } }),
     db.stockMovement.count({ where: { productId: p.id } }),
     db.licitation.count({ where: { productId: p.id } }),
     db.fit.count({ where: { productId: p.id } }),
     db.stockCountItem.count({ where: { productId: p.id } }),
+    // v0.6.7 — pedido de fornecedor também é histórico (FK direta no produto):
+    // sem esta contagem, excluir produto que já entrou em pedido CD estourava 500
+    db.supplierOrderItem.count({ where: { productId: p.id } }),
   ]);
-  const total = entries + movements + licits + fits + countItems;
-  if (total > 0) {
+  // v0.6.7 — a licitação SAiu do "histórico": item de fornecedor é dead data —
+  // nasce junto com o produto e morre junto. O que trava a exclusão de verdade
+  // é uso OPERACIONAL (entrada, movimentação, guia, contagem, pedido). Antes,
+  // o duplicado antigo que só tinha licitação não apagava de jeito nenhum —
+  // ficava inativo ocupando espaço para sempre.
+  const historico = entries + movements + fits + countItems + orderItems;
+  if (historico > 0) {
     return NextResponse.json(
-      { error: "Produto com histórico — desative em vez de excluir", usage: { entries, movements, licits, fits, contagens: countItems, total } },
+      { error: "Produto com histórico — desative em vez de excluir", usage: { entries, movements, licits, fits, contagens: countItems, pedidosFornecedor: orderItems, total: historico + licits } },
       { status: 409 },
     );
   }
+  // licitações do produto vão junto (nada mais referencia licitação no schema)
+  if (licits > 0) await db.licitation.deleteMany({ where: { productId: p.id } });
   await db.product.delete({ where: { id: p.id } });
-  await sign({ userId: me.id, userName: me.name, action: "DELETE", entity: "produto", entityId: p.id, detail: { nome: p.name, categoria: p.category } });
-  return NextResponse.json({ ok: true });
+  await sign({ userId: me.id, userName: me.name, action: "DELETE", entity: "produto", entityId: p.id, detail: { nome: p.name, categoria: p.category, licitacoesRemovidas: licits } });
+  return NextResponse.json({ ok: true, licitacoesRemovidas: licits });
 }

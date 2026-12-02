@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireSession, isGestor } from "@/lib/auth";
+import { sign } from "@/lib/audit";
 import { norm } from "@/lib/slug";
 
 // /api/vinculos — v0.66: AUDITORIA AO VIVO dos vínculos produto × contrato.
@@ -37,7 +38,18 @@ import { norm } from "@/lib/slug";
 // DE_PARA no Fornecedores, lixeira) + nova sincronização.
 //
 // ROTAS:
-//   GET — { lastSync, stats, links, semVinculo, duplicatas } (Adm ou Nutrição)
+//   GET  — { lastSync, stats, links, semVinculo, duplicatas, duplicatasOk }
+//          (Adm ou Nutrição). v0.6.7: duplicatas = pares pendentes de olho;
+//          duplicatasOk = pares que o gestor JÁ conferiu ("está correto, não
+//          é duplicata" — o caso Coxa e sobrecoxa vs Coxa e sobrecoxa S/ osso,
+//          dois itens de verdade do mesmo contrato) e ficam escondidos até ele
+//          reabrir. Guarda: Setting "dupOk", chaves "idMenor|idMaior".
+//   POST — { acao: "confirmarPar" | "reabrirPar", a, b } — registra a opinião
+//          do gestor (com auditoria); nenhum vínculo muda.
+//   v0.6.7 — estocável CD com vínculo é INDEVIDO (pedido lá / estoque físico
+//          aqui): flag própria + contagem em stats; a sync da mesma versão
+//          parou de casar estocável — os vínculos que já existiam ficam
+//          nesta lista para desligar.
 const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function GET() {
@@ -45,7 +57,7 @@ export async function GET() {
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403, headers: NO_STORE });
 
   const agora = new Date();
-  const [produtos, licits, semanas, syncRow] = await Promise.all([
+  const [produtos, licits, semanas, syncRow, dupOkRow] = await Promise.all([
     db.product.findMany({ where: { active: true }, select: { id: true, name: true, unit: true, category: true, isStockable: true } }),
     db.licitation.findMany({
       where: { active: true, product: { active: true } },
@@ -58,6 +70,8 @@ export async function GET() {
     // vividas (o calendário traz semanas futuras pré-criadas — filtrar)
     db.week.findMany({ where: { startDate: { lte: agora } }, orderBy: { startDate: "desc" }, take: 8, select: { id: true } }),
     db.setting.findUnique({ where: { key: "saldoSync" } }),
+    // v0.6.7 — pares que o gestor confirmou como "está correto"
+    db.setting.findUnique({ where: { key: "dupOk" } }),
   ]);
   const weekIds = semanas.map((w) => w.id);
   const emUsoIds = new Set(
@@ -168,6 +182,23 @@ export async function GET() {
   const saldo0 = links.filter((l) => l.balance <= 0.001).length;
   const foraSync = links.filter((l) => l.foraSync).length;
   const semVinculoPerecEmUso = semVinculo.filter((s) => !s.isStockable && s.emUso).length;
+  // v0.6.7 — estocável CD com vínculo ativo: indevido por regra (pedido do
+  // sistema da merenda ≠ estoque físico do CD) — linha marcada p/ desligar
+  const estocaveisVinculados = links.filter((l) => l.isStockable).length;
+
+  // v0.6.7 — separa os pares confirmados dos pendentes (valor corrompido da
+  // Setting = lista vazia; a próxima confirmação regrava certinho)
+  const chavePar = (x: string, y: string) => [x, y].sort().join("|");
+  let dupOk: string[] = [];
+  if (dupOkRow) {
+    try {
+      const v: unknown = JSON.parse(dupOkRow.value);
+      if (Array.isArray(v)) dupOk = v.filter((x): x is string => typeof x === "string");
+    } catch { /* regrava na próxima confirmação */ }
+  }
+  const confirmados = new Set(dupOk);
+  const duplicatasPend = duplicatas.filter((d) => !confirmados.has(chavePar(d.a.id, d.b.id)));
+  const duplicatasOk = duplicatas.filter((d) => confirmados.has(chavePar(d.a.id, d.b.id)));
 
   return NextResponse.json({
     lastSync: lastSync && lastSync.at
@@ -176,11 +207,54 @@ export async function GET() {
     stats: {
       produtos: produtos.length,
       casados: links.length,
-      deParaVazio, saldo0, foraSync,
+      deParaVazio, saldo0, foraSync, estocaveisVinculados,
       semVinculo: semVinculo.length,
       semVinculoPerecEmUso,
-      duplicatas: duplicatas.length,
+      duplicatas: duplicatasPend.length,
+      duplicatasOk: duplicatasOk.length,
     },
-    links, semVinculo, duplicatas,
+    links, semVinculo,
+    duplicatas: duplicatasPend,
+    duplicatasOk,
   }, { headers: NO_STORE });
+}
+
+// POST /api/vinculos — v0.6.7: confirma/reabre um par da lista de duplicatas.
+// É a OPINIÃO do gestor registrada em auditoria — nenhum vínculo ou produto
+// muda; o par só sai (ou volta) para a lista pendente da tela.
+export async function POST(req: Request) {
+  const me = await requireSession();
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403, headers: NO_STORE });
+  const b = (await req.json().catch(() => null)) as { acao?: unknown; a?: unknown; b?: unknown } | null;
+  if (!b || (b.acao !== "confirmarPar" && b.acao !== "reabrirPar")) {
+    return NextResponse.json({ error: "ação inválida" }, { status: 422, headers: NO_STORE });
+  }
+  if (typeof b.a !== "string" || typeof b.b !== "string" || !b.a || !b.b || b.a === b.b) {
+    return NextResponse.json({ error: "par inválido" }, { status: 422, headers: NO_STORE });
+  }
+  // os dois lados têm que ser produtos de verdade (podem estar inativos — o
+  // par pode ter mudado de estado entre carregar a tela e clicar)
+  const n = await db.product.count({ where: { id: { in: [b.a, b.b] } } });
+  if (n !== 2) return NextResponse.json({ error: "Produto do par não encontrado" }, { status: 404, headers: NO_STORE });
+  const key = [b.a, b.b].sort().join("|");
+  const row = await db.setting.findUnique({ where: { key: "dupOk" } });
+  let arr: string[] = [];
+  if (row) {
+    try {
+      const v: unknown = JSON.parse(row.value);
+      if (Array.isArray(v)) arr = v.filter((x): x is string => typeof x === "string");
+    } catch { /* regrava */ }
+  }
+  const next = b.acao === "confirmarPar" ? [...new Set([...arr, key])] : arr.filter((x) => x !== key);
+  await db.setting.upsert({
+    where: { key: "dupOk" },
+    update: { value: JSON.stringify(next) },
+    create: { key: "dupOk", value: JSON.stringify(next) },
+  });
+  await sign({
+    userId: me.id, userName: me.name,
+    action: b.acao === "confirmarPar" ? "CONFIRMAR_DUPLICATA" : "REABRIR_DUPLICATA",
+    entity: "produto", entityId: key, detail: { par: key, acao: b.acao },
+  });
+  return NextResponse.json({ ok: true, dupOk: next }, { headers: NO_STORE });
 }

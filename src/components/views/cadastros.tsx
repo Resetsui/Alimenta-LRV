@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2, FileDown,
-  DatabaseBackup, Power, PowerOff, Tags, RefreshCw, Settings,
+  DatabaseBackup, Power, PowerOff, Tags, RefreshCw, Settings, Unlink, Check,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { isAdmin, isGestor } from "@/lib/roles";
@@ -51,6 +51,9 @@ interface SyncReport {
   // gravado (o seguro do nome livre para produtos antigos)
   licitPreenchidos?: number;
   semSaldoNoContratos: string[];
+  // v0.6.7 — itens do contratos que casam com estocável CD: ficaram FORA da
+  // sync (pedido lá / estoque físico aqui) — conferência do gestor
+  estocaveisPulados?: { item: string; fornecedores: string[] }[];
   mudancas: { product: string; fornecedor: string; de: number; para: number }[];
   // v0.24 — a ponte do recebimento: entradas criadas no estoque a partir da
   // conferência da entrega LÁ (null = banco sem as tabelas de pedido lá)
@@ -523,6 +526,10 @@ function ProdutosTab() {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [catOrder, setCatOrder] = useState<string[]>([]);
   const [q, setQ] = useState("");
+  // v0.6.7 — inativos fora da grade por padrão (o duplicado antigo "não sumia
+  // nunca, ocupava espaço"); o interruptor traz de volta para a lixeira
+  // excluir de vez — e exclusão REAL agora: licitação não trava mais
+  const [mostraInativos, setMostraInativos] = useState(false);
   const [edit, setEdit] = useState<Product | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [form, setForm] = useState<Partial<Product>>({});
@@ -650,7 +657,8 @@ function ProdutosTab() {
   };
 
   if (!products) return <Loading />;
-  const shown = q ? products.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())) : products;
+  const base = mostraInativos ? products : products.filter((p) => p.active);
+  const shown = q ? base.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())) : base;
   const inativos = products.filter((p) => !p.active).length;
   // a ordem dos grupos é a que veio do servidor (catOrder Setting → a mesma
   // da grade de lançamento e dos impressos); dentro do grupo, adminOrder
@@ -670,9 +678,13 @@ function ProdutosTab() {
           <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar produto…" className="pl-8 h-9" />
         </div>
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+          <Switch checked={mostraInativos} onCheckedChange={setMostraInativos} />
+          mostrar inativos{inativos > 0 ? ` (${inativos})` : ""}
+        </label>
         <span className="text-xs text-muted-foreground">
-          {products.length} produtos · {catOrder.length} categorias
-          {inativos > 0 && ` · ${inativos} inativo${inativos === 1 ? "" : "s"} (fora da grade de lançamento)`}
+          {shown.length} produtos · {catOrder.length} categorias
+          {inativos > 0 && !mostraInativos && ` · ${inativos} inativo${inativos === 1 ? "" : "s"} escondido${inativos === 1 ? "" : "s"}`}
           {!q && " · setinhas da linha: ordem na categoria; do título: ordem das categorias"}
         </span>
       </div>
@@ -693,7 +705,11 @@ function ProdutosTab() {
               </div>
               {list.map((p) => {
                 const u = p.usage;
-                const hasHistory = u.entries + u.movements + u.licits + u.fits > 0;
+                // v0.6.7 — licitação NÃO é mais histórico (apaga junto): trava
+                // de verdade é entrada/movimentação/guia/contagem/pedido. O
+                // servidor reconferencia (fonte da verdade) — aqui é só para
+                // o diálogo decidir a mensagem.
+                const hasHistory = u.entries + u.movements + u.fits > 0;
                 return (
                 <div key={p.id} className={cn("flex items-center gap-2 px-3 py-2 border-b last:border-0", !p.active && "opacity-50")}>
                   <div className="w-12 flex gap-0.5 shrink-0">
@@ -710,6 +726,18 @@ function ProdutosTab() {
                       {p.isStockable && <Badge variant="outline" className="ml-2 h-4 text-[10px]">CD</Badge>}
                       {p.origin === "AF" && <Leaf className="w-3 h-3 inline ml-1.5 text-emerald-600" />}
                       {!p.active && <Badge variant="outline" className="ml-2 h-4 text-[10px]">inativo</Badge>}
+                      {/* v0.6.7 — "vem do contrato" na própria grade: o vínculo
+                          vivo aparece em qualquer lista, com o DE_PARA no
+                          tooltip (a resposta da "Abobrinha" onde você estiver) */}
+                      {p.active && p.licitations.length > 0 && (
+                        <Badge
+                          variant="outline"
+                          className="ml-2 h-4 text-[10px] border-emerald-600/40 text-emerald-700 dark:text-emerald-400 cursor-help"
+                          title={`Vem do contrato: ${p.licitations.map((l) => `${l.supplier}${l.licitName ? ` — casa como "${l.licitName}"` : ""}`).join(" · ")}`}
+                        >
+                          contrato
+                        </Badge>
+                      )}
                       {/* v0.63 — possível duplicata: outro ATIVO com o mesmo nome
                           (em categoria nenhuma-importa) ou o mesmo código de CD */}
                       {p.active && dupes[p.id]?.length > 0 && (
@@ -921,10 +949,12 @@ function FornecedoresTab() {
       setLastSync(r);
       const novos = r.produtosCriados?.length ?? 0;
       const entradas = r.recebimentos?.entradas ?? 0;
+      const pulados = r.estocaveisPulados?.length ?? 0;
       toast.success(
         `Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados`
         + (novos > 0 ? `, ${novos} produtos novos do contratos` : "")
-        + (entradas > 0 ? `, ${entradas} entrada${entradas > 1 ? "s" : ""} no estoque` : ""),
+        + (entradas > 0 ? `, ${entradas} entrada${entradas > 1 ? "s" : ""} no estoque` : "")
+        + (pulados > 0 ? `, ${pulados} estocável${pulados > 1 ? "eis" : ""} CD fora do contratos` : ""),
       );
       load();
     } catch (e) { toast.error((e as Error).message); }
@@ -1933,15 +1963,18 @@ interface VinculoSem {
 interface VinculoMini {
   id: string; name: string; unit: string; category: string; isStockable: boolean; contrato: string | null;
 }
+interface VinculoPar { a: VinculoMini; b: VinculoMini; motivo: string }
 interface VinculosData {
   lastSync: { at: string; via: string; atualizados: number; itensCriados: number } | null;
   stats: {
     produtos: number; casados: number; deParaVazio: number; saldo0: number; foraSync: number;
-    semVinculo: number; semVinculoPerecEmUso: number; duplicatas: number;
+    estocaveisVinculados: number;
+    semVinculo: number; semVinculoPerecEmUso: number; duplicatas: number; duplicatasOk: number;
   };
   links: VinculoLink[];
   semVinculo: VinculoSem[];
-  duplicatas: { a: VinculoMini; b: VinculoMini; motivo: string }[];
+  duplicatas: VinculoPar[];
+  duplicatasOk: VinculoPar[];
 }
 
 function VinculosTab() {
@@ -1952,6 +1985,9 @@ function VinculosTab() {
   const [syncing, setSyncing] = useState(false);
   const [dePara, setDePara] = useState<{ link: VinculoLink; value: string } | null>(null);
   const [lixeira, setLixeira] = useState<{ productId: string; productName: string } | null>(null);
+  // v0.6.7 — vínculo indevido de estocável CD (desligar = licitação ativa:false)
+  const [desligar, setDesligar] = useState<VinculoLink | null>(null);
+  const [mostraOk, setMostraOk] = useState(false); // pares confirmados ficam de fora por padrão
 
   const load = () => api<VinculosData>("/api/vinculos").then(setData).catch((e) => toast.error(e.message));
   useEffect(() => { load(); }, []);
@@ -1991,10 +2027,44 @@ function VinculosTab() {
     } catch (e) { toast.error((e as Error).message); }
   };
 
+  // v0.6.7 — "está correto, não é duplicata": a opinião do gestor fica
+  // gravada (Setting dupOk + auditoria) e o par sai da lista de revisão —
+  // o caso "Coxa e sobrecoxa vs S/ osso" (dois itens de verdade)
+  const confirmarPar = async (par: VinculoPar) => {
+    try {
+      await api("/api/vinculos", { method: "POST", body: JSON.stringify({ acao: "confirmarPar", a: par.a.id, b: par.b.id }) });
+      toast.success(`Confirmado — ${par.a.name} e ${par.b.name} são itens diferentes`);
+      await load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const reabrirPar = async (par: VinculoPar) => {
+    try {
+      await api("/api/vinculos", { method: "POST", body: JSON.stringify({ acao: "reabrirPar", a: par.a.id, b: par.b.id }) });
+      toast.success("Reaberto — o par volta para a lista de revisão");
+      await load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  // v0.6.7 — desliga vínculo INDEVIDO de estocável CD (licitação ativa:false):
+  // o produto segue existindo (estoque físico), só perde o espelho do
+  // contratos — o saldo válido dele volta a ser o físico
+  const confirmarDesligar = async () => {
+    if (!desligar) return;
+    try {
+      await api("/api/suppliers", {
+        method: "PATCH",
+        body: JSON.stringify({ id: desligar.supplierId, licit: { id: desligar.licitId, active: false } }),
+      });
+      toast.success(`Vínculo desligado — ${desligar.productName} volta a ser só estoque físico do CD`);
+      setDesligar(null);
+      await load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
   if (!data) return <Loading />;
   // pendência de vínculo: casa pelo nome do produto (renomear quebra), saldo
-  // zerado ou saldo que não veio da última sincronização
-  const pend = (l: VinculoLink) => !l.licitName || l.balance <= 0.001 || l.foraSync;
+  // zerado, saldo que não veio da última sincronização, ou ESTOCÁVEL com
+  // vínculo (indevido por regra — v0.6.7)
+  const pend = (l: VinculoLink) => !l.licitName || l.balance <= 0.001 || l.foraSync || l.isStockable;
   const q = busca.trim().toLowerCase();
   const casa = (s: string) => q === "" || s.toLowerCase().includes(q);
   const linksVis = data.links.filter((l) =>
@@ -2037,6 +2107,11 @@ function VinculosTab() {
             {data.stats.foraSync} fora do contratos
           </Badge>
         )}
+        {data.stats.estocaveisVinculados > 0 && (
+          <Badge className="h-6 text-xs bg-red-600 text-white" title="Estocável CD com vínculo ativo — INDEVIDO: lá o estocável controla PEDIDO, aqui só estoque físico. Desligue o vínculo (ícone na linha); a sincronização nova não cria mais nenhum">
+            {data.stats.estocaveisVinculados} estocável{data.stats.estocaveisVinculados > 1 ? "eis" : ""} com vínculo indevido
+          </Badge>
+        )}
         <Badge variant="outline" className="h-6 text-xs">{data.stats.semVinculo} sem vínculo</Badge>
         {data.stats.semVinculoPerecEmUso > 0 && (
           <Badge className="h-6 text-xs bg-red-600 text-white" title="Perecível sem vínculo que aparece nos pedidos recentes — a bandeja sai com o nome do produto">
@@ -2060,6 +2135,9 @@ function VinculosTab() {
         </label>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
           <Switch checked={mostroEstoc} onCheckedChange={setMostroEstoc} /> mostrar estocáveis CD sem vínculo
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+          <Switch checked={mostraOk} onCheckedChange={setMostraOk} /> mostrar pares confirmados{data.stats.duplicatasOk > 0 ? ` (${data.stats.duplicatasOk})` : ""}
         </label>
       </div>
 
@@ -2093,6 +2171,11 @@ function VinculosTab() {
                   fora do contratos
                 </Badge>
               )}
+              {l.isStockable && (
+                <Badge className="h-5 text-[10px] bg-red-600 text-white" title="INDEVIDO: estocável CD não casa com o contratos — lá ele controla PEDIDO, aqui só estoque físico. Desligue o vínculo (ícone à direita)">
+                  estocável CD com vínculo
+                </Badge>
+              )}
               <span className="ml-auto text-xs text-muted-foreground tabular-nums shrink-0">
                 casa como{" "}
                 <span className={cn("font-medium", l.licitName ? "text-foreground" : "text-amber-600")} title={l.licitName ?? "Sem DE_PARA: casamento pelo nome do produto"}>
@@ -2103,6 +2186,11 @@ function VinculosTab() {
               <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setDePara({ link: l, value: l.licitName ?? "" })} title="Corrigir o nome na licitação (DE_PARA)" aria-label="Corrigir nome na licitação">
                 <Pencil className="w-3.5 h-3.5" />
               </Button>
+              {l.isStockable && (
+                <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setDesligar(l)} title="Desligar vínculo indevido — o produto segue como estoque físico do CD" aria-label="Desligar vínculo">
+                  <Unlink className="w-3.5 h-3.5 text-red-500" />
+                </Button>
+              )}
             </div>
           ))}
           {linksVis.length === 0 && <div className="px-4 py-6 text-sm text-muted-foreground">Nenhum vínculo no recorte atual.</div>}
@@ -2161,9 +2249,33 @@ function VinculosTab() {
                 </span>
               ))}
               <Badge variant="outline" className="h-5 text-[10px] shrink-0">{d.motivo}</Badge>
+              {/* v0.6.7 — "está correto": dois itens de verdade (ex.: coxa com
+                  osso × sem osso) — grava a opinião do gestor e o par sai da
+                  lista; dá para reabrir depois */}
+              <Button size="sm" variant="ghost" className="h-7 gap-1 shrink-0 text-emerald-700 dark:text-emerald-400" onClick={() => confirmarPar(d)} title="Está correto — são itens diferentes; o par sai da lista de revisão">
+                <Check className="w-3.5 h-3.5" /> está correto
+              </Button>
             </div>
           ))}
-          {data.duplicatas.length === 0 && <div className="px-4 py-6 text-sm text-muted-foreground">Nenhuma duplicata suspeita — catálogo limpo.</div>}
+          {data.duplicatas.length === 0 && <div className="px-4 py-6 text-sm text-muted-foreground">Nenhuma duplicata pendente de olho — catálogo limpo.</div>}
+          {mostraOk && data.duplicatasOk.length > 0 && (
+            <div className="border-t">
+              <div className="px-4 py-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">confirmados pelo gestor — não são duplicata</div>
+              {data.duplicatasOk.map((d, i) => (
+                <div key={`ok:${d.a.id}:${d.b.id}:${i}`} className="px-4 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                  <span className="font-medium truncate max-w-56" title={d.a.name}>{d.a.name}</span>
+                  <span className="text-xs text-muted-foreground">({d.a.unit})</span>
+                  <span className="text-xs text-muted-foreground">↔</span>
+                  <span className="font-medium truncate max-w-56" title={d.b.name}>{d.b.name}</span>
+                  <span className="text-xs text-muted-foreground">({d.b.unit})</span>
+                  <Badge variant="outline" className="h-5 text-[10px] shrink-0">{d.motivo}</Badge>
+                  <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => reabrirPar(d)} title="Reabrir — volta para a lista de revisão" aria-label="Reabrir par">
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </CardContent></Card>
 
@@ -2201,6 +2313,24 @@ function VinculosTab() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction onClick={confirmarLixeira}>Inativar</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* v0.6.7 — desligar vínculo INDEVIDO de estocável CD (licitação ativa:false) */}
+      <AlertDialog open={!!desligar} onOpenChange={(v) => !v && setDesligar(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Desligar o vínculo de “{desligar?.productName}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Estocável CD não deve ter vínculo com o contratos: lá ele controla PEDIDO, aqui só estoque
+              físico. O item continua existindo para o estoque — só perde o espelho do contrato (o saldo
+              válido dele volta a ser o físico). A sincronização também parou de casar estocáveis.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmarDesligar}>Desligar</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

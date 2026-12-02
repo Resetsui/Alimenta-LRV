@@ -301,7 +301,11 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
     // v0.23 — só ATIVOS: produto inativo saiu da grade, não casa com o
     // contratos (o saldo nele seria invisível; o item de lá que só bateria
     // nele nasce como produto novo, visível e pedível)
-    db.product.findMany({ where: { active: true }, select: { id: true, name: true } }),
+    // v0.6.7 — isStockable entra no casamento: ESTOCÁVEL CD não casa com o
+    // contratos (regra do gestor: lá o estocável controla PEDIDO, aqui só
+    // estoque físico — vínculo duplica informação e puxa saldo de contratos
+    // para dentro do estoque do alimenta)
+    db.product.findMany({ where: { active: true }, select: { id: true, name: true, isStockable: true } }),
     db.supplier.findMany({ select: { id: true, name: true, isAF: true } }),
     db.licitation.findMany({ select: { id: true, productId: true, supplierId: true, licitName: true } }),
     db.supplierOrder.findMany({ select: { supplierId: true }, distinct: ["supplierId"] }),
@@ -343,9 +347,28 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   // inativo não casa (o saldo atualizado seria invisível — deixa nascer o
   // produto novo, que é visível e pedível)
   const activeProductIds = new Set(products.map((p) => p.id));
+  // v0.6.7 — nomes de ESTOCÁVEL ativo (nome do produto E nome na licitação
+  // DE_PARA gravado no item dele) não casam com o contratos: linha do
+  // contratos que bateria neles é pedido do sistema da merenda, não saldo
+  // para a bandeja — cai fora e volta no relatório (estocaveisPulados). O
+  // vínculo indevido que já existe fica marcado na aba Vínculos p/ desligar.
+  const stockableById = new Set(products.filter((p) => p.isStockable).map((p) => p.id));
+  const stockableNorms = new Set<string>();
+  for (const p of products) {
+    if (!p.isStockable) continue;
+    const k = norm(p.name);
+    if (k) stockableNorms.add(k);
+  }
+  const stockableLicitNorms = new Set<string>();
+  for (const l of licits) {
+    if (!stockableById.has(l.productId) || !l.licitName) continue;
+    const k = norm(l.licitName);
+    if (k) stockableLicitNorms.add(k);
+  }
   const byLicitName = new Map<string, string>();
   for (const l of [...licits].sort((a, b) => a.productId.localeCompare(b.productId))) {
     if (!activeProductIds.has(l.productId)) continue;
+    if (stockableById.has(l.productId)) continue; // v0.6.7: estocável CD não tem DE_PARA
     if (l.licitName) {
       const k = norm(l.licitName);
       if (k && !byLicitName.has(k)) byLicitName.set(k, l.productId);
@@ -355,7 +378,7 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   // produtos locais nunca dividem norm no seed, mas se um dia dividirem, o
   // menor nome vence de forma estável)
   const productByName = new Map<string, string>();
-  for (const p of [...products].sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id))) {
+  for (const p of [...products].filter((p) => !p.isStockable).sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id))) {
     const k = norm(p.name);
     if (k && !productByName.has(k)) productByName.set(k, p.id);
   }
@@ -364,8 +387,14 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   // nasce como produto de verdade dentro da transação). O placeholder é a
   // chave de agregação; o id real entra no lugar antes de gravar.
   const isPlaceholder = (pid: string) => pid.startsWith("novo:");
-  const matchProduct = (name: string): string =>
-    productByName.get(norm(name)) ?? byLicitName.get(norm(name)) ?? `novo:${norm(name)}`;
+  const matchProduct = (name: string): string => {
+    const k = norm(name);
+    // v0.6.7 — nome cru do contratos que bate com estocável CD (produto ou
+    // DE_PARA): marcador `est:` — não casa, não nasce produto, vai pro
+    // relatório
+    if (stockableNorms.has(k) || stockableLicitNorms.has(k)) return `est:${k}`;
+    return productByName.get(k) ?? byLicitName.get(k) ?? `novo:${k}`;
+  };
 
   // fornecedor: nome exato OU o nome local mais longo CONTIDO na razão social
   // do contrato (mais específico ganha; em empate de tamanho, ordem alfabética
@@ -412,8 +441,20 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   }
   const newProducts = new Map<string, NewProduct>();
 
+  // v0.6.7 — linhas que batem com estocável CD (`est:<norm>`): fora da
+  // sincronização, no relatório — pedido do sistema da merenda não vira
+  // vínculo nem produto novo aqui
+  const puladosEst = new Map<string, { item: string; fornecedores: Set<string> }>();
   for (const r of rows) {
     const pid = matchProduct(r.product_name);
+    if (pid.startsWith("est:")) {
+      const k = pid.slice(4);
+      const rec = puladosEst.get(k) ?? { item: r.product_name, fornecedores: new Set<string>() };
+      if (r.product_name < rec.item) rec.item = r.product_name;
+      rec.fornecedores.add(r.contract_name);
+      puladosEst.set(k, rec);
+      continue;
+    }
     const sid = matchSupplier(r.contract_name);
     const key = `${pid}|${sid ?? `+${norm(r.contract_name)}`}`;
     let a = agg.get(key);
@@ -993,6 +1034,11 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
     agregados,
     licitPreenchidos: toUpdate.filter((u) => u.licitName).length + toLicitName.length,
     semSaldoNoContratos,
+    // v0.6.7 — itens do contratos que casam com estocável CD: ficaram FORA da
+    // sync (pedido lá / estoque físico aqui) — o gestor confere de olho
+    estocaveisPulados: [...puladosEst.values()]
+      .map((x) => ({ item: x.item, fornecedores: [...x.fornecedores].sort() }))
+      .sort((a, b) => a.item.localeCompare(b.item, "pt-BR")),
     mudancas: changedRows,
     // v0.24 — a ponte do recebimento (null = banco sem as tabelas de pedido
     // do contratos — ponte desligada, saldos seguem normais)
@@ -1014,6 +1060,7 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       licitPreenchidos: summary.licitPreenchidos,
       fornecedoresRemovidos: orphanDupeIds.length, agregados: agregados.length,
       semSaldoNoContratos: semSaldoNoContratos.length,
+      estocaveisPulados: puladosEst.size,
       recebimentos: pedidosOk
         ? { ...recebStats, emTransito: emTransito.length }
         : "ponte indisponível",
