@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.7
+# LRV Alimenta · v0.6.8
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -2629,6 +2629,136 @@ recomenda para deploys no Vercel.
   congeladas) vaza para o papel em nenhuma impressão (pedidos, guias e
   relatórios).
 
+## Atualizando para a v0.6.8 (patch + reset de testes — no Codespace, ~5 min)
+
+> Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
+> São duas partes: as correções (valem sozinhas, ao reiniciar) e o **reset de
+> testes** — um comando que você roda **uma única vez**, com o sistema parado.
+
+1. Faça upload do `Alimenta-LRV-v0.68-patch.zip` e descompacte por cima da raiz:
+   ```bash
+   unzip -o Alimenta-LRV-v0.68-patch.zip
+   ```
+2. **Pare o dev** (`Ctrl+C` no terminal do `bun run dev`). O reset só roda com o
+   sistema parado — ninguém pode estar gravando enquanto as tabelas são limpas.
+3. **Veja o plano primeiro** (não altera nada — só imprime o que seria feito no
+   SEU banco, com o nome de cada produto que sai e de cada um que fica):
+   ```bash
+   bun prisma/reset-testes.ts
+   ```
+4. Se os números do plano fizerem sentido, rode de verdade:
+   ```bash
+   bun prisma/reset-testes.ts --confirm
+   ```
+   Antes de apagar qualquer coisa o script grava uma cópia completa do banco em
+   `backups/antes-reset-<data-e-hora>.json`. A pasta precisa ficar fora do git
+   (o arquivo traz as senhas criptografadas dos usuários — não compartilhe):
+   se a linha `backups/` ainda não estiver no `.gitignore`, o próprio script a
+   acrescenta e avisa.
+5. Suba o dev de novo (`bun run dev`).
+
+> ⚠️ **NÃO rode `bun run seed` na atualização** — o seed zera o banco para o estado inicial.
+> Este patch **não muda o schema** — não precisa de `bun run db:push`.
+
+### O que o reset apaga e o que ele deixa
+
+Pedido do gestor (02/12): "resetar o sistema — pedidos lançados, Distribuição e
+produtos cadastrados manualmente — é a única vez". O reset apaga o que foi
+**feito de teste** e deixa o que é **cadastro**. Números do backup de 02/12:
+
+| Apaga | Fica |
+| --- | --- |
+| Lançamentos das escolas (1.368) e encaixes (961) | Produtos ativos (197), com o nome que você deu |
+| Pedidos aos fornecedores (66 pedidos, 1.121 itens) | Fornecedores e itens licitados (157) |
+| Guias de despacho (46 guias, 134 itens) | Escolas, usuários, calendário |
+| Movimentações do estoque CD (1.234) e a contagem | Registro de recebimentos (1.767) — a entrega antiga não entra de novo |
+| Os 35 produtos inativos ("ficam lá ocupando espaço") | Auditoria e configurações |
+
+As 9 semanas fechadas ou enviadas voltam a **ABERTA**. Os 35 inativos são
+resolvidos sozinhos: 17 têm um gêmeo ativo com o mesmo nome e são **mesclados**
+nele (o gêmeo herda o vínculo, a marca CD e o código do contrato); 18 não têm
+gêmeo, são **excluídos** e os nomes crus deles entram na lista de ignorados do
+contratos (era o "excluo e ele volta"). Os **8 itens de fornecedor de
+estocáveis** que a v0.6.7 tinha desligado voltam a ficar ativos. O estoque CD
+começa em **zero** — o inventário que estava lá era de demonstração.
+
+Os **54 produtos cadastrados à mão ficam** (azeite de dendê, macarrões sem
+glúten, fórmulas infantis…): eles são o catálogo do CD, e apagá-los devolveria
+os mesmos itens com o nome cru do contrato. Se ainda assim quiser apagá-los,
+use a bandeira `--apagar-manuais`. Bandeiras do comando:
+
+| Bandeira | Efeito |
+| --- | --- |
+| `--apagar-manuais` | apaga também os 54 produtos à mão (o código do contrato e a marca CD deles se perdem) |
+| `--manter-estoque` | não zera o estoque físico: mantém inventário, entradas, despachos e a contagem; apaga só as reservas. Não use agora — o estoque atual é de demonstração |
+| `--forcar` | permite um segundo reset (a primeira execução grava a trava `resetTestesEm`) |
+
+### Depois do reset, na ordem
+
+1. **Contagem física** — em **Estoque CD › Contagem física**. O estoque de cada
+   estocável está em zero; a contagem registra o que de fato existe na prateleira.
+2. **Sincronizar saldos** — em **Cadastros › Vínculos** (ou Fornecedores). A
+   sincronização casa os itens do contratos com os produtos limpos; para os
+   estocáveis cria ou atualiza o vínculo e **não** traz saldo (o saldo deles é
+   o físico). Ela também roda sozinha quando um gestor abre o sistema com a
+   última sincronização passada de 2h.
+3. **Duplicatas prováveis** — em **Cadastros › Vínculos**. No backup de 02/12
+   sobram 26 pares, quase todos "produto seu × nome cru do contrato" (o
+   primeiro é justamente *Azeite de dendê (200ml)* × *AZEITE DE DENDÊ
+   EXTRAVIRGEM*). Em cada par: **manter este** no produto que deve ficar (o
+   outro sai do catálogo e o nome cru dele não volta) ou **está correto**
+   quando são dois itens de verdade (*CACAU EM PÓ* × *CHOCOLATE EM PÓ*,
+   *Manteiga* × *Couve Manteiga*).
+
+## O que mudou na v0.6.8 (estocável com vínculo sem saldo + importado que não volta + reset de testes)
+
+- **Estocável (CD) tem vínculo com o contratos, mas não puxa saldo de lá**
+  (correção da regra da v0.6.7, pedido do gestor em 02/12). O item de contrato
+  que aqui é estocável **precisa** do vínculo: é por ele que a entrega que o
+  operário sinaliza lá (pedido conferido) casa com o produto do CD, e é o nome
+  cru guardado no vínculo que segura o casamento quando você renomeia o
+  produto. O que ele **não** faz é enxergar o saldo do contrato: o saldo do
+  estocável fica **zero** e o estoque dele é só físico — entra pela
+  sinalização de entrega (ENTRADA quando o pedido é conferido lá, BAIXA se a
+  conferência for desfeita ou corrigida para menos), sai pelo despacho às
+  escolas e pelas perdas; a contagem física corrige o saldo. O perecível segue
+  como sempre (saldo = contratos). O gatilho é um
+  só: a marca **CD/estocável** do produto — marque ou desmarque na aba
+  Produtos e a próxima sincronização já obedece. A aba Vínculos mostra o selo
+  "N CD com vínculo (entrega)" para você conferir.
+- **Importado excluído não volta mais** ("quando eu excluo um produto que vem
+  importado do contrato ele fica voltando"). Causa: o importado tem vínculo
+  com o contratos, e a lixeira tratava o vínculo como "histórico" — em vez de
+  excluir, só escondia. Produto inativo não casa com o contratos, então a
+  linha de lá não achava ninguém e **nascia de novo** com o nome cru (no seu
+  banco havia cinco "CARGA DE GAS ENGARRAFADO P45"). Agora excluir **exclui de
+  verdade**, e excluir ou inativar um produto importado grava os nomes crus
+  dele numa lista de **ignorados**: a sincronização pula aquela linha do
+  contratos em vez de criar o produto de novo. A lista aparece na aba Vínculos,
+  bloco **Ignorados do contratos**, com botão de **reverter** (o produto volta
+  a nascer na sincronização seguinte). Nome que passa a casar com um produto
+  ativo sai da lista sozinho.
+- **"Manter este" nas duplicatas**. A lista de **Duplicatas prováveis** passou
+  a achar também gêmeos pelo **nome base** (nome sem embalagem, tamanho e
+  marca: *Azeite de dendê (200ml)* e *AZEITE DE DENDÊ EXTRAVIRGEM*) — a régua
+  antiga só via nome igual ou "um contém o outro". Cada lado do par ganhou o
+  botão **manter este**: mescla os dois — o que fica recebe o vínculo (o item
+  de fornecedor com o nome cru), a marca CD e o código do contrato quando
+  faltam; estoque físico, recebimentos e histórico acompanham o que fica; o
+  nome descartado não volta pela sincronização. Quando os dois são itens de
+  verdade, **está correto** continua sendo o botão. A lista **Sem vínculo com
+  o contrato** ganhou o botão de mesclar para o mesmo caso (produto seu sem
+  vínculo × gêmeo vindo do contratos).
+- **Reset de testes** (`bun prisma/reset-testes.ts`): apaga lançamentos, encaixes,
+  pedidos, guias, estoque e contagens; reabre as semanas; mescla os inativos
+  com gêmeo ativo, exclui os sem gêmeo (com os nomes na lista de ignorados) e
+  reativa os itens de fornecedor de estocáveis. Simulação antes de executar,
+  backup automático antes de apagar e trava de uso único — detalhes em
+  "Atualizando para a v0.6.8", acima.
+- **Um nome para consertar à mão**: o produto ativo *Condimento: Açafrão (30g*
+  está sem o parêntese final (o gêmeo inativo, com o nome certo, é mesclado
+  nele no reset). Renomeie na aba Produtos — o vínculo não quebra.
+
 ## Atualizando para a v0.6.7 (patch — no Codespace, ~1 min)
 
 > Patch zip com só os arquivos que mudaram. Descompacte **por cima** da raiz do projeto.
@@ -2651,16 +2781,18 @@ recomenda para deploys no Vercel.
   sempre. Com o interruptor **"mostrar pares confirmados"** você revisa o que
   confirmou e pode **reabrir** qualquer par. Nada de vínculo muda ao
   confirmar — é a sua opinião registrada.
-- **Estocável CD NÃO casa mais com o contratos** (regra do gestor: lá o
+- **Estocável CD NÃO casa mais com o contratos** — *regra revogada na v0.6.8:
+  o estocável volta a casar (precisa do vínculo para a entrega), só não recebe
+  o saldo do contrato; o ícone "desligar" saiu.* Na v0.6.7 a ideia era (regra
+  do gestor, depois corrigida: lá o
   estocável controla PEDIDO, aqui só estoque físico — vínculo duplica
-  informação e puxa saldo de contratos para dentro do estoque). A
-  sincronização agora **pula** qualquer linha do contratos que bata com
+  informação e puxa saldo de contratos para dentro do estoque): a
+  sincronização **pulava** qualquer linha do contratos que batesse com
   estocável ativo (por nome do produto OU pelo nome na licitação gravado) e
-  devolve no relatório `estocaveisPulados` ("N estocáveis CD fora do
-  contratos" no toast). Os vínculos indevidos que já existiam aparecem na
-  aba Vínculos com o selo vermelho **estocável CD com vínculo** e o ícone
-  **desligar** (com confirmação): o produto segue para o estoque, só perde o
-  espelho do contrato — o saldo válido volta a ser o físico.
+  devolvia no relatório `estocaveisPulados`. Os vínculos que já existiam
+  apareciam na aba Vínculos com o selo vermelho **estocável CD com vínculo** e
+  o ícone **desligar**: o produto seguia para o estoque, só perdia o espelho
+  do contrato.
 - **Inativo que não sumia, sumiu**: a grade de Produtos agora **esconde os
   inativos por padrão** (interruptor "mostrar inativos (N)" traz de volta).
   E a lixeira do duplicado antigo **exclui de verdade** agora: licitação

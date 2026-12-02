@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2, FileDown,
-  DatabaseBackup, Power, PowerOff, Tags, RefreshCw, Settings, Unlink, Check,
+  DatabaseBackup, Power, PowerOff, Tags, RefreshCw, Settings, Merge, Check,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { isAdmin, isGestor } from "@/lib/roles";
@@ -51,9 +51,11 @@ interface SyncReport {
   // gravado (o seguro do nome livre para produtos antigos)
   licitPreenchidos?: number;
   semSaldoNoContratos: string[];
-  // v0.6.7 — itens do contratos que casam com estocável CD: ficaram FORA da
-  // sync (pedido lá / estoque físico aqui) — conferência do gestor
-  estocaveisPulados?: { item: string; fornecedores: string[] }[];
+  // v0.6.8 — CD com vínculo (preço/nome cru atualizados, saldo do contrato
+  // NÃO gravado — o estoque de CD é físico) e itens do contratos que o
+  // gestor tirou do catálogo (Setting contratoIgnorados — não nascem de novo)
+  cdVinculados?: number;
+  ignoradosPulados?: number;
   mudancas: { product: string; fornecedor: string; de: number; para: number }[];
   // v0.24 — a ponte do recebimento: entradas criadas no estoque a partir da
   // conferência da entrega LÁ (null = banco sem as tabelas de pedido lá)
@@ -554,10 +556,12 @@ function ProdutosTab() {
   // vendo o produto no Estoque).
   const toggleActive = async (p: Product) => {
     try {
-      await api("/api/products", { method: "PATCH", body: JSON.stringify({ id: p.id, active: !p.active }) });
+      const r = await api<{ ignorado?: boolean }>("/api/products", { method: "PATCH", body: JSON.stringify({ id: p.id, active: !p.active }) });
       toast.success(
         p.active
           ? `${p.name} desativado — sai da grade de lançamento (reativa quando voltar à licitação)`
+            // v0.6.8 — importado inativado não é recriado pela sync (ignorado do contratos)
+            + (r.ignorado ? " e não volta da sincronização (revertível na aba Vínculos)" : "")
           : `${p.name} ativado — volta para a grade de lançamento`,
       );
       load();
@@ -639,17 +643,41 @@ function ProdutosTab() {
   };
 
   // exclusão (v0.14): sem histórico → exclui; com histórico → desativa
+  // v0.6.8 — item de fornecedor NÃO é histórico (v0.6.7 no servidor, mas a
+  // tela ainda contava `licits` e mandava TODO importado para a desativação —
+  // ele ficava inativo "que não some" e a sync recriava o nome cru). Agora
+  // quem tem só item de fornecedor é EXCLUÍDO de verdade, e o servidor grava
+  // os nomes crus na lista de ignorados: a sync não o recria.
   const del = async () => {
     if (!delOf) return;
     const u = delOf.usage;
-    const hasHistory = u.entries + u.movements + u.licits + u.fits > 0;
+    const temHistorico = u.entries + u.movements + u.fits > 0;
     try {
-      if (hasHistory) {
-        await api("/api/products", { method: "PATCH", body: JSON.stringify({ id: delOf.id, active: false }) });
-        toast.success(`${delOf.name} desativado — o histórico foi preservado`);
+      if (temHistorico) {
+        const r = await api<{ ignorado?: boolean }>("/api/products", { method: "PATCH", body: JSON.stringify({ id: delOf.id, active: false }) });
+        toast.success(
+          `${delOf.name} desativado — o histórico foi preservado`
+          + (r.ignorado ? "; não volta da sincronização (dá para reverter na aba Vínculos)" : ""),
+        );
       } else {
-        await api("/api/products", { method: "DELETE", body: JSON.stringify({ id: delOf.id }) });
-        toast.success(`${delOf.name} excluído`);
+        try {
+          const r = await api<{ ignorado?: boolean }>("/api/products", { method: "DELETE", body: JSON.stringify({ id: delOf.id }) });
+          toast.success(
+            r.ignorado
+              ? `${delOf.name} excluído — não volta mais da sincronização (item ignorado do contratos; dá para reverter na aba Vínculos)`
+              : `${delOf.name} excluído`,
+          );
+        } catch (e) {
+          // contagem física ou pedido de fornecedor que a lista da tela não
+          // traz: o servidor recusa a exclusão (409) e devolve as contagens —
+          // cai para a desativação, que preserva o histórico
+          const err = e as Error & { status?: number; data?: { usage?: { contagens?: number; pedidosFornecedor?: number } } };
+          if (err.status !== 409) throw err;
+          await api("/api/products", { method: "PATCH", body: JSON.stringify({ id: delOf.id, active: false }) });
+          toast.success(
+            `${delOf.name} desativado — tem ${err.data?.usage?.contagens ?? 0} contagem(ões) física(s) e ${err.data?.usage?.pedidosFornecedor ?? 0} pedido(s) de fornecedor; histórico preservado`,
+          );
+        }
       }
       setDelOf(null);
       load();
@@ -847,23 +875,32 @@ function ProdutosTab() {
           <AlertDialogHeader>
             <AlertDialogTitle>
               {delOf
-                ? delOf.usage.entries + delOf.usage.movements + delOf.usage.licits + delOf.usage.fits > 0
+                ? delOf.usage.entries + delOf.usage.movements + delOf.usage.fits > 0
                   ? `Desativar ${delOf.name}?`
                   : `Excluir ${delOf.name}?`
                 : ""}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.licits + delOf.usage.fits > 0 ? (
+              {delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.fits > 0 ? (
                 <>
                   Este produto tem histórico ({delOf.usage.entries} lançamentos, {delOf.usage.movements} movimentos de estoque,
-                  {" "}{delOf.usage.licits} itens licitados) — apagar quebraria relatórios e a memória do sistema. Ele será{" "}
+                  {" "}{delOf.usage.fits} encaixes) — apagar quebraria relatórios e a memória do sistema. Ele será{" "}
                   <b>desativado</b>: sai da grade de lançamento e das novas guias, e pode ser reativado depois. O histórico fica intacto.
                   {" "}<b>O nome dele fica LIVRE</b>: outro produto (por ex. o importado do contratos) pode passar a usar este nome —
                   {" "}e para reativar este no futuro, o nome precisa estar livre de novo (senão o sistema avisa).
+                  {delOf.usage.licits > 0 && (
+                    <>{" "}Como ele vinha do contratos ({delOf.usage.licits} item(ns) de fornecedor), o nome cru fica na lista de
+                    {" "}<b>ignorados</b>: a sincronização não o recria com o nome cru (revertível em Cadastros › Vínculos).</>
+                  )}
                 </>
               ) : (
                 <>
-                  Sem lançamentos, movimentos ou licitações — este produto pode ser <b>excluído de vez</b>. Esta ação não pode ser desfeita.
+                  Sem lançamentos nem movimentos — este produto pode ser <b>excluído de vez</b>. Esta ação não pode ser desfeita.
+                  {delOf && delOf.usage.licits > 0 && (
+                    <>{" "}Ele vinha do contratos ({delOf.usage.licits} item(ns) de fornecedor): o nome cru fica na lista de
+                    {" "}<b>ignorados</b> e a sincronização <b>não o recria</b> — antes era isso que fazia o importado “voltar”.
+                    {" "}Dá para reverter em Cadastros › Vínculos.</>
+                  )}
                 </>
               )}
             </AlertDialogDescription>
@@ -871,10 +908,10 @@ function ProdutosTab() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
-              className={cn(delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.licits + delOf.usage.fits === 0 && "bg-destructive text-white hover:bg-destructive/90")}
+              className={cn(delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.fits === 0 && "bg-destructive text-white hover:bg-destructive/90")}
               onClick={(e) => { e.preventDefault(); del(); }}
             >
-              {delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.licits + delOf.usage.fits > 0 ? "Desativar produto" : "Excluir produto"}
+              {delOf && delOf.usage.entries + delOf.usage.movements + delOf.usage.fits > 0 ? "Desativar produto" : "Excluir produto"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -949,12 +986,17 @@ function FornecedoresTab() {
       setLastSync(r);
       const novos = r.produtosCriados?.length ?? 0;
       const entradas = r.recebimentos?.entradas ?? 0;
-      const pulados = r.estocaveisPulados?.length ?? 0;
+      // v0.6.8 — CD vinculado é o estado NORMAL (entrega sinalizada lá casa
+      // aqui; saldo do contrato não entra); ignorados são os que o gestor
+      // tirou do catálogo e a sync deixou de recriar
+      const cd = r.cdVinculados ?? 0;
+      const ignorados = r.ignoradosPulados ?? 0;
       toast.success(
         `Saldos sincronizados — ${r.atualizados} atualizados, ${r.itensCriados} criados`
         + (novos > 0 ? `, ${novos} produtos novos do contratos` : "")
         + (entradas > 0 ? `, ${entradas} entrada${entradas > 1 ? "s" : ""} no estoque` : "")
-        + (pulados > 0 ? `, ${pulados} estocável${pulados > 1 ? "eis" : ""} CD fora do contratos` : ""),
+        + (cd > 0 ? `, ${cd} CD com vínculo (sem saldo do contrato)` : "")
+        + (ignorados > 0 ? `, ${ignorados} ignorado${ignorados > 1 ? "s" : ""} não recriado${ignorados > 1 ? "s" : ""}` : ""),
       );
       load();
     } catch (e) { toast.error((e as Error).message); }
@@ -1947,34 +1989,44 @@ function CalendarioTab() {
 // já renomeei e troquei a categoria?" e "o gás do meu estoque e o gás do
 // contrato estão os dois ativos — qual vale?". Esta aba responde ao vivo com
 // /api/vinculos: quem está casado (e com QUAL nome cru casa lá), quem não tem
-// vínculo, e os pares que parecem o mesmo item (duplicata → lixeira no que
-// não casa). Correção é pelos cadastros existentes: DE_PARA aqui, lixeira
-// aqui, renomear na aba Produtos — e depois Sincronizar saldos.
+// vínculo, e os pares que parecem o mesmo item. Correção é pelos cadastros
+// existentes: DE_PARA aqui, MESCLAR aqui (v0.6.8 — fica um produto só com o
+// vínculo), lixeira aqui, renomear na aba Produtos — e depois Sincronizar
+// saldos.
+//
+// v0.6.8 — a régua do CD mudou: estocável COM vínculo é o estado normal (é
+// pelo vínculo que a entrega sinalizada lá casa com o produto do CD); o que o
+// CD não faz é carregar o saldo do contrato — a linha dele mostra o ESTOQUE
+// FÍSICO. O "vínculo indevido" e o botão de desligar da v0.6.7 saíram.
 interface VinculoLink {
   licitId: string; productId: string; productName: string; unit: string; category: string;
   isStockable: boolean; supplierId: string; supplierName: string; isAF: boolean;
   licitName: string | null; balance: number; balanceMoney: number | null;
   balanceTotal: number | null; price: number; emUso: boolean; foraSync: boolean;
+  fisico: number | null; // v0.6.8 — estoque físico do CD (perecível: null)
 }
 interface VinculoSem {
   productId: string; productName: string; unit: string; category: string;
-  isStockable: boolean; emUso: boolean;
+  isStockable: boolean; emUso: boolean; fisico: number | null;
 }
 interface VinculoMini {
   id: string; name: string; unit: string; category: string; isStockable: boolean; contrato: string | null;
 }
 interface VinculoPar { a: VinculoMini; b: VinculoMini; motivo: string }
+interface VinculoIgnorado { n: string; nome: string; casaCom: string | null }
 interface VinculosData {
   lastSync: { at: string; via: string; atualizados: number; itensCriados: number } | null;
   stats: {
     produtos: number; casados: number; deParaVazio: number; saldo0: number; foraSync: number;
-    estocaveisVinculados: number;
+    cdVinculados: number; // v0.6.8 — CD com vínculo (normal; saldo = físico)
     semVinculo: number; semVinculoPerecEmUso: number; duplicatas: number; duplicatasOk: number;
+    ignorados: number;
   };
   links: VinculoLink[];
   semVinculo: VinculoSem[];
   duplicatas: VinculoPar[];
   duplicatasOk: VinculoPar[];
+  ignorados: VinculoIgnorado[];
 }
 
 function VinculosTab() {
@@ -1985,8 +2037,10 @@ function VinculosTab() {
   const [syncing, setSyncing] = useState(false);
   const [dePara, setDePara] = useState<{ link: VinculoLink; value: string } | null>(null);
   const [lixeira, setLixeira] = useState<{ productId: string; productName: string } | null>(null);
-  // v0.6.7 — vínculo indevido de estocável CD (desligar = licitação ativa:false)
-  const [desligar, setDesligar] = useState<VinculoLink | null>(null);
+  // v0.6.8 — mesclar gêmeos: manter = o que fica; remover = de onde vem o
+  // vínculo. Sem `remover` (aberto pela lista "sem vínculo") o diálogo pede
+  // para escolher qual produto vinculado entra; com ele, só confirma.
+  const [mesclar, setMesclar] = useState<{ manter: VinculoMini; remover: VinculoMini | null; busca: string } | null>(null);
   const [mostraOk, setMostraOk] = useState(false); // pares confirmados ficam de fora por padrão
 
   const load = () => api<VinculosData>("/api/vinculos").then(setData).catch((e) => toast.error(e.message));
@@ -2020,8 +2074,13 @@ function VinculosTab() {
   const confirmarLixeira = async () => {
     if (!lixeira) return;
     try {
-      await api("/api/products", { method: "PATCH", body: JSON.stringify({ id: lixeira.productId, active: false }) });
-      toast.success(`${lixeira.productName} inativado — sai do lançamento e do casamento (histórico intacto)`);
+      // v0.6.8 — se o inativado tinha vínculo, o servidor também guarda os nomes
+      // crus na lista de ignorados (a sync não o recria com o nome do contratos)
+      const r = await api<{ ignorado?: boolean }>("/api/products", { method: "PATCH", body: JSON.stringify({ id: lixeira.productId, active: false }) });
+      toast.success(
+        `${lixeira.productName} inativado — sai do lançamento e do casamento (histórico intacto)`
+        + (r.ignorado ? "; o nome dele não volta da sincronização (revertível abaixo, em Ignorados)" : ""),
+      );
       setLixeira(null);
       await load();
     } catch (e) { toast.error((e as Error).message); }
@@ -2044,27 +2103,39 @@ function VinculosTab() {
       await load();
     } catch (e) { toast.error((e as Error).message); }
   };
-  // v0.6.7 — desliga vínculo INDEVIDO de estocável CD (licitação ativa:false):
-  // o produto segue existindo (estoque físico), só perde o espelho do
-  // contratos — o saldo válido dele volta a ser o físico
-  const confirmarDesligar = async () => {
-    if (!desligar) return;
+  // v0.6.8 — mesclar: o MANTER fica com o vínculo (cada item de fornecedor
+  // leva o nome cru), o REMOVER sai. É a resolução do "Azeite de dendê
+  // (200ml)" cadastrado à mão × "AZEITE DE DENDÊ EXTRAVIRGEM" do contratos
+  const confirmarMesclar = async () => {
+    if (!mesclar?.remover) return;
+    const { manter, remover } = mesclar;
     try {
-      await api("/api/suppliers", {
-        method: "PATCH",
-        body: JSON.stringify({ id: desligar.supplierId, licit: { id: desligar.licitId, active: false } }),
-      });
-      toast.success(`Vínculo desligado — ${desligar.productName} volta a ser só estoque físico do CD`);
-      setDesligar(null);
+      const r = await api<{ itensMovidos: number; itensFundidos: number; excluido: boolean; nomesDescartados: string[] }>(
+        "/api/vinculos", { method: "POST", body: JSON.stringify({ acao: "mesclar", a: manter.id, b: remover.id }) });
+      toast.success(
+        `Mesclado — ${manter.name} ficou com ${r.itensMovidos + r.itensFundidos} vínculo(s) de ${remover.name}`
+        + (r.excluido ? ` (${remover.name} excluído)` : ` (${remover.name} inativado: tinha histórico)`),
+      );
+      setMesclar(null);
+      await load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  // v0.6.8 — tira o nome da lista de ignorados: o item do contratos volta a
+  // casar (e a nascer como produto, se não existir) na próxima sincronização
+  const desIgnorar = async (ig: VinculoIgnorado) => {
+    try {
+      await api("/api/vinculos", { method: "POST", body: JSON.stringify({ acao: "desIgnorar", a: ig.n }) });
+      toast.success(`“${ig.nome}” voltou — sincronize os saldos para o item casar de novo`);
       await load();
     } catch (e) { toast.error((e as Error).message); }
   };
 
   if (!data) return <Loading />;
-  // pendência de vínculo: casa pelo nome do produto (renomear quebra), saldo
-  // zerado, saldo que não veio da última sincronização, ou ESTOCÁVEL com
-  // vínculo (indevido por regra — v0.6.7)
-  const pend = (l: VinculoLink) => !l.licitName || l.balance <= 0.001 || l.foraSync || l.isStockable;
+  // pendência de vínculo (v0.6.8): casa pelo nome do produto (renomear
+  // quebra), saldo zerado (só PERECÍVEL — o de CD é o físico, que a linha
+  // mostra) ou saldo que não veio da última sincronização. CD com vínculo
+  // deixou de ser pendência: é o desenho certo.
+  const pend = (l: VinculoLink) => !l.licitName || (!l.isStockable && l.balance <= 0.001) || l.foraSync;
   const q = busca.trim().toLowerCase();
   const casa = (s: string) => q === "" || s.toLowerCase().includes(q);
   const linksVis = data.links.filter((l) =>
@@ -2073,6 +2144,17 @@ function VinculosTab() {
     (mostroEstoc || !s.isStockable) && casa(`${s.productName} ${s.category}`));
   const fmtDin = (v: number | null) =>
     v == null ? "" : ` · R$ ${v.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}`;
+  // v0.6.8 — candidatos a "remover" no diálogo de mescla aberto pela lista
+  // "sem vínculo": produtos vinculados (um por produto) que casam com a busca
+  const qb = mesclar?.busca.trim().toLowerCase() ?? "";
+  const vistosMescla = new Set<string>();
+  const candidatos: VinculoMini[] = [];
+  for (const l of data.links) {
+    if (vistosMescla.has(l.productId) || l.productId === mesclar?.manter.id) continue;
+    vistosMescla.add(l.productId);
+    if (qb && !`${l.productName} ${l.supplierName} ${l.licitName ?? ""}`.toLowerCase().includes(qb)) continue;
+    candidatos.push({ id: l.productId, name: l.productName, unit: l.unit, category: l.category, isStockable: l.isStockable, contrato: l.supplierName });
+  }
 
   return (
     <div className="space-y-3">
@@ -2085,7 +2167,7 @@ function VinculosTab() {
           {data.lastSync
             ? `última sync ${new Date(data.lastSync.at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} (${data.lastSync.via})`
             : "nunca sincronizou — o saldo mostrado pode estar velho"}
-          {" · perecível = saldo do contratos · estocável CD = saldo físico do estoque"}
+          {" · perecível = saldo do contratos · CD = estoque físico (o contrato só sinaliza a entrega)"}
         </span>
       </div>
 
@@ -2107,9 +2189,9 @@ function VinculosTab() {
             {data.stats.foraSync} fora do contratos
           </Badge>
         )}
-        {data.stats.estocaveisVinculados > 0 && (
-          <Badge className="h-6 text-xs bg-red-600 text-white" title="Estocável CD com vínculo ativo — INDEVIDO: lá o estocável controla PEDIDO, aqui só estoque físico. Desligue o vínculo (ícone na linha); a sincronização nova não cria mais nenhum">
-            {data.stats.estocaveisVinculados} estocável{data.stats.estocaveisVinculados > 1 ? "eis" : ""} com vínculo indevido
+        {data.stats.cdVinculados > 0 && (
+          <Badge variant="outline" className="h-6 text-xs" title="Estocáveis CD com vínculo ativo — é o desenho certo: o vínculo faz a entrega sinalizada lá casar aqui; o saldo deles é o estoque físico, nunca o do contrato">
+            {data.stats.cdVinculados} CD com vínculo (entrega)
           </Badge>
         )}
         <Badge variant="outline" className="h-6 text-xs">{data.stats.semVinculo} sem vínculo</Badge>
@@ -2119,8 +2201,13 @@ function VinculosTab() {
           </Badge>
         )}
         {data.stats.duplicatas > 0 && (
-          <Badge className="h-6 text-xs bg-amber-500 text-white" title="Pares de produtos ativos que parecem o mesmo item — mantenha o casado e lixeire o outro">
+          <Badge className="h-6 text-xs bg-amber-500 text-white" title="Pares de produtos ativos que parecem o mesmo item — mescle (fica um só com o vínculo), lixeire o outro ou confirme que estão certos">
             {data.stats.duplicatas} duplicata{data.stats.duplicatas > 1 ? "s" : ""} provável{data.stats.duplicatas > 1 ? "is" : ""}
+          </Badge>
+        )}
+        {data.stats.ignorados > 0 && (
+          <Badge variant="outline" className="h-6 text-xs" title="Itens do contratos que você tirou do catálogo — a sincronização não os recria. Reverta no bloco abaixo.">
+            {data.stats.ignorados} ignorado{data.stats.ignorados > 1 ? "s" : ""} do contratos
           </Badge>
         )}
       </div>
@@ -2146,7 +2233,7 @@ function VinculosTab() {
       <Card><CardContent className="p-0">
         <div className="px-4 py-2.5 border-b text-sm font-semibold">
           Casados com o contrato
-          <span className="font-normal text-muted-foreground"> — o nome que casa lá e o saldo de onde ele veio</span>
+          <span className="font-normal text-muted-foreground"> — o nome que casa lá; perecível mostra o saldo do contrato, CD o estoque físico</span>
         </div>
         <div className="max-h-[26rem] overflow-y-auto thin-scroll divide-y">
           {linksVis.map((l) => (
@@ -2161,7 +2248,7 @@ function VinculosTab() {
                   sem nome na licitação
                 </Badge>
               )}
-              {l.balance <= 0.001 && (
+              {!l.isStockable && l.balance <= 0.001 && (
                 <Badge className="h-5 text-[10px] bg-red-600 text-white" title="Saldo do contrato zerado — na bandeja, o item volta SALDO_INSUFICIENTE e bloqueia a confirmação">
                   saldo 0
                 </Badge>
@@ -2172,8 +2259,8 @@ function VinculosTab() {
                 </Badge>
               )}
               {l.isStockable && (
-                <Badge className="h-5 text-[10px] bg-red-600 text-white" title="INDEVIDO: estocável CD não casa com o contratos — lá ele controla PEDIDO, aqui só estoque físico. Desligue o vínculo (ícone à direita)">
-                  estocável CD com vínculo
+                <Badge variant="outline" className="h-5 text-[10px]" title="Estocável CD: o contrato só sinaliza a entrega (vira ENTRADA aqui); o saldo do contrato não entra neste produto">
+                  CD · entrega
                 </Badge>
               )}
               <span className="ml-auto text-xs text-muted-foreground tabular-nums shrink-0">
@@ -2181,16 +2268,13 @@ function VinculosTab() {
                 <span className={cn("font-medium", l.licitName ? "text-foreground" : "text-amber-600")} title={l.licitName ?? "Sem DE_PARA: casamento pelo nome do produto"}>
                   {l.licitName ? l.licitName : "(nome do produto)"}
                 </span>
-                {` · saldo ${l.balance.toLocaleString("pt-BR")}${fmtDin(l.balanceMoney)}${l.balanceTotal != null ? ` · teto ${l.balanceTotal.toLocaleString("pt-BR")}` : ""}`}
+                {l.isStockable
+                  ? ` · estoque físico ${(l.fisico ?? 0).toLocaleString("pt-BR")} ${l.unit}`
+                  : ` · saldo ${l.balance.toLocaleString("pt-BR")}${fmtDin(l.balanceMoney)}${l.balanceTotal != null ? ` · teto ${l.balanceTotal.toLocaleString("pt-BR")}` : ""}`}
               </span>
               <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setDePara({ link: l, value: l.licitName ?? "" })} title="Corrigir o nome na licitação (DE_PARA)" aria-label="Corrigir nome na licitação">
                 <Pencil className="w-3.5 h-3.5" />
               </Button>
-              {l.isStockable && (
-                <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setDesligar(l)} title="Desligar vínculo indevido — o produto segue como estoque físico do CD" aria-label="Desligar vínculo">
-                  <Unlink className="w-3.5 h-3.5 text-red-500" />
-                </Button>
-              )}
             </div>
           ))}
           {linksVis.length === 0 && <div className="px-4 py-6 text-sm text-muted-foreground">Nenhum vínculo no recorte atual.</div>}
@@ -2202,7 +2286,7 @@ function VinculosTab() {
       <Card><CardContent className="p-0">
         <div className="px-4 py-2.5 border-b text-sm font-semibold">
           Sem vínculo com o contrato
-          <span className="font-normal text-muted-foreground"> — perecível aqui é risco na bandeja; estocável CD é normal</span>
+          <span className="font-normal text-muted-foreground"> — perecível aqui é risco na bandeja; estocável CD sem vínculo é comum (compra própria). Tem um gêmeo vindo do contratos? Mescle.</span>
         </div>
         <div className="max-h-72 overflow-y-auto thin-scroll divide-y">
           {semVis.map((s) => (
@@ -2213,9 +2297,21 @@ function VinculosTab() {
                 ? <Badge variant="outline" className="h-5 text-[10px]">estocável CD — normal</Badge>
                 : <Badge className="h-5 text-[10px] bg-amber-500 text-white">perecível sem vínculo</Badge>}
               {s.emUso && <Badge variant="outline" className="h-5 text-[10px]">em uso</Badge>}
+              {s.isStockable && <span className="text-xs text-muted-foreground tabular-nums">· estoque físico {(s.fisico ?? 0).toLocaleString("pt-BR")} {s.unit}</span>}
               <span className="ml-auto text-xs text-muted-foreground truncate max-w-72">
                 {s.isStockable ? "não vai para a bandeja · saldo válido = físico" : "se for pedido, a bandeja sai com ESTE nome — pode não casar lá"}
               </span>
+              {/* v0.6.8 — traz o vínculo de um gêmeo do contratos para ESTE produto (o outro sai) */}
+              <Button
+                size="sm" variant="ghost" className="h-8 w-8 p-0 shrink-0"
+                onClick={() => setMesclar({
+                  manter: { id: s.productId, name: s.productName, unit: s.unit, category: s.category, isStockable: s.isStockable, contrato: null },
+                  remover: null, busca: "",
+                })}
+                title="Mesclar: manter este produto e trazer o vínculo de um gêmeo vindo do contratos" aria-label="Mesclar com produto do contratos"
+              >
+                <Merge className="w-3.5 h-3.5 text-violet-500" />
+              </Button>
               <Button size="sm" variant="ghost" className="h-8 w-8 p-0 shrink-0" onClick={() => setLixeira({ productId: s.productId, productName: s.productName })} title="Inativar (lixeira) — o histórico fica" aria-label="Inativar produto">
                 <PowerOff className="w-3.5 h-3.5 text-amber-500" />
               </Button>
@@ -2226,12 +2322,14 @@ function VinculosTab() {
       </CardContent></Card>
 
       {/* 3 — duplicatas: o caso do "gás" — o do estoque e o do contrato vivos
-          ao mesmo tempo. Regra: fica o que casa com o contrato (com saldo), o
-          outro ganha a lixeira. O motivo diz por que o par foi suspeitado. */}
+          ao mesmo tempo. Caminhos (v0.6.8): MESCLAR — fica um produto só, com
+          o vínculo do outro (o do contratos entra no cadastrado à mão);
+          lixeira num dos dois; ou "está correto" quando são itens diferentes.
+          O motivo diz por que o par foi suspeitado. */}
       <Card><CardContent className="p-0">
         <div className="px-4 py-2.5 border-b text-sm font-semibold">
           Duplicatas prováveis
-          <span className="font-normal text-muted-foreground"> — mantenha o casado com o contrato e lixeire o outro</span>
+          <span className="font-normal text-muted-foreground"> — mesmo item? Mescle (fica um só com o vínculo). Itens diferentes? “Está correto”.</span>
         </div>
         <div className="max-h-72 overflow-y-auto thin-scroll divide-y">
           {data.duplicatas.map((d, i) => (
@@ -2243,6 +2341,14 @@ function VinculosTab() {
                   {m.contrato
                     ? <Badge variant="outline" className="h-5 text-[10px] shrink-0">casado: {m.contrato}</Badge>
                     : <Badge variant="outline" className="h-5 text-[10px] shrink-0 text-muted-foreground">sem vínculo</Badge>}
+                  {/* v0.6.8 — manter ESTE e trazer o vínculo do outro (o outro sai) */}
+                  <Button
+                    size="sm" variant="ghost" className="h-7 gap-1 px-1.5 shrink-0 text-violet-700 dark:text-violet-400"
+                    onClick={() => setMesclar({ manter: m, remover: m === d.a ? d.b : d.a, busca: "" })}
+                    title="Manter este produto e trazer para ele o vínculo do outro (o outro sai do catálogo)"
+                  >
+                    <Merge className="w-3.5 h-3.5" /> manter este
+                  </Button>
                   <Button size="sm" variant="ghost" className="h-7 w-7 p-0 shrink-0" onClick={() => setLixeira({ productId: m.id, productName: m.name })} title="Inativar este" aria-label="Inativar produto">
                     <PowerOff className="w-3.5 h-3.5 text-amber-500" />
                   </Button>
@@ -2276,6 +2382,34 @@ function VinculosTab() {
               ))}
             </div>
           )}
+        </div>
+      </CardContent></Card>
+
+      {/* 4 — v0.6.8: itens do contratos que o gestor tirou do catálogo ao
+          excluir/inativar um importado. A sync não os recria (era o "excluo e
+          ele volta"); reverter aqui devolve o item na próxima sincronização. */}
+      <Card><CardContent className="p-0">
+        <div className="px-4 py-2.5 border-b text-sm font-semibold">
+          Ignorados do contratos
+          <span className="font-normal text-muted-foreground"> — você tirou do catálogo; a sincronização não recria. Reverter traz de volta.</span>
+        </div>
+        <div className="max-h-56 overflow-y-auto thin-scroll divide-y">
+          {data.ignorados.map((ig) => (
+            <div key={ig.n} className="px-4 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <span className="font-medium truncate max-w-96" title={ig.nome}>{ig.nome}</span>
+              {ig.casaCom
+                ? <Badge variant="outline" className="h-5 text-[10px] shrink-0 text-emerald-700 dark:text-emerald-400" title="Já existe um produto ativo com este nome — a entrada não bloqueia nada e sai da lista sozinha na próxima sincronização">
+                    já casa com {ig.casaCom}
+                  </Badge>
+                : <Badge variant="outline" className="h-5 text-[10px] shrink-0" title="Este nome cru não casa com nenhum produto ativo — sem a lista, a sync o criaria de novo como produto">
+                    não volta da sync
+                  </Badge>}
+              <Button size="sm" variant="ghost" className="h-7 gap-1 px-1.5 ml-auto shrink-0" onClick={() => desIgnorar(ig)} title="Reverter — o item volta a casar (e a nascer como produto, se não existir) na próxima sincronização">
+                <RotateCcw className="w-3.5 h-3.5" /> reverter
+              </Button>
+            </div>
+          ))}
+          {data.ignorados.length === 0 && <div className="px-4 py-6 text-sm text-muted-foreground">Nenhum item ignorado — tudo o que existe no contratos pode virar produto aqui.</div>}
         </div>
       </CardContent></Card>
 
@@ -2317,23 +2451,80 @@ function VinculosTab() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* v0.6.7 — desligar vínculo INDEVIDO de estocável CD (licitação ativa:false) */}
-      <AlertDialog open={!!desligar} onOpenChange={(v) => !v && setDesligar(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Desligar o vínculo de “{desligar?.productName}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Estocável CD não deve ter vínculo com o contratos: lá ele controla PEDIDO, aqui só estoque
-              físico. O item continua existindo para o estoque — só perde o espelho do contrato (o saldo
-              válido dele volta a ser o físico). A sincronização também parou de casar estocáveis.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmarDesligar}>Desligar</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* v0.6.8 — mesclar gêmeos: o MANTER fica com o vínculo do REMOVER (que
+          sai do catálogo). Aberto pela lista "sem vínculo", primeiro escolhe
+          qual produto vinculado é o mesmo item; aberto pelas duplicatas, só
+          confirma. */}
+      <Dialog open={!!mesclar} onOpenChange={(v) => !v && setMesclar(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Mesclar produtos</DialogTitle>
+            <DialogDescription>
+              Fica um produto só: o que você mantém recebe o vínculo (o item de fornecedor com o nome cru
+              do contratos) e o outro sai do catálogo. Estoque físico, recebimentos e histórico
+              acompanham o que fica; a marca “CD” e o código do contrato são herdados se faltarem.
+            </DialogDescription>
+          </DialogHeader>
+          {mesclar && !mesclar.remover ? (
+            <>
+              <div className="text-sm text-muted-foreground">
+                Mantendo <span className="font-medium text-foreground">{mesclar.manter.name}</span> ({mesclar.manter.unit}).
+                Escolha o produto <span className="font-medium text-foreground">vinculado ao contratos</span> que é o mesmo item:
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={mesclar.busca}
+                  onChange={(e) => setMesclar({ ...mesclar, busca: e.target.value })}
+                  placeholder="buscar o gêmeo vindo do contratos"
+                  className="h-8 pl-8 text-sm"
+                  autoFocus
+                />
+              </div>
+              <div className="max-h-56 overflow-y-auto thin-scroll divide-y border rounded-md">
+                {candidatos.map((c) => (
+                  <button
+                    key={c.id} type="button"
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-accent flex flex-wrap items-center gap-x-2 gap-y-1"
+                    onClick={() => setMesclar({ ...mesclar, remover: c })}
+                  >
+                    <span className="font-medium truncate max-w-64" title={c.name}>{c.name}</span>
+                    <span className="text-xs text-muted-foreground">({c.unit})</span>
+                    <Badge variant="outline" className="h-5 text-[10px] shrink-0">casado: {c.contrato}</Badge>
+                  </button>
+                ))}
+                {candidatos.length === 0 && (
+                  <div className="px-3 py-4 text-sm text-muted-foreground">Nenhum produto vinculado com este texto.</div>
+                )}
+              </div>
+            </>
+          ) : mesclar?.remover ? (
+            <div className="text-sm space-y-1.5">
+              <div>
+                Mantém: <span className="font-medium text-foreground">{mesclar.manter.name}</span>
+                <span className="text-muted-foreground"> ({mesclar.manter.unit})</span>
+                {mesclar.manter.contrato && <Badge variant="outline" className="h-5 text-[10px] ml-1">casado: {mesclar.manter.contrato}</Badge>}
+              </div>
+              <div>
+                Traz o vínculo de: <span className="font-medium text-foreground">{mesclar.remover.name}</span>
+                <span className="text-muted-foreground"> ({mesclar.remover.unit})</span>
+                {mesclar.remover.contrato && <Badge variant="outline" className="h-5 text-[10px] ml-1">casado: {mesclar.remover.contrato}</Badge>}
+              </div>
+              {mesclar.manter.unit !== mesclar.remover.unit && (
+                <div className="text-xs text-amber-700 dark:text-amber-400">
+                  Atenção: as unidades diferem ({mesclar.manter.unit} × {mesclar.remover.unit}) — confira se é a mesma medida antes de mesclar.
+                </div>
+              )}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMesclar(null)}>Cancelar</Button>
+            {mesclar?.remover && (
+              <Button onClick={confirmarMesclar}><Merge className="w-3.5 h-3.5" /> Mesclar</Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

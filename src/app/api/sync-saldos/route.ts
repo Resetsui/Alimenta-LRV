@@ -81,6 +81,21 @@ import { fmtBR } from "@/lib/calendar";
 //      item de produto desativado é página virada, não é alerta (o saldo
 //      dele congela como está).
 //
+// v0.6.8 — ESTOCÁVEL (CD) CASA, MAS NÃO RECEBE SALDO (correção da regra,
+//   pedido do gestor 2026-12-02): o item de contrato que aqui é estocável
+//   PRECISA do vínculo — é por ele que a entrega sinalizada pelo operário LÁ
+//   (pedido recebido) casa com o produto do CD, e é o nome cru no DE_PARA que
+//   segura o casamento quando o gestor renomeia. O que o CD não faz é
+//   enxergar o saldo do contrato: balance/balanceMoney ficam ZERO nele e o
+//   estoque é físico (ENTRADA pela ponte do recebimento, saída pelo despacho).
+//   Perecível segue como sempre: saldo = contratos. O gatilho é UM só — a
+//   marca "CD/estocável" do produto (isStockable).
+// v0.6.8 — ITEM TIRADO DO CATÁLOGO NÃO NASCE DE NOVO: excluir/inativar um
+//   produto importado grava os nomes crus dele em Setting contratoIgnorados;
+//   a fase 1 pula a linha do contratos SÓ quando ela não casa com nenhum
+//   produto ativo (casaria → nasceria). Reverter na aba Vínculos.
+//   Entrada que volta a casar com um ativo sai da lista sozinha.
+//
 // v0.24 — A PONTE DO RECEBIMENTO + A SINCRONIZAÇÃO AUTOMÁTICA (pedido do
 //   gestor 2026-10-26: "o estoque tem que receber entrada sinalizada no
 //   pedido do contratos… assim que baixasse o saldo lá, o controle também
@@ -140,6 +155,8 @@ const NO_STORE = { "Cache-Control": "no-store" };
 // v0.63 — norm() mora em lib/slug (compartilhada com as guardas de
 // duplicidade de produto: a noção de "mesmo nome" é UMA no sistema).
 import { norm } from "@/lib/slug";
+// v0.6.8 — itens do contratos que o gestor tirou de propósito (não nascem de novo)
+import { lerIgnorados, salvarIgnorados } from "@/lib/contract-ignorados";
 
 // categoria de chegada dos produtos que nascem da sincronização (v0.21):
 // categoria desconhecida vai para o FIM da grade sozinha (catRank 100000) —
@@ -301,10 +318,11 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
     // v0.23 — só ATIVOS: produto inativo saiu da grade, não casa com o
     // contratos (o saldo nele seria invisível; o item de lá que só bateria
     // nele nasce como produto novo, visível e pedível)
-    // v0.6.7 — isStockable entra no casamento: ESTOCÁVEL CD não casa com o
-    // contratos (regra do gestor: lá o estocável controla PEDIDO, aqui só
-    // estoque físico — vínculo duplica informação e puxa saldo de contratos
-    // para dentro do estoque do alimenta)
+    // v0.6.7/6.8 — isStockable entra no casamento: CD casa NORMALMENTE com o
+    // contratos (o vínculo é o que faz a sinalização de entrega do operário
+    // LÁ casar aqui e o que segura o nome cru no DE_PARA quando o gestor
+    // renomeia), mas o SALDO do contrato NÃO é gravado nele — CD conta
+    // entrada/saída física própria (regra do gestor). Ver "ehCd" no plano.
     db.product.findMany({ where: { active: true }, select: { id: true, name: true, isStockable: true } }),
     db.supplier.findMany({ select: { id: true, name: true, isAF: true } }),
     db.licitation.findMany({ select: { id: true, productId: true, supplierId: true, licitName: true } }),
@@ -347,28 +365,14 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   // inativo não casa (o saldo atualizado seria invisível — deixa nascer o
   // produto novo, que é visível e pedível)
   const activeProductIds = new Set(products.map((p) => p.id));
-  // v0.6.7 — nomes de ESTOCÁVEL ativo (nome do produto E nome na licitação
-  // DE_PARA gravado no item dele) não casam com o contratos: linha do
-  // contratos que bateria neles é pedido do sistema da merenda, não saldo
-  // para a bandeja — cai fora e volta no relatório (estocaveisPulados). O
-  // vínculo indevido que já existe fica marcado na aba Vínculos p/ desligar.
+  // v0.6.8 — CD VOLTA a casar com o contratos (a v0.6.7 o tirava do matching
+  // e isso quebrou a ponte do recebimento: sem DE_PARA, a entrega sinalizada
+  // LÁ parava de casar depois de um rename). O que separa CD de perecível
+  // agora é só o SALDO: CD nunca recebe o saldo do contrato (no plano por par).
   const stockableById = new Set(products.filter((p) => p.isStockable).map((p) => p.id));
-  const stockableNorms = new Set<string>();
-  for (const p of products) {
-    if (!p.isStockable) continue;
-    const k = norm(p.name);
-    if (k) stockableNorms.add(k);
-  }
-  const stockableLicitNorms = new Set<string>();
-  for (const l of licits) {
-    if (!stockableById.has(l.productId) || !l.licitName) continue;
-    const k = norm(l.licitName);
-    if (k) stockableLicitNorms.add(k);
-  }
   const byLicitName = new Map<string, string>();
   for (const l of [...licits].sort((a, b) => a.productId.localeCompare(b.productId))) {
     if (!activeProductIds.has(l.productId)) continue;
-    if (stockableById.has(l.productId)) continue; // v0.6.7: estocável CD não tem DE_PARA
     if (l.licitName) {
       const k = norm(l.licitName);
       if (k && !byLicitName.has(k)) byLicitName.set(k, l.productId);
@@ -378,7 +382,7 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   // produtos locais nunca dividem norm no seed, mas se um dia dividirem, o
   // menor nome vence de forma estável)
   const productByName = new Map<string, string>();
-  for (const p of [...products].filter((p) => !p.isStockable).sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id))) {
+  for (const p of [...products].sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id))) {
     const k = norm(p.name);
     if (k && !productByName.has(k)) productByName.set(k, p.id);
   }
@@ -389,10 +393,6 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   const isPlaceholder = (pid: string) => pid.startsWith("novo:");
   const matchProduct = (name: string): string => {
     const k = norm(name);
-    // v0.6.7 — nome cru do contratos que bate com estocável CD (produto ou
-    // DE_PARA): marcador `est:` — não casa, não nasce produto, vai pro
-    // relatório
-    if (stockableNorms.has(k) || stockableLicitNorms.has(k)) return `est:${k}`;
     return productByName.get(k) ?? byLicitName.get(k) ?? `novo:${k}`;
   };
 
@@ -441,20 +441,17 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   }
   const newProducts = new Map<string, NewProduct>();
 
-  // v0.6.7 — linhas que batem com estocável CD (`est:<norm>`): fora da
-  // sincronização, no relatório — pedido do sistema da merenda não vira
-  // vínculo nem produto novo aqui
-  const puladosEst = new Map<string, { item: string; fornecedores: Set<string> }>();
+  // v0.6.8 — item do contratos que o gestor tirou de propósito do catálogo
+  // (Setting contratoIgnorados — gravada ao excluir/inativar produto importado):
+  // a sync não o recria. Só vale quando o item NÃO casa com nenhum produto
+  // ativo (ia nascer de novo); se casa — o gestor reativou, renomeou ou
+  // cadastrou à mão com esse nome — o vínculo é legítimo e a lista é ignorada.
+  const ignorados = await lerIgnorados();
+  const ignoradosNorms = new Set(ignorados.map((i) => i.n));
+  let ignoradosPulados = 0;
   for (const r of rows) {
     const pid = matchProduct(r.product_name);
-    if (pid.startsWith("est:")) {
-      const k = pid.slice(4);
-      const rec = puladosEst.get(k) ?? { item: r.product_name, fornecedores: new Set<string>() };
-      if (r.product_name < rec.item) rec.item = r.product_name;
-      rec.fornecedores.add(r.contract_name);
-      puladosEst.set(k, rec);
-      continue;
-    }
+    if (isPlaceholder(pid) && ignoradosNorms.has(norm(r.product_name))) { ignoradosPulados++; continue; }
     const sid = matchSupplier(r.contract_name);
     const key = `${pid}|${sid ?? `+${norm(r.contract_name)}`}`;
     let a = agg.get(key);
@@ -500,6 +497,13 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       if (sid && supplierById.get(sid)?.isAF) np.origin = "AF";
     }
   }
+  // entrada da lista que JÁ casa com um produto ativo não bloqueia nada → sai
+  // da lista (a aba Vínculos mostra só o que está mesmo impedido de voltar;
+  // excluir/inativar aquele produto grava o nome de novo)
+  if (ignorados.length > 0) {
+    const vivos = ignorados.filter((i) => isPlaceholder(matchProduct(i.nome)));
+    if (vivos.length !== ignorados.length) await salvarIgnorados(vivos);
+  }
 
   // preço final do par: único → ele; divergente → efetivo (saldo_rs/saldo_qtd,
   // o "preco_efetivo_rs_un" do SQL de conferência); sem saldo → média
@@ -543,7 +547,17 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
   });
   const currentById = new Map(current.map((c) => [c.id, c] as const));
 
+  // v0.6.8 — CD: o vínculo com o contratos EXISTE (a sinalização de entrega
+  // do operário LÁ casa aqui pelo DE_PARA; o pedido extra de CD usa o item do
+  // fornecedor), mas o SALDO do contrato nunca é gravado nele — fica ZERO.
+  // O estoque de CD é físico: a ENTRADA nasce da sinalização de entrega
+  // (ponte do recebimento, fase 2 desta corrida) e a saída, do despacho.
+  // Antes, um CD com vínculo carregava o saldo do contrato (Sal pct com 100
+  // de "saldo" que não era estoque) — a confusão que o gestor relatou.
+  // Perecível segue como sempre: saldo = contratos.
+  const ehCd = (pid: string) => !isPlaceholder(pid) && stockableById.has(pid);
   for (const p of plans) {
+    const cd = ehCd(p.productId);
     if (!p.supplierId) { toCreate.push({ ...p, price: priceOf(p) }); continue; }
     const id = existing.get(`${p.productId}|${p.supplierId}`);
     if (id) {
@@ -552,9 +566,12 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       const price = priceOf(p);
       // v0.44 — price/balanceMoney são Decimal(12,2) no banco: Number() na
       // comparação (o JSON e as contas continuam number)
+      // v0.6.8 — CD: "saldo igual" = saldo AQUI zerado (o de lá não entra)
+      const saldoIgual = cd
+        ? Math.abs(licit.balance) < 0.001 && Math.abs(Number(licit.balanceMoney) || 0) < 0.001
+        : Math.abs(licit.balance - p.saldo) < 0.001 && Math.abs((Number(licit.balanceMoney) || -1) - p.saldoRs) < 0.001;
       const same =
-        Math.abs(licit.balance - p.saldo) < 0.001 &&
-        Math.abs((Number(licit.balanceMoney) || -1) - p.saldoRs) < 0.001 &&
+        saldoIgual &&
         Math.abs((licit.balanceTotal ?? -1) - p.licitado) < 0.001 &&
         (price <= 0 || Math.abs(Number(licit.price) - price) < 0.005);
       // v0.22 — o seguro do nome livre para itens ANTIGOS: casou pelo nome
@@ -564,8 +581,10 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       const wantLicitName = !licit.licitName && p.licitName ? p.licitName : null;
       if (same && !wantLicitName) continue;
       if (!same) {
-        toUpdate.push({ id, saldo: p.saldo, saldoRs: p.saldoRs, licitado: p.licitado, price, licitName: wantLicitName });
-        if (changedRows.length < 200) {
+        toUpdate.push({ id, saldo: cd ? 0 : p.saldo, saldoRs: cd ? 0 : p.saldoRs, licitado: p.licitado, price, licitName: wantLicitName });
+        // CD não entra no "de → para" do relatório: o que mudou foi preço ou
+        // a limpeza do saldo de contrato que estava gravado nele
+        if (!cd && changedRows.length < 200) {
           const label = isPlaceholder(p.productId)
             ? (newProducts.get(p.productId)?.name ?? "?")
             : (productById.get(p.productId) ?? "?");
@@ -685,7 +704,10 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
           supplierId: p.supplierId ?? realSupplierIdByNorm.get(norm(p.supplierName))!,
           licitName: p.licitName,
           price: p.price > 0 ? p.price : 0,
-          balance: p.saldo, balanceMoney: p.saldoRs, balanceTotal: p.licitado,
+          // v0.6.8 — CD nasce/segue com saldo ZERO: o dele é o estoque físico
+          balance: ehCd(p.productId) ? 0 : p.saldo,
+          balanceMoney: ehCd(p.productId) ? 0 : p.saldoRs,
+          balanceTotal: p.licitado,
           active: true,
         })),
       });
@@ -1034,11 +1056,11 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
     agregados,
     licitPreenchidos: toUpdate.filter((u) => u.licitName).length + toLicitName.length,
     semSaldoNoContratos,
-    // v0.6.7 — itens do contratos que casam com estocável CD: ficaram FORA da
-    // sync (pedido lá / estoque físico aqui) — o gestor confere de olho
-    estocaveisPulados: [...puladosEst.values()]
-      .map((x) => ({ item: x.item, fornecedores: [...x.fornecedores].sort() }))
-      .sort((a, b) => a.item.localeCompare(b.item, "pt-BR")),
+    // v0.6.8 — CD com vínculo mantido (preço/nome cru atualizados, saldo do
+    // contrato NÃO gravado — o estoque deles é físico) e linhas do contratos
+    // que o gestor excluiu de propósito (Setting contratoIgnorados)
+    cdVinculados: plans.filter((p) => ehCd(p.productId)).length,
+    ignoradosPulados,
     mudancas: changedRows,
     // v0.24 — a ponte do recebimento (null = banco sem as tabelas de pedido
     // do contratos — ponte desligada, saldos seguem normais)
@@ -1060,7 +1082,7 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       licitPreenchidos: summary.licitPreenchidos,
       fornecedoresRemovidos: orphanDupeIds.length, agregados: agregados.length,
       semSaldoNoContratos: semSaldoNoContratos.length,
-      estocaveisPulados: puladosEst.size,
+      cdVinculados: summary.cdVinculados, ignoradosPulados,
       recebimentos: pedidosOk
         ? { ...recebStats, emTransito: emTransito.length }
         : "ponte indisponível",

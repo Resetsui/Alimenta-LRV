@@ -5,6 +5,8 @@ import { sign } from "@/lib/audit";
 import { orderedCategories, catRankFn, CAT_ORDER_KEY } from "@/lib/cat-order";
 import { leCorpo, idTexto, corpoRuim } from "@/lib/body";
 import { norm } from "@/lib/slug";
+// v0.6.8 — exclusão de produto vindo do contratos vira "ignorado" (não volta na sync)
+import { ignorarDoContrato } from "@/lib/contract-ignorados";
 
 // /api/products — catálogo (produto × item de licitação separados — junção, não posição)
 // A ordem que importa tem DOIS níveis, e o Cadastros mostra exatamente o que
@@ -330,15 +332,32 @@ export async function PATCH(req: Request) {
     clean.price2 = p2;
   }
   const p = await db.product.update({ where: { id }, data: clean as never });
-  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "produto", entityId: id, detail: { ...clean } });
-  return NextResponse.json({ ok: true, active: p.active });
+  // v0.6.8 — INATIVAR produto que vinha do contratos: os nomes crus que casavam
+  // com ele (o DE_PARA e o nome que ele tinha ANTES desta edição) vão para a
+  // lista de ignorados — a sync não o recria com o nome cru na próxima corrida.
+  // A tela inativa (não exclui) todo produto com item de fornecedor: era por
+  // aqui que o importado "voltava" (os 5 "CARGA DE GAS ENGARRAFADO P45"). Se o
+  // nome voltar a casar com um produto ativo, a sync ignora a entrada.
+  let ignoradoDoContrato = false;
+  if (clean.active === false) {
+    const lics = await db.licitation.findMany({ where: { productId: id }, select: { licitName: true } });
+    if (lics.length > 0) {
+      await ignorarDoContrato([...lics.map((l) => l.licitName), current.name]);
+      ignoradoDoContrato = true;
+    }
+  }
+  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "produto", entityId: id, detail: { ...clean, ignoradoDoContrato } });
+  return NextResponse.json({ ok: true, active: p.active, ignorado: ignoradoDoContrato });
 }
 
 // exclusão de produto com verificação de histórico (v0.14):
-//   · SEM histórico (nenhum lançamento, movimento, item licitado ou encaixe) →
-//     exclui de verdade — erro de cadastro sai limpo;
+//   · SEM histórico operacional (nenhum lançamento, movimento, encaixe,
+//     contagem, pedido ou guia — item de fornecedor NÃO conta desde a v0.6.7)
+//     → exclui de verdade; erro de cadastro sai limpo;
 //   · COM histórico → recusa (409) e devolve as contagens: o que tem
 //     movimento não se apaga, se DESATIVA (o histórico é a memória do sistema).
+// v0.6.8 — produto que vinha do contratos, ao sair, deixa os nomes crus na
+//   lista de ignorados: a sincronização não o recria com o nome cru.
 export async function DELETE(req: Request) {
   const me = await requireSession();
   if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
@@ -361,7 +380,7 @@ export async function DELETE(req: Request) {
     // sem esta contagem, excluir produto que já entrou em pedido CD estourava 500
     db.supplierOrderItem.count({ where: { productId: p.id } }),
   ]);
-  // v0.6.7 — a licitação SAiu do "histórico": item de fornecedor é dead data —
+  // v0.6.7 — a licitação SAIU do "histórico": item de fornecedor é dead data —
   // nasce junto com o produto e morre junto. O que trava a exclusão de verdade
   // é uso OPERACIONAL (entrada, movimentação, guia, contagem, pedido). Antes,
   // o duplicado antigo que só tinha licitação não apagava de jeito nenhum —
@@ -373,9 +392,22 @@ export async function DELETE(req: Request) {
       { status: 409 },
     );
   }
-  // licitações do produto vão junto (nada mais referencia licitação no schema)
-  if (licits > 0) await db.licitation.deleteMany({ where: { productId: p.id } });
+  // v0.6.8 — produto que VINHA DO CONTRATOS (tinha item de fornecedor) e foi
+  // excluído de propósito: os nomes crus que casavam com ele (o DE_PARA e o
+  // próprio nome) vão para a lista de ignorados — a sincronização não o
+  // recria. Era o "excluo o importado e ele volta" do gestor.
+  let ignorado = false;
+  if (licits > 0) {
+    const nomes = await db.licitation.findMany({ where: { productId: p.id }, select: { licitName: true } });
+    // licitações do produto vão junto (nada mais referencia licitação no schema)
+    await db.licitation.deleteMany({ where: { productId: p.id } });
+    await ignorarDoContrato([...nomes.map((l) => l.licitName), p.name]);
+    ignorado = true;
+  }
+  // v0.6.8 — espelho de recebimentos que apontava para ele fica sem produto
+  // (a memória do enteredQty continua: a sync não relança entrada antiga)
+  const recebSemProduto = await db.recebimento.updateMany({ where: { productId: p.id }, data: { productId: null } });
   await db.product.delete({ where: { id: p.id } });
-  await sign({ userId: me.id, userName: me.name, action: "DELETE", entity: "produto", entityId: p.id, detail: { nome: p.name, categoria: p.category, licitacoesRemovidas: licits } });
-  return NextResponse.json({ ok: true, licitacoesRemovidas: licits });
+  await sign({ userId: me.id, userName: me.name, action: "DELETE", entity: "produto", entityId: p.id, detail: { nome: p.name, categoria: p.category, licitacoesRemovidas: licits, ignoradoDoContrato: ignorado, recebimentosSemProduto: recebSemProduto.count } });
+  return NextResponse.json({ ok: true, licitacoesRemovidas: licits, ignorado });
 }
