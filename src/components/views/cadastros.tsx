@@ -106,7 +106,7 @@ export function CadastrosView() {
   const [exporting, setExporting] = useState(false);
   const [backing, setBacking] = useState(false);
   const [tab, setTab] = useState<"escolas" | "produtos" | "fornecedores" | "vinculos" | "usuarios" | "calendario">("escolas");
-  // v0.56 — a Nutrição também entra em Cadastros (escolas, produtos,
+  // v0.56 — a Nutricionista também entra em Cadastros (escolas, produtos,
   // fornecedores e calendário). Continuam só do Adm: a aba Usuários e o
   // backup completo (leva as senhas criptografadas — é o plano B do sistema).
   if (!isGestor(me)) {
@@ -114,14 +114,14 @@ export function CadastrosView() {
       <div className="p-8 max-w-3xl mx-auto">
         <div className="rounded-xl border border-dashed p-10 text-center space-y-2">
           <Lock className="w-8 h-8 mx-auto text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">Cadastros são restritos ao Adm e à Nutrição.</p>
+          <p className="text-sm text-muted-foreground">Cadastros são restritos ao Adm e à Nutricionista.</p>
         </div>
       </div>
     );
   }
 
   const canUsers = isAdmin(me); // gestão de usuários + backup: somente Adm
-  const canVinculos = isGestor(me); // vínculos de contrato: mesmo gate da API (Adm ou Nutrição)
+  const canVinculos = isGestor(me); // vínculos de contrato: mesmo gate da API (Adm ou Nutricionista)
 
   // v0.16 — backup COMPLETO em JSON (o XLSX abaixo é para leitura; este é o
   // plano B do sistema: tudo — cadastros, semanas, lançamentos, estoque e
@@ -157,7 +157,7 @@ export function CadastrosView() {
     try {
       const year = new Date().getFullYear();
       // v0.56 — a aba Usuários do XLSX só existe para o Adm (a API de
-      // usuários responde 403 à Nutrição): sem o papel, saem 5 abas
+      // usuários responde 403 à Nutricionista): sem o papel, saem 5 abas
       const [sc, pr, su, us, asg, wk] = await Promise.all([
         api<{ schools: School[] }>("/api/schools"),
         api<{ products: Product[] }>("/api/products"),
@@ -1758,7 +1758,7 @@ function UsuariosTab() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ADMIN">Adm</SelectItem>
-                  <SelectItem value="NUTRI">Nutrição</SelectItem>
+                  <SelectItem value="NUTRI">Nutricionista</SelectItem>
                   <SelectItem value="ESTOQUE">Estoquista</SelectItem>
                 </SelectContent>
               </Select>
@@ -1814,7 +1814,7 @@ function UsuariosTab() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="ADMIN">Adm</SelectItem>
-                  <SelectItem value="NUTRI">Nutrição</SelectItem>
+                  <SelectItem value="NUTRI">Nutricionista</SelectItem>
                   <SelectItem value="ESTOQUE">Estoquista</SelectItem>
                 </SelectContent>
               </Select>

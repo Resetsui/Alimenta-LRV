@@ -1016,7 +1016,7 @@ export function DashboardView() {
       key: "distribuicao", step: "03.", label: "Distribuição", icon: Split,
       state: hero.status === "FECHADA" ? "active" : hero.status === "ENVIADA" ? "done" : "todo",
       meta: hero.status === "FECHADA"
-        ? (isGestor(me) ? "Definir divisão" : "Com Adm ou Nutrição")
+        ? (isGestor(me) ? "Definir divisão" : "Com Adm ou Nutricionista")
         : hero.status === "ENVIADA" ? "Divisão enviada" : "Após o fechamento",
       onClick: hero.status === "FECHADA" && isGestor(me) ? () => goWeek(hero, "distribuicao") : undefined,
     },

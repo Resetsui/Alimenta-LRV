@@ -21,7 +21,7 @@ import {
 import { PageHeader } from "@/components/page-header";
 import { AnimatedNumber } from "@/components/animated-number";
 import { CatChip, CatDot } from "@/lib/cat-tone";
-import { canMoveStock } from "@/lib/roles";
+import { canMoveStock, isAdmin } from "@/lib/roles";
 import type { ContagemLista, ContagemView } from "@/lib/contagem";
 import { StockCountDialog } from "@/components/stock-count-dialog";
 import {
@@ -81,6 +81,9 @@ type StockTab = "saldo" | "ponte" | "movimentos" | "contagens";
 export function EstoqueView() {
   const me = useApp((s) => s.me);
   const canMove = canMoveStock(me);
+  // v0.6.12 — ajuste manual e correção da contagem: SÓ o Adm (são as duas
+  // formas de reescrever o saldo sem nota/guia)
+  const adm = isAdmin(me);
 
   const [data, setData] = useState<StockPayload | null>(null);
   const [tab, setTab] = useState<StockTab>("saldo");
@@ -279,9 +282,11 @@ export function EstoqueView() {
               {abrindo ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <ClipboardList className="w-3.5 h-3.5" />}
               Contagem física
             </Button>
-            <Button size="sm" variant="outline" className="h-9" onClick={() => setAjusteManual(true)}>
-              <AlertTriangle className="w-3.5 h-3.5" /> Ajuste manual
-            </Button>
+            {adm && (
+              <Button size="sm" variant="outline" className="h-9" onClick={() => setAjusteManual(true)}>
+                <AlertTriangle className="w-3.5 h-3.5" /> Ajuste manual
+              </Button>
+            )}
             <Button size="sm" variant="outline" className="h-9" onClick={() => openDlg("DEVOLUCAO")}>
               <ArrowDownUp className="w-3.5 h-3.5" /> Devolução
             </Button>
@@ -498,11 +503,11 @@ export function EstoqueView() {
             </span>
           </div>
 
-          {/* Legenda visual das 4 camadas */}
+          {/* Legenda visual das camadas — v0.6.12: "A despachar" saiu (é o MESMO
+              número do Comprometido: a reserva só sai quando a guia é confirmada) */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 border-b border-border/60 bg-muted/15 text-[11px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" /> Livre</span>
             <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-1.5 rounded-full bg-amber-500" /> Comprometido</span>
-            <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-1.5 rounded-full bg-sky-500" /> A despachar</span>
             <span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-1.5 rounded-full bg-destructive" /> Déficit</span>
           </div>
 
@@ -514,8 +519,7 @@ export function EstoqueView() {
                   <th className="text-left px-2.5 py-2.5 font-semibold">Código</th>
                   <th className="text-left px-3 py-2.5 font-semibold w-36">Composição</th>
                   <th className="text-right px-3 py-2.5 font-semibold">Físico</th>
-                  <th className="text-right px-3 py-2.5 font-semibold">Comprometido</th>
-                  <th className="text-right px-3 py-2.5 font-semibold">A despachar</th>
+                  <th className="text-right px-3 py-2.5 font-semibold" title="Reservado para escolas, ainda não despachado — sai na confirmação da guia">Comprometido</th>
                   <th className="text-right px-4 py-2.5 font-semibold">Disponível</th>
                 </tr>
               </thead>
@@ -552,16 +556,13 @@ export function EstoqueView() {
                       <td className="px-3 py-2">
                         <div
                           className="h-2 w-28 rounded-full bg-muted overflow-hidden flex"
-                          title={`Livre: ${bar.availablePct}% · Comprometido: ${bar.committedPct}% · A despachar: ${bar.toDispatchPct}%${bar.deficitPct > 0 ? ` · Déficit: ${bar.deficitPct}%` : ""}`}
+                          title={`Livre: ${bar.availablePct}% · Comprometido: ${bar.committedPct}%${bar.deficitPct > 0 ? ` · Déficit: ${bar.deficitPct}%` : ""}`}
                         >
                           {bar.availablePct > 0 && (
                             <span style={{ width: `${bar.availablePct}%` }} className="h-full bg-emerald-600 dark:bg-emerald-400" />
                           )}
                           {bar.committedPct > 0 && (
                             <span style={{ width: `${bar.committedPct}%` }} className="h-full bg-amber-500" />
-                          )}
-                          {bar.toDispatchPct > 0 && (
-                            <span style={{ width: `${bar.toDispatchPct}%` }} className="h-full bg-sky-500" />
                           )}
                           {bar.deficitPct > 0 && (
                             <span style={{ width: `${bar.deficitPct}%` }} className="h-full bg-destructive" />
@@ -571,9 +572,6 @@ export function EstoqueView() {
                       <td className="px-3 py-2 text-right font-mono text-xs">{fmtQty(p.physical)}</td>
                       <td className="px-3 py-2 text-right font-mono text-xs text-amber-700 dark:text-amber-400">
                         {p.committed > 0 ? fmtQty(p.committed) : <span className="text-muted-foreground/40">·</span>}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-xs text-sky-700 dark:text-sky-400 font-semibold">
-                        {p.toDispatch > 0 ? fmtQty(p.toDispatch) : <span className="text-muted-foreground/40 font-normal">·</span>}
                       </td>
                       <td className={cn(
                         "px-4 py-2 text-right font-mono text-sm font-bold",
@@ -586,7 +584,7 @@ export function EstoqueView() {
                 })}
                 {visibleProducts.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="p-10 text-center text-sm text-muted-foreground">
+                    <td colSpan={6} className="p-10 text-center text-sm text-muted-foreground">
                       Nenhum item encontrado{search.trim() ? ` para “${search.trim()}”` : ""}.
                     </td>
                   </tr>
@@ -801,7 +799,7 @@ export function EstoqueView() {
                   {/* Barra visual ampliada */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-                      <span>Distribuição das 4 camadas</span>
+                      <span>Distribuição do saldo</span>
                       <span className={cn(
                         "font-semibold",
                         bar.health === "negative" && "text-destructive",
@@ -814,7 +812,6 @@ export function EstoqueView() {
                     <div className="h-3 w-full rounded-full bg-muted overflow-hidden flex">
                       {bar.availablePct > 0 && <span style={{ width: `${bar.availablePct}%` }} className="h-full bg-emerald-600 dark:bg-emerald-400" />}
                       {bar.committedPct > 0 && <span style={{ width: `${bar.committedPct}%` }} className="h-full bg-amber-500" />}
-                      {bar.toDispatchPct > 0 && <span style={{ width: `${bar.toDispatchPct}%` }} className="h-full bg-sky-500" />}
                       {bar.deficitPct > 0 && <span style={{ width: `${bar.deficitPct}%` }} className="h-full bg-destructive" />}
                     </div>
 
@@ -834,16 +831,13 @@ export function EstoqueView() {
                           {fmtQty(inspectedProduct.available)} <span className="text-xs font-normal text-muted-foreground">{inspectedProduct.unit}</span>
                         </div>
                       </div>
-                      <div className="rounded-xl border border-border/80 bg-muted/20 p-3">
-                        <div className="text-[11px] text-muted-foreground">Comprometido</div>
+                      {/* v0.6.12 — "A despachar" fundiu com o Comprometido: é o MESMO
+                          número (reserva só sai quando a guia é confirmada). O card
+                          ganha a leitura operacional no rótulo. */}
+                      <div className="rounded-xl border border-border/80 bg-muted/20 p-3 col-span-2">
+                        <div className="text-[11px] text-muted-foreground">Comprometido · a despachar</div>
                         <div className="font-mono text-lg font-bold tabular-nums text-amber-700 dark:text-amber-400 mt-0.5">
                           {fmtQty(inspectedProduct.committed)} <span className="text-xs font-normal text-muted-foreground">{inspectedProduct.unit}</span>
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-border/80 bg-muted/20 p-3">
-                        <div className="text-[11px] text-muted-foreground">A despachar</div>
-                        <div className="font-mono text-lg font-bold tabular-nums text-sky-700 dark:text-sky-400 mt-0.5">
-                          {fmtQty(inspectedProduct.toDispatch)} <span className="text-xs font-normal text-muted-foreground">{inspectedProduct.unit}</span>
                         </div>
                       </div>
                     </div>
@@ -1015,6 +1009,7 @@ export function EstoqueView() {
         onOpenChange={(o) => { if (!o) setDetalhe(null); }}
         onCorrigido={recarregarTudo}
         canMove={canMove}
+        adm={adm}
       />
       <ManualAdjustDialog
         open={ajusteManual}

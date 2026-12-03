@@ -57,7 +57,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
   // D12 (v0.59): corpo que não é objeto responde 400 em vez de 500
   const b = await leCorpo(req);
   if (!b) return corpoRuim();
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
   const b = await leCorpo(req);
   if (!b) return corpoRuim();
   // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
@@ -202,7 +202,7 @@ export async function PATCH(req: Request) {
 // O nome é obrigatório: fornecedor sem nome quebra pedidos e impressos.
 export async function PUT(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
   const b = await leCorpo(req);
   if (!b) return corpoRuim();
   // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
@@ -239,7 +239,7 @@ export async function PUT(req: Request) {
 //     Para reativar: editar o fornecedor e religar os itens um a um.
 export async function DELETE(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
   const b = await leCorpo(req);
   if (!b) return corpoRuim();
   // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)

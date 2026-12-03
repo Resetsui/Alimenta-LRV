@@ -77,7 +77,10 @@ export async function GET() {
         approvedBrand: p.approvedBrand,
         active: p.active,
         physical: l.physical, committed: l.committed, available: l.available,
-        toDispatch: l.committed, // a despachar = comprometido
+        // v0.6.12 — "a despachar" é o MESMO valor do comprometido (a reserva só sai
+        // quando a guia é confirmada). A coluna duplicada saiu da tabela do saldo;
+        // o campo segue no payload para o card "A despachar" (itens com guia pendente).
+        toDispatch: l.committed,
       };
     });
 
@@ -137,10 +140,10 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  // v0.56 — Adm, Nutrição e Estoquista movimentam o CD (a nutricionista
+  // v0.56 — Adm, Nutricionista e Estoquista movimentam o CD (a nutricionista
   // passou a ter o dia a dia completo do Adm; usuários seguem só com ele)
   if (!canMoveStock(me)) {
-    return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista" }, { status: 403 });
+    return NextResponse.json({ error: "Somente Adm, Nutricionista ou estoquista" }, { status: 403 });
   }
 
   // v0.6.9 — corpo validado (JSON inválido/não-objeto responde 400, não 500)

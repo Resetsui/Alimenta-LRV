@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.11
+# LRV Alimenta · v0.6.12
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,62 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.6.12 (Ajuste manual e correção da contagem só para o Adm + coluna "A despachar" fundida + papel exibido como "Nutricionista"; sem passo de banco, ~1 min + deploy)
+
+Três mudanças desta rodada:
+
+**1. As duas alavancas perigosas do Estoque CD ficam SOMENTE no Adm.** O botão
+**Ajuste manual** (define o saldo físico sem nota e sem contagem) e os botões
+**"Corrigir para o contado"** / **"Corrigir todas as diferenças"** (no detalhe da
+contagem física) desaparecem para Nutricionista e Estoquista. O bloqueio de
+verdade é no servidor: `POST /api/stock/contagem` recusa as ações `adjust` e
+`manual` com 403 para quem não é Adm — e como a sessão relê o papel do banco a
+cada request, promover/rebaixar alguém vale na hora. O **alerta de divergência
+continua aparecendo para todos** (é prestação de conta): quem não é Adm lê
+**"correção pelo Adm"** na coluna de correção. A contagem em si (iniciar,
+salvar, concluir, reabrir, cancelar) continua para Adm + Nutricionista +
+Estoquista.
+
+**2. A coluna "A despachar" fundiu com o "Comprometido" — eram o mesmo número.**
+No motor de saldo a reserva (RESERVA) nasce no fechamento da semana e só sai
+quando a guia é confirmada (RESERVA_RELEASE + DESPACHO na mesma transação);
+logo "reservado e ainda não despachado" = "comprometido", sempre. A tabela do
+saldo agora mostra Produto · Código · Composição · Físico · Comprometido ·
+Disponível, e o card operacional **"A despachar"** continua no topo (itens com
+guia pendente). De quebra, isso corrige um defeito real: a barra de composição
+somava comprometido + a despachar como se fossem camadas distintas — o
+comprometido entrava **duas vezes** e o card **"Reserva alta" (≥70%)** disparava
+antes da hora (60% de reserva real chegava a valer 71% na conta antiga). Agora a
+barra é a composição do físico: Livre + Comprometido (+ Déficit) soma 100%.
+
+**3. O papel exibido como "Nutrição" agora é "Nutricionista".** Muda só o
+RÓTULO em toda a interface (menu lateral, cadastro de usuários, avisos de
+permissão, mensagens de API e auditoria) — a chave interna continua `NUTRI`,
+nenhum dado de banco muda, nenhum usuário precisa ser recriado.
+
+**Conferência rápida:** 1) entre como estoquista (`cd@…`) → Estoque CD sem o
+botão "Ajuste manual" e, numa contagem concluída com diferença, "correção pelo
+Adm" no lugar do botão; 2) como Adm os botões funcionam; 3) na tabela do saldo
+não existe mais a coluna "A despachar" (e o card segue no topo); 4) o menu
+lateral mostra "Nutricionista" para as contas de nutrição.
+
+**Arquivos:** `api/stock/contagem/route.ts`, `api/stock/route.ts`, `views/estoque.tsx`,
+`stock-count-history.tsx`, `lib/stock-layers.ts` (+ `.test.ts`), `lib/roles.ts`,
+`lib/auth.ts`, rótulos de papel em `main-app.tsx`, `views/cadastros.tsx`,
+`views/dashboard.tsx`, `views/distribuicao.tsx` e mensagens de permissão nas
+rotas de API, `README.md`.
+
+1. Faça upload do `Alimenta-LRV-v0.6.12-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.6.12-patch.zip
+   ```
+2. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.6.12: ajuste manual e correção da contagem só no Adm (UI+API); coluna 'A despachar' fundida no Comprometido (corrige barra/Reserva alta); papel exibido como Nutricionista" && git push origin main
+   ```
 
 ---
 

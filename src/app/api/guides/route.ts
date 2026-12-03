@@ -65,7 +65,7 @@ export async function POST(req: Request) {
   // 2 abas confirmando juntas = só a primeira baixa, a segunda recebe 409.
   if (body.action === "confirm" && body.guideId) {
     if (!canMoveStock(me)) {
-      return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista confirma despacho" }, { status: 403 });
+      return NextResponse.json({ error: "Somente Adm, Nutricionista ou estoquista confirma despacho" }, { status: 403 });
     }
     // v0.44 — confirmedBy grava o ID sempre (antes este caminho gravava o
     // NOME e o suplemento gravava o ID: metade do histórico não casava com
@@ -96,7 +96,7 @@ export async function POST(req: Request) {
   // o estoque na própria criação — confirmar de novo seria baixa dupla).
   if (body.action === "confirm-batch" && Array.isArray(body.guideIds)) {
     if (!canMoveStock(me)) {
-      return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista confirma despacho" }, { status: 403 });
+      return NextResponse.json({ error: "Somente Adm, Nutricionista ou estoquista confirma despacho" }, { status: 403 });
     }
     let count = 0;
     let blocked = 0;
@@ -116,7 +116,7 @@ export async function POST(req: Request) {
 
   // Lançamento extra pós-despacho (guia suplementar) — só acréscimo, com motivo
   if (body.action === "supplement" && body.weekId && body.schoolId && Array.isArray(body.items)) {
-    if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição lança extra" }, { status: 403 });
+    if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista lança extra" }, { status: 403 });
     if (!body.reason || body.reason.trim().length < 3) {
       return NextResponse.json({ error: "Motivo obrigatório" }, { status: 422 });
     }

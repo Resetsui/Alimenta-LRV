@@ -142,6 +142,6 @@ export async function requireSession(): Promise<{ id: string; name: string; role
 // v0.56 — os papéis moram em lib/roles.ts (módulo puro, sem banco): a tela e a
 // API passam a usar a MESMA definição.
 //   isAdmin      — somente Adm: gestão de usuários e backup
-//   isGestor     — Adm + Nutrição: todo o dia a dia (semana, distribuição, cadastros)
-//   canMoveStock — Adm + Nutrição + Estoquista: movimentos do CD e despacho
+//   isGestor     — Adm + Nutricionista: todo o dia a dia (semana, distribuição, cadastros)
+//   canMoveStock — Adm + Nutricionista + Estoquista: movimentos do CD e despacho
 export { isAdmin, isGestor, canMoveStock } from "./roles";

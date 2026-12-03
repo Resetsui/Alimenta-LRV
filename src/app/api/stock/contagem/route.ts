@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Prisma, StockCount } from "@prisma/client";
 import { db } from "@/lib/db";
-import { requireSession, canMoveStock } from "@/lib/auth";
+import { requireSession, canMoveStock, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { resolveUserNames } from "@/lib/usernames";
 import { DIFF_EPS, round2, lockStock, stockLayers, applyPhysicalDelta } from "@/lib/estoque";
@@ -20,15 +20,25 @@ import { contagemBase, contagemDetalhe, totaisPorContagem, ajustarContagem, lock
 //   POST { acao: "finish", id, observacao? }  → conclui
 //   POST { acao: "reopen", id }               → volta a ficar em andamento (sem ajuste ainda)
 //   POST { acao: "cancel", id, motivo }       → cancela (motivo obrigatório)
-//   POST { acao: "adjust", id, itens?, confirmNegativo? }  → corrige o estoque até o contado
-//   POST { acao: "manual", productId, novoFisico, motivo, confirmNegativo? }  → ajuste manual
+//   POST { acao: "adjust", id, itens?, confirmNegativo? }  → corrige o estoque até o contado (SÓ ADM)
+//   POST { acao: "manual", productId, novoFisico, motivo, confirmNegativo? }  → ajuste manual (SÓ ADM)
 //
 // A contagem NÃO altera saldo — só "adjust" e "manual" criam movimento
 // (AJUSTE_POS / AJUSTE_NEG). As regras estão em lib/contagem.ts.
+// v0.6.12 — adjust e manual ficam SOMENTE no Adm: são as duas ações que
+// reescrevem o saldo físico sem nota e sem guia (pedido do gestor 2026-12-03).
 
 type Body = Record<string, unknown>;
 type Sessao = { id: string; name: string; role: string };
 const TX = { timeout: 30000, maxWait: 15000 };
+
+// v0.6.12 — recusa padrão para as ações perigosas ("adjust" e "manual") fora do Adm.
+// O front esconde os botões, mas a decisão de verdade é AQUI no servidor.
+const admOnly = () =>
+  NextResponse.json(
+    { error: "Somente o Adm pode corrigir o estoque (correção da contagem e ajuste manual)." },
+    { status: 403 },
+  );
 
 // rejeição com status HTTP lançada de DENTRO da transação: o throw desfaz
 // tudo o que a transação tinha feito e o wrapper abaixo monta a resposta
@@ -161,9 +171,11 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  // quem grava movimento de estoque é quem conta e corrige: Adm, Nutrição e estoquista
+  // quem grava movimento de estoque é quem conta: Adm, Nutricionista e estoquista.
+  // v0.6.12 — mas CORRIGIR pela contagem e AJUSTE MANUAL: só o Adm (checado
+  // dentro de corrige() e ajusteManual(), que são as únicas ações que mudam saldo)
   if (!canMoveStock(me)) {
-    return NextResponse.json({ error: "Somente Adm, Nutrição ou estoquista" }, { status: 403 });
+    return NextResponse.json({ error: "Somente Adm, Nutricionista ou estoquista" }, { status: 403 });
   }
   // D7/D12 (v0.58): corpo que não é objeto (null, lista, texto) responde 400
   // em vez de derrubar a rota com TypeError ao ler body.acao
@@ -357,8 +369,10 @@ async function cancela(me: Sessao, body: Body): Promise<Response> {
   });
 }
 
-// correção pela contagem: leva o físico de cada item até o valor contado
+// correção pela contagem: leva o físico de cada item até o valor contado.
+// v0.6.12 — SOMENTE Adm (reescreve o saldo sem nota; botão só aparece para o Adm)
 async function corrige(me: Sessao, body: Body): Promise<Response> {
+  if (!isAdmin(me)) return admOnly();
   return trata(async () => {
     const id = idDaContagem(body);
     const itens = Array.isArray(body.itens)
@@ -413,7 +427,9 @@ async function corrige(me: Sessao, body: Body): Promise<Response> {
 
 // ajuste manual avulso (USO EXCEPCIONAL): define o físico de um produto.
 // Motivo obrigatório — é o que a auditoria mostra.
+// v0.6.12 — SOMENTE Adm (pedido do gestor: ajuste sem contagem é perigoso demais)
 async function ajusteManual(me: Sessao, body: Body): Promise<Response> {
+  if (!isAdmin(me)) return admOnly();
   const productId = texto(body.productId, 64);
   const motivo = texto(body.motivo, 200);
   if (!productId) return NextResponse.json({ error: "Escolha o produto." }, { status: 400 });

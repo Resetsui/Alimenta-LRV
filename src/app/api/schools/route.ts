@@ -27,7 +27,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
   const b = await leCorpo(req);
   if (!b) return corpoRuim();
   // D12 (v0.59): name tem que ser string — String(["x"]) ia além e CRIAVA a
@@ -62,7 +62,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
   const b = await leCorpo(req);
   if (!b) return corpoRuim();
   // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)
@@ -119,7 +119,7 @@ export async function PATCH(req: Request) {
 //     princípio da conta de usuário do v0.13).
 export async function DELETE(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
   const b = await leCorpo(req);
   if (!b) return corpoRuim();
   // D12 (v0.59): id que não é string não chega ao Prisma (422, não 500)

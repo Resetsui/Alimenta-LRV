@@ -219,7 +219,7 @@ export function DistribuicaoView() {
   };
 
   if (!isGestor(me)) {
-    return <EmptyState icon={Lock} title="Acesso restrito" hint="A distribuição é feita pelo Adm ou pela Nutrição." />;
+    return <EmptyState icon={Lock} title="Acesso restrito" hint="A distribuição é feita pelo Adm ou pela Nutricionista." />;
   }
   if (!activeWeekId) return <EmptyState icon={Split} title="Escolha uma semana" hint="Selecione no topo da tela." />;
   if (!data) {

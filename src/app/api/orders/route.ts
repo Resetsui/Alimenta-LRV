@@ -200,7 +200,7 @@ export async function GET(req: Request) {
 // POST — pedido extra de fornecedor (fora do ciclo semanal, com motivo)
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
 
   const b = (await leCorpo(req)) as {
     action?: string; weekId?: string; supplierId?: string;

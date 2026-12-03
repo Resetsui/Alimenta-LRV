@@ -45,7 +45,7 @@ import { licitPrice, plainPrice } from "@/lib/pricing";
 // ROTAS:
 //   GET  ?weekId= — chip de status do impressos (contagens por situação + a
 //                   situação de cada fornecedor, com o motivo da recusa)
-//   POST {weekId, reenviarRecusados?} — envia (Adm ou Nutrição; semana ENVIADA)
+//   POST {weekId, reenviarRecusados?} — envia (Adm ou Nutricionista; semana ENVIADA)
 const NO_STORE = { "Cache-Control": "no-store" };
 
 interface BandejaItem {
@@ -105,7 +105,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403, headers: NO_STORE });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403, headers: NO_STORE });
 
   // v0.56 — reenviarRecusados: true reabre na bandeja os fornecedores cuja
   // versão vigente foi RECUSADA lá. Sem a marca, recusado não é tocado e

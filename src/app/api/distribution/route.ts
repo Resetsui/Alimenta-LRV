@@ -31,7 +31,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição distribui" }, { status: 403 });
+  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista distribui" }, { status: 403 });
 
   // v0.6.9 — JSON inválido responde 400 (era 500)
   const body = (await leCorpo(req)) as { weekId: string; plans: ApplyPlanItem[] } | null;

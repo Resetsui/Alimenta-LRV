@@ -65,7 +65,7 @@ const parseDayDate = (v: string, hourUTC?: number): Date => {
 export async function PATCH(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
 
   // D12 (v0.59): corpo que não é objeto responde 400 em vez de 500
   const body = (await leCorpo(req)) as {
@@ -198,7 +198,7 @@ export async function PATCH(req: Request) {
 export async function POST(req: Request) {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
 
   // D12 (v0.59): corpo que não é objeto (null, lista, texto) responde 400 em
   // vez de derrubar a rota com TypeError ao ler body.action

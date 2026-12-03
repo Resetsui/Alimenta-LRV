@@ -45,7 +45,7 @@ import { mesclarProdutos } from "@/lib/mescla";
 //
 // ROTAS:
 //   GET  — { lastSync, stats, links, semVinculo, duplicatas, duplicatasOk,
-//           ignorados } (Adm ou Nutrição). duplicatas = pares pendentes de
+//           ignorados } (Adm ou Nutricionista). duplicatas = pares pendentes de
 //           olho; duplicatasOk = pares confirmados ("está correto, não é
 //           duplicata" — o caso Coxa e sobrecoxa vs S/ osso) até o gestor
 //           reabrir. Guarda: Setting "dupOk", chaves "idMenor|idMaior".
@@ -57,7 +57,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 export async function GET() {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403, headers: NO_STORE });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403, headers: NO_STORE });
 
   const agora = new Date();
   const [produtos, licits, semanas, syncRow, dupOkRow, ignorados] = await Promise.all([
@@ -275,7 +275,7 @@ export async function GET() {
 // POST /api/vinculos — ver ROTAS no topo do arquivo.
 export async function POST(req: Request) {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403, headers: NO_STORE });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403, headers: NO_STORE });
   const b = (await req.json().catch(() => null)) as { acao?: unknown; a?: unknown; b?: unknown } | null;
   const acoes = ["confirmarPar", "reabrirPar", "desIgnorar", "mesclar"];
   if (!b || typeof b.acao !== "string" || !acoes.includes(b.acao)) {

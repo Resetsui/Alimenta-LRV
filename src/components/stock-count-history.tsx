@@ -9,6 +9,10 @@
 // A correção é sensível porque pode haver item comprometido (reservado para
 // semana fechada) ainda não despachado: se o contado fica abaixo do
 // comprometido, nada é aplicado sem confirmação explícita.
+// v0.6.12 — "Corrigir para o contado" (por item e em lote) e o Ajuste manual
+// ficam SOMENTE no Adm: reescrevem o saldo físico sem nota. O servidor também
+// barra (POST /api/stock/contagem) — aqui só escondemos o botão de quem não
+// pode usá-lo.
 
 import { useCallback, useEffect, useState } from "react";
 import { api, fmtQty } from "@/store/app-store";
@@ -108,11 +112,12 @@ export function StockCountHistory({ contagens, onDetalhe, onContinuar, canMove }
 }
 
 // ─── detalhe + correção ──────────────────────────────────────────────────────
-export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMove }: {
+export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMove, adm }: {
   count: ContagemView | null;
   onOpenChange: (o: boolean) => void;
   onCorrigido: () => void;
   canMove: boolean;
+  adm: boolean; // v0.6.12 — corrigir o estoque é só do Adm
 }) {
   const [detail, setDetail] = useState<ContagemView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -269,10 +274,12 @@ export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMo
                             <span className="text-emerald-700 dark:text-emerald-400">
                               corrigido para {fmtQty(it.ajustadoPara)}{it.ajustadoEm && <span className="block text-[10px] font-normal">{dtPt(it.ajustadoEm)} · {it.ajustadoPor}</span>}
                             </span>
-                          ) : diverge && canMove && detail.status === "CONCLUIDA" ? (
+                          ) : diverge && adm && detail.status === "CONCLUIDA" ? (
                             <Button size="sm" variant="outline" className="h-7" onClick={() => { setAvisos(null); setAlvo(it.productId); }}>Corrigir para o contado</Button>
                           ) : diverge ? (
-                            <span className="text-muted-foreground">{detail.status === "EM_ANDAMENTO" ? "conclua para corrigir" : "—"}</span>
+                            <span className="text-muted-foreground">
+                              {detail.status === "EM_ANDAMENTO" ? "conclua para corrigir" : adm ? "—" : "correção pelo Adm"}
+                            </span>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}
@@ -290,13 +297,14 @@ export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMo
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-[11px] text-muted-foreground flex-1 min-w-48">
                 A correção aplica a <b>diferença</b> (contado − sistema) sobre o saldo atual e nunca mexe no comprometido.
+                {!adm && " Corrigir é função do Adm."}
               </p>
               {podeReabrir && (
                 <Button size="sm" variant="outline" onClick={() => void reabrir()} disabled={busy}>
                   Reabrir contagem
                 </Button>
               )}
-              {canMove && detail.status === "CONCLUIDA" && pendentes.length > 0 && (
+              {adm && detail.status === "CONCLUIDA" && pendentes.length > 0 && (
                 <Button size="sm" onClick={() => { setAvisos(null); setAlvo("tudo"); }}>
                   Corrigir todas as diferenças ({pendentes.length})
                 </Button>

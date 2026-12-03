@@ -17,7 +17,7 @@ export type Role = "ADMIN" | "NUTRI" | "ESTOQUE";
 
 export const ROLE_LABEL: Record<string, string> = {
   ADMIN: "Administrador",
-  NUTRI: "Nutrição",
+  NUTRI: "Nutricionista",
   ESTOQUE: "Estoquista",
 };
 
@@ -28,7 +28,7 @@ export function isAdmin(u: RoleHolder): boolean {
   return u?.role === "ADMIN";
 }
 
-// "gestor" = Adm + Nutrição — todo o dia a dia do sistema, menos usuários.
+// "gestor" = Adm + Nutricionista — todo o dia a dia do sistema, menos usuários.
 // Fechar/reabrir semana, distribuir, pedidos, guias, bandeja, cadastros e
 // as correções de estoque passam por aqui.
 export function isGestor(u: RoleHolder): boolean {

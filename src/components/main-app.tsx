@@ -276,7 +276,7 @@ export function MainApp() {
               <div className={cn("min-w-0 leading-tight", sidebarMini && "lg:hidden")}>
                 <div className="text-xs font-semibold truncate">{me.name}</div>
                 <div className="text-[11px] text-muted-foreground truncate">
-                  {me.role === "ADMIN" ? "Administrador" : me.role === "ESTOQUE" ? "Estoquista" : "Nutrição"}
+                  {me.role === "ADMIN" ? "Administrador" : me.role === "ESTOQUE" ? "Estoquista" : "Nutricionista"}
                   {activeWeek ? ` · ${activeWeek.semester}º sem` : ""}
                 </div>
               </div>

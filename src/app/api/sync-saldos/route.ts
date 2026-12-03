@@ -323,7 +323,7 @@ export async function GET(req: Request) {
 
 export async function POST() {
   const me = await requireSession();
-  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutrição" }, { status: 403 });
+  if (!me || !isGestor(me)) return NextResponse.json({ error: "Somente Adm ou Nutricionista" }, { status: 403 });
   const r = await runSync(me, "manual");
   if ("busy" in r) {
     return NextResponse.json(

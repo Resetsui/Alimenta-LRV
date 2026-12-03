@@ -14,7 +14,7 @@ export async function GET() {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   // D10 (v0.59): a lista de contas é só do Adm — mesmo guarda do POST/PATCH/
-  // DELETE. A tela esconde a aba para Nutrição/Estoquista; a API escondia só
+  // DELETE. A tela esconde a aba para Nutricionista/Estoquista; a API escondia só
   // até hoje (a rota respondia 200 com nome, e-mail, papel e último acesso).
   if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
   const users = await db.user.findMany({
