@@ -56,7 +56,12 @@ export async function GET() {
       id: m.id, type: m.type, quantity: m.quantity, note: m.note, nf: m.nf,
       createdAt: m.createdAt.toISOString(), product: p.name, unit: p.unit,
       // v0.24 — movimentos automáticos (createdBy "sync") exibem a origem
-      by: m.createdBy === "sync" ? "Contratos (auto)" : who.get(m.createdBy) ?? m.createdBy,
+      // v0.6.11 — a ponte antiga gravava o usuário logado (tudo virava o nome
+      // de quem rodou a sync): nota "Contratos · …" também exibe a origem,
+      // mesmo antes de rodar o db-v0611.sql que reatribui de vez
+      by: m.createdBy === "sync" || (m.note ?? "").startsWith("Contratos ·")
+        ? "Contratos (auto)"
+        : who.get(m.createdBy) ?? m.createdBy,
     });
   }
 
@@ -77,9 +82,16 @@ export async function GET() {
     });
 
   // ── v0.24 — recebimentos espelhados (o que foi conferido LÁ) ──────────────
-  const [recs, allProducts, syncRow] = await Promise.all([
-    db.recebimento.findMany({ orderBy: { updatedAt: "desc" }, take: 120 }),
-    db.product.findMany({ select: { id: true, name: true, isStockable: true, active: true } }),
+  // v0.6.11 — só estocável na lista do CD: perecível conferido lá é entrega
+  // direta às escolas (não passa pelo CD). O filtro vai NA CONSULTA — depois
+  // do take:120 ele esconderia estocáveis antigos atrás do volume de
+  // perecíveis (47 × 1720 no banco real).
+  const allProducts = await db.product.findMany({ select: { id: true, name: true, isStockable: true, active: true } });
+  const stockIds = allProducts.filter((p) => p.isStockable).map((p) => p.id);
+  const [recs, syncRow] = await Promise.all([
+    stockIds.length
+      ? db.recebimento.findMany({ where: { productId: { in: stockIds } }, orderBy: { updatedAt: "desc" }, take: 120 })
+      : [],
     db.setting.findUnique({ where: { key: "saldoSync" } }),
   ]);
   const prodAllById = new Map(allProducts.map((p) => [p.id, p]));

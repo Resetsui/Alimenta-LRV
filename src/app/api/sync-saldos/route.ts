@@ -884,19 +884,21 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
         },
       }),
     ));
-    // 3c) v0.6.10 — reparo irmão do "zerarOutroSemestre", para item de PLANILHA
-    //     nascido neste semestre que já tinha o 2º sem preenchido: a sync antiga
-    //     gravou o preço do contrato por cima do 1º sem (ficou 1º sem = 2º sem
-    //     = preço do contrato) e aquele passo não o pega, porque o 2º não
-    //     estava vazio. O 1º sem original sobrevive no produto (veio da mesma
-    //     planilha): o item recebe de volta o 1º sem do produto (0 quando o
-    //     produto não tem). Item nascido neste semestre nunca teve preço de
-    //     contrato no 1º sem, não há o que confundir; na corrida seguinte
-    //     1º ≠ 2º e o passo não faz nada. Roda depois do passo 4 (lê o price2
-    //     fresco desta corrida); item editado durante a corrida não é tocado.
+    // 3c) v0.6.10 (ampliado na v0.6.11) — reparo irmão do "zerarOutroSemestre",
+    //     para item de PLANILHA nascido neste semestre: a sync antiga gravou o
+    //     preço do contrato por cima do 1º sem e aquele passo não o pega. O 1º
+    //     sem original sobrevive no produto (veio da mesma planilha): o item
+    //     recebe de volta o 1º sem do produto. v0.6.11 pega TAMBÉM quem o
+    //     zerarOutroSemestre acabou de zerar (o 1º sem ficou 0 e a busca antiga
+    //     por price > 0 não o via) — vale para o estocável (Pão sem glúten ×
+    //     Jeison: 1º 0 → 26,50, com 29,33 no 2º sem). Só mexe quando o produto
+    //     TEM 1º sem de planilha; item nascido da sync num produto importado
+    //     segue 0. Na corrida seguinte 1º ≠ 2º e o passo não faz nada. Roda
+    //     depois do passo 4 (lê o price2 fresco desta corrida); item editado
+    //     durante a corrida não é tocado.
     if (semestre === 2) {
       const candidatos = await tx.licitation.findMany({
-        where: { licitName: { not: null }, price: { gt: 0 } },
+        where: { licitName: { not: null }, price2: { gt: 0 } },
         select: {
           id: true, price: true, price2: true, createdAt: true, productId: true,
           supplier: { select: { name: true } }, product: { select: { price: true } },
@@ -904,9 +906,10 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
       });
       const sobrescritos = candidatos.filter((l) =>
         nasceuNoSemestre(l.createdAt)
-        && Number(l.price2) > 0 && Math.abs(Number(l.price) - Number(l.price2)) < 0.005
         && !touchedNow.has(l.id)
-        && Math.abs((Number(l.product.price) || 0) - Number(l.price)) >= 0.005);
+        && (Number(l.product.price) || 0) > 0
+        && Math.abs((Number(l.product.price) || 0) - Number(l.price)) >= 0.005
+        && (Number(l.price) === 0 || Math.abs(Number(l.price) - Number(l.price2)) < 0.005));
       await Promise.all(sobrescritos.map((l) =>
         tx.licitation.update({ where: { id: l.id }, data: { price: Number(l.product.price) || 0 } })));
       for (const l of sobrescritos) {
@@ -1255,10 +1258,15 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
         }),
       ));
       if (movsToCreate.length > 0) {
+        // v0.6.11 — createdBy sempre "sync": a ponte é automática, o movimento
+        // nasce do conferimento LÁ no contratos, não de quem apertou o botão
+        // aqui. Era `me?.id ?? SYNC_USER` e toda entrada virava "Wender Silva"
+        // no Movimentos. Linhas antigas (nota "Contratos · …") seguem exibindo
+        // a origem pelo fallback do /api/stock; db-v0611.sql reatribui de vez.
         await tx.stockMovement.createMany({
           data: movsToCreate.map((m) => ({
             productId: m.productId, type: m.type, quantity: m.quantity,
-            nf: m.nf, note: m.note, createdBy: me?.id ?? SYNC_USER,
+            nf: m.nf, note: m.note, createdBy: SYNC_USER,
           })),
         });
       }
@@ -1284,7 +1292,13 @@ async function syncBody(me: SyncActor, via: "manual" | "auto" | "cron"): Promise
           const pend = num(p.quantity) - num(p.recebida);
           if (pend <= 0.001) return false;
           const d = p.delivery ? new Date(p.delivery) : null;
-          return !d || d.getTime() >= Date.now() - TRANSITO_JANELA_MS;
+          if (d && d.getTime() < Date.now() - TRANSITO_JANELA_MS) return false;
+          // v0.6.11 — o Estoque CD acompanha o que ENTRA no CD: perecível
+          // conferido lá é entrega direta às escolas, não passa pelo CD. Item
+          // sem casamento local fica (não dá para classificar — pode ser
+          // estocável novo); depois de uma sync ele casa e a regra age.
+          const pid = matchProduct2(p.product_name);
+          return pid === null || stockableIds.has(pid);
         })
         .sort((a, b) =>
           entregaTs(a) - entregaTs(b) ||

@@ -603,7 +603,7 @@ export function EstoqueView() {
           <div className="surface-panel rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-border/80 flex flex-wrap items-center gap-2 bg-muted/20">
               <Truck className="w-4 h-4 text-primary" />
-              <h3 className="text-sm font-bold tracking-tight">A caminho — pedidos no Contratos</h3>
+              <h3 className="text-sm font-bold tracking-tight">A caminho — estocáveis pedidos no Contratos</h3>
               <span className="font-mono text-xs text-muted-foreground tabular-nums">{transito.length}</span>
               {data.syncAt && (
                 <span className="ml-auto font-mono text-[11px] text-muted-foreground">
@@ -659,7 +659,7 @@ export function EstoqueView() {
               )}
             </div>
             <div className="px-5 py-2 text-xs text-muted-foreground border-b border-border/60 bg-muted/10">
-              Estocáveis conferidos no Contratos viram entrada no CD automaticamente; perecíveis vão direto às escolas.
+              Só estocável aparece aqui: conferido no Contratos, vira entrada no CD na sincronização. Perecível é entrega direta às escolas — não passa pelo CD.
             </div>
             <div className="max-h-80 overflow-y-auto thin-scroll divide-y divide-border/60 text-sm">
               {data.recebimentos.map((r) => {

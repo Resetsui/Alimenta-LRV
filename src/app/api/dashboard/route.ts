@@ -5,6 +5,8 @@ import { fmtBR } from "@/lib/calendar";
 import { stockLayers } from "@/lib/estoque";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
 import { resolveUserNames } from "@/lib/usernames";
+import { classifySchoolStatus, type SchoolPulseItem } from "@/lib/dashboard-pulse";
+import { estimateRef } from "@/lib/pricing";
 
 // Iniciar (ex-Painel) — todas as semanas + pendências + semana em andamento
 // ?weekId= → detalhe da semana para o calendário:
@@ -360,5 +362,68 @@ export async function GET(req: Request) {
     escolasCom: focus.status === "ABERTA" ? schoolsWithEntries.get(focus.id) ?? 0 : null,
   } : null;
 
-  return NextResponse.json({ weeks: live, pendencias, estoqueAlertas: alerts.slice(0, 8), atual });
+  // v0.6.11 — o herói da página inicial lê data.schoolPulse e data.resumo, que
+  // a API nunca mandou: ficava "0/0 · 0% da rede", conferência 0/0 e
+  // estimativa R$ 0 para sempre. Base do pulso = MESMA régua das pendências
+  // (escolas ativas fora da padaria/produção); estado escola a escola pela
+  // 2ª digitação (classifySchoolStatus do dashboard-pulse — o mesmo das
+  // provas unitárias). Estimativa pela MESMA receita da grade
+  // (estimateRef no semestre da semana) — o número do painel tem que bater
+  // com o da tela de lançamento.
+  let schoolPulse: SchoolPulseItem[] = [];
+  let resumo: { totalLinhas: number; valorEstimado: number; estoqueCriticoTotal: number } | null = null;
+  if (focus) {
+    const pulseSchools = await db.school.findMany({
+      where: { active: true, isProduction: false },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, phase: true },
+    });
+    const focusEntries = await db.weekEntry.findMany({
+      where: { weekId: focus.id },
+      select: { schoolId: true, productId: true, quantity: true, quantity2: true },
+    });
+    const rowsBySchool = new Map<string, { quantity: number; quantity2: number | null }[]>();
+    for (const e of focusEntries) {
+      let arr = rowsBySchool.get(e.schoolId);
+      if (!arr) { arr = []; rowsBySchool.set(e.schoolId, arr); }
+      arr.push({ quantity: e.quantity, quantity2: e.quantity2 == null ? null : Number(e.quantity2) });
+    }
+    schoolPulse = pulseSchools.map((s) => {
+      const cls = classifySchoolStatus(rowsBySchool.get(s.id) ?? []);
+      return { id: s.id, name: s.name, phase: s.phase, status: cls.status, itens: cls.itens, pendentesConf: cls.pendentesConf };
+    });
+
+    const lancados = focusEntries.filter((e) => e.quantity > 0);
+    const productIds = [...new Set(lancados.map((e) => e.productId))];
+    const prodRows: { id: string; price: unknown; price2: unknown }[] = productIds.length
+      ? await db.product.findMany({ where: { id: { in: productIds } }, select: { id: true, price: true, price2: true } })
+      : [];
+    const licitRows: { productId: string; price: unknown; price2: unknown }[] = productIds.length
+      ? await db.licitation.findMany({
+          where: { productId: { in: productIds }, active: true },
+          select: { productId: true, price: true, price2: true },
+        })
+      : [];
+    const refById = new Map<string, { price: number; price2: number | null }>(
+      prodRows.map((p) => [p.id, { price: Number(p.price), price2: p.price2 == null ? null : Number(p.price2) }]),
+    );
+    const licitsByProduct = new Map<string, { price: number; price2: number | null }[]>();
+    for (const l of licitRows) {
+      const arr = licitsByProduct.get(l.productId) ?? [];
+      arr.push({ price: Number(l.price), price2: l.price2 == null ? null : Number(l.price2) });
+      licitsByProduct.set(l.productId, arr);
+    }
+    let valor = 0;
+    for (const e of lancados) {
+      const ref = refById.get(e.productId) ?? { price: 0, price2: null };
+      valor += e.quantity * estimateRef(licitsByProduct.get(e.productId) ?? [], ref, focus.semester);
+    }
+    resumo = {
+      totalLinhas: lancados.length,
+      valorEstimado: Math.round(valor * 100) / 100,
+      estoqueCriticoTotal: alerts.length,
+    };
+  }
+
+  return NextResponse.json({ weeks: live, pendencias, estoqueAlertas: alerts.slice(0, 8), atual, schoolPulse, resumo });
 }

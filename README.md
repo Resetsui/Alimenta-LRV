@@ -1,4 +1,4 @@
-# LRV Alimenta · v0.6.10
+# LRV Alimenta · v0.6.11
 
 Sistema de **Controle de Pedidos de Insumos da Alimentação Escolar** — Prefeitura de Lucas do Rio Verde · MT.
 
@@ -110,6 +110,54 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 ```
 
 > Patches futuros: descompacte o zip novo por cima (`unzip -o`) e rode `bun run db:push` se o schema mudou.
+
+---
+
+## Atualizando para a v0.6.11 (painel com números de verdade + Estoque CD só com estocável + autor real dos movimentos; passo de banco opcional, ~2 min + deploy)
+
+Três quebras reais atrás do redesenho visual, mais uma regra que faltava no Estoque CD:
+
+1. **Semana em foco com números de verdade.** O novo herói da página inicial lia
+   `data.schoolPulse` e `data.resumo`, que a API nunca mandava — ficava
+   **"0/0 · 0% da rede"**, conferência 0/0 e estimativa R$ 0/0 linhas para sempre.
+   O `/api/dashboard` agora monta, para a semana em foco: o pulso escola a escola
+   (lançou / pendente de conferência / sem lançamento — mesma régua das pendências:
+   escolas ativas, fora a padaria), a conferência e a **estimativa pela MESMA
+   receita da grade** (`estimateRef` no semestre da semana) — o número do painel
+   bate com o do lançamento.
+2. **Recebimentos do CD só com estocável.** A aba listava tudo que foi conferido
+   lá, inclusive **perecível** (que é entrega direta às escolas e não passa pelo CD)
+   e item sem casamento. Agora só estocável aparece — o "A caminho" da mesma aba
+   também passa a exibir só o que entra no CD (item sem casamento fica, porque não
+   dá para classificar; depois de uma sync ele casa e a regra age).
+3. **Movimentos com autor de verdade.** A ponte do contratos gravava os movimentos
+   de entrada com o usuário logado que rodou a sync — tudo aparecia como
+   "Wender Silva". Agora grava `sync` (exibe **"Contratos (auto)"**) e as linhas
+   antigas (nota `Contratos · …`) também exibem a origem, mesmo antes do passo de
+   banco. `db-v0611.sql` reatribui o histórico de uma vez (opcional: a tela já fica
+   certa sem ele).
+4. **Estocável com preço no 1º semestre**: é o MESMO reparo da v0.6.10 — rode a
+   sincronização uma vez com esta versão aplicada e o 1º sem do item volta ao preço
+   do produto (ex.: Pão sem glúten × Jeison 29,33 → 26,50, com 29,33 no 2º sem).
+
+**Conferência rápida:** 1) página inicial → herói mostra `X/N escolas`, % real e
+estimativa da semana; 2) Estoque CD › Recebimentos — só estocável na lista;
+3) Estoque CD › Movimentos — entradas do contratos com "Contratos (auto)";
+4) sincronizar e conferir o 1º/2º sem de um estocável em Cadastros › Fornecedores.
+
+**Arquivos:** `api/dashboard/route.ts`, `api/stock/route.ts`, `api/sync-saldos/route.ts`,
+`views/estoque.tsx`, `db-v0611.sql` (novo), `README.md`.
+
+1. Faça upload do `Alimenta-LRV-v0.6.11-patch.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.6.11-patch.zip
+   ```
+2. **Passo de banco OPCIONAL** (só para deixar o histórico fiel; a tela já mostra
+   certo sem ele) — rode uma vez no SQL Editor do Supabase: `db-v0611.sql`.
+3. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.6.11: painel com pulse/resumo reais; Estoque CD só estocável; movimentos do contratos com autor 'sync'" && git push origin main
+   ```
 
 ---
 
