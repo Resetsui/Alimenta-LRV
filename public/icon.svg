@@ -1,6 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#177245"/>
-  <path d="M32 12c-7.2 0-13 5.8-13 13 0 6.1 4.2 11.2 9.9 12.6L27 52h10l-1.9-14.4C40.8 36.2 45 31.1 45 25c0-7.2-5.8-13-13-13z" fill="#fff" opacity="0.92"/>
-  <path d="M32 16c-5 0-9 4-9 9 0 4.4 3.2 8.1 7.4 8.8L32 34l1.6-.2C37.8 32.1 41 29.4 41 25c0-5-4-9-9-9z" fill="#177245"/>
-  <text x="32" y="59" text-anchor="middle" font-family="Arial, sans-serif" font-size="8" font-weight="bold" fill="#b5e3c6" letter-spacing="1">LRV</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A5430"/>
+      <stop offset="52%" stop-color="#107342"/>
+      <stop offset="100%" stop-color="#199457"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(20 14) rotate(52) scale(36)">
+      <stop offset="0%" stop-color="#6EE7B7" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#6EE7B7" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="28" y1="12" x2="36" y2="23" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="55%" stop-color="#F5B942"/>
+      <stop offset="100%" stop-color="#D98A14"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="16" y1="21" x2="31" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D1FAE5"/>
+      <stop offset="100%" stop-color="#6EE7B7"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#glow)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.5"/>
+  <circle cx="32" cy="17.2" r="4.6" fill="url(#gold)"/>
+  <path d="M30.5 34.4C22.2 34.4 16.8 29.3 15.8 21.8C23.5 21.4 29.2 26.2 30.5 34.4Z" fill="url(#leaf)"/>
+  <path d="M33.2 34.4C34.5 25.4 40.8 19.6 49.2 19.2C48.1 28.1 42.3 34.4 33.2 34.4Z" fill="#FFFFFF"/>
+  <path d="M14.5 38.2H49.5C48.6 47.4 41.3 53.6 32 53.6C22.7 53.6 15.4 47.4 14.5 38.2Z" fill="#FFFFFF"/>
+  <path d="M17.2 44.3C21.8 41.2 26.4 41.5 31.6 44.2C36.8 46.9 41.8 46.7 46.7 43.3" stroke="url(#bg)" stroke-width="3.2" stroke-linecap="round"/>
 </svg>

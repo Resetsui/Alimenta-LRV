@@ -1,12 +1,13 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  --color-background: var(--background);  --color-foreground: var(--foreground);
-  --font-sans: var(--font-inter);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -42,83 +43,82 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* v0.30 — sombra "premium" em duas camadas: contato sutil + elevação difusa
-   com tom verde do tema (nada de cinza chapado). Uso: className="shadow-soft" */
 @theme {
-  --shadow-soft: 0 1px 2px rgb(16 40 27 / 0.05), 0 12px 32px -16px rgb(16 40 27 / 0.16);
+  --shadow-soft: 0 1px 2px rgb(12 31 21 / 0.04), 0 14px 36px -18px rgb(12 31 21 / 0.14);
+  --shadow-lift: 0 2px 4px rgb(12 31 21 / 0.06), 0 20px 44px -20px rgb(12 31 21 / 0.22);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   LRV Alimenta — Paleta A (verde LRV + neutros quentes) · light & dark
-   verde profundo #177245 · âmbar pendências #D97706 · vermelho acima-do-saldo #DC2626
+   LRV Alimenta — Cockpit Editorial (Alabaster Emerald & Emerald Obsidian)
+   60% neutral canvas · 30% structural surfaces · 10% purposeful emerald accent
    ───────────────────────────────────────────────────────────────────────────── */
 :root {
   --radius: 0.75rem;
-  --background: #fafaf7;
-  --foreground: #1c241f;
+  --background: #f6f7f4;
+  --foreground: #131c17;
   --card: #ffffff;
-  --card-foreground: #1c241f;
+  --card-foreground: #131c17;
   --popover: #ffffff;
-  --popover-foreground: #1c241f;
-  --primary: #177245;
+  --popover-foreground: #131c17;
+  --primary: #0f6b3e;
   --primary-foreground: #f4fdf7;
-  --secondary: #eef2ec;
-  --secondary-foreground: #24322a;
-  --muted: #f1f2ec;
-  --muted-foreground: #66705f;
-  --accent: #eef6ef;
-  --accent-foreground: #177245;
+  --secondary: #ecf1ec;
+  --secondary-foreground: #1f2e25;
+  --muted: #eef0ea;
+  --muted-foreground: #596458;
+  --accent: #e8f4ec;
+  --accent-foreground: #0f6b3e;
   --destructive: #dc2626;
-  --border: #e3e6dc;
-  --input: #e3e6dc;
-  --ring: #177245;
-  --chart-1: #177245;
+  --border: #e1e5dd;
+  --input: #dce1d8;
+  --ring: #0f6b3e;
+  --chart-1: #0f6b3e;
   --chart-2: #d97706;
-  --chart-3: #4cc38a;
-  --chart-4: #7d8a76;
-  --chart-5: #b5e3c6;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #1c241f;
-  --sidebar-primary: #177245;
+  --chart-3: #34d399;
+  --chart-4: #64746a;
+  --chart-5: #a7e3c2;
+  --sidebar: #fbfcfa;
+  --sidebar-foreground: #131c17;
+  --sidebar-primary: #0f6b3e;
   --sidebar-primary-foreground: #f4fdf7;
-  --sidebar-accent: #eef6ef;
-  --sidebar-accent-foreground: #177245;
-  --sidebar-border: #e3e6dc;
-  --sidebar-ring: #177245;
+  --sidebar-accent: #edf4ee;
+  --sidebar-accent-foreground: #0f6b3e;
+  --sidebar-border: #e4e8e0;
+  --sidebar-ring: #0f6b3e;
 }
 
 .dark {
-  --background: #111613;
-  --foreground: #e6ece7;
-  --card: #191f1b;
-  --card-foreground: #e6ece7;
-  --popover: #191f1b;
-  --popover-foreground: #e6ece7;
-  --primary: #4cc38a;
-  --primary-foreground: #0d1f16;
-  --secondary: #222a25;
-  --secondary-foreground: #d3ddd4;
-  --muted: #20261f;
-  --muted-foreground: #97a396;
-  --accent: #1c2b22;
-  --accent-foreground: #7ddb9f;
+  --background: #0a0f0c;
+  --foreground: #edf3ee;
+  --card: #111814;
+  --card-foreground: #edf3ee;
+  --popover: #141d18;
+  --popover-foreground: #edf3ee;
+  --primary: #34d399;
+  --primary-foreground: #041b11;
+  --secondary: #19241e;
+  --secondary-foreground: #d8e4dc;
+  --muted: #161f1a;
+  --muted-foreground: #93a498;
+  --accent: #182920;
+  --accent-foreground: #6ee7b7;
   --destructive: #f87171;
-  --border: #2a332c;
-  --input: #2a332c;
-  --ring: #4cc38a;
-  --chart-1: #4cc38a;
-  --chart-2: #f0b35c;
-  --chart-3: #2e8f5e;
-  --chart-4: #97a396;
-  --chart-5: #163c2b;
-  --sidebar: #151b17;
-  --sidebar-foreground: #e6ece7;
-  --sidebar-primary: #4cc38a;
-  --sidebar-primary-foreground: #0d1f16;
-  --sidebar-accent: #1c2b22;
-  --sidebar-accent-foreground: #7ddb9f;
-  --sidebar-border: #232c26;
-  --sidebar-ring: #4cc38a;
+  --border: #212d26;
+  --input: #233029;
+  --ring: #34d399;
+  --chart-1: #34d399;
+  --chart-2: #f59e0b;
+  --chart-3: #10b981;
+  --chart-4: #93a498;
+  --chart-5: #123626;
+  --sidebar: #0d130f;
+  --sidebar-foreground: #edf3ee;
+  --sidebar-primary: #34d399;
+  --sidebar-primary-foreground: #041b11;
+  --sidebar-accent: #17261e;
+  --sidebar-accent-foreground: #6ee7b7;
+  --sidebar-border: #1b2620;
+  --sidebar-ring: #34d399;
 }
 
 @layer base {
@@ -127,11 +127,39 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-feature-settings: "tnum" 1; /* dígitos tabulares — colunas alinham na conferência */
+    font-feature-settings: "tnum" 1;
+  }
+  .dark body {
+    letter-spacing: 0.006em;
   }
 }
 
-/* ─── Digitacao contínua: inputs de quantidade ─────────────────────────────── */
+/* ─── Superfícies táteis & atmosfera sutil ─────────────────────────────────── */
+.surface-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-soft);
+}
+.dark .surface-panel {
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 0.05),
+    0 12px 32px -18px rgb(0 0 0 / 0.65);
+}
+
+.hero-atmosphere {
+  background:
+    radial-gradient(900px 260px at 8% -10%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 65%),
+    radial-gradient(640px 240px at 94% -18%, color-mix(in srgb, var(--chart-2) 5%, transparent), transparent 60%),
+    var(--card);
+}
+.dark .hero-atmosphere {
+  background:
+    radial-gradient(900px 280px at 8% -15%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 62%),
+    radial-gradient(600px 240px at 95% -15%, color-mix(in srgb, var(--chart-3) 7%, transparent), transparent 58%),
+    var(--card);
+}
+
+/* ─── Digitação contínua: inputs de quantidade ─────────────────────────────── */
 .qty-input {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -147,21 +175,29 @@
 }
 
 /* ─── Scrollbar discreta ────────────────────────────────────────────────────── */
-.thin-scroll::-webkit-scrollbar { height: 8px; width: 8px; }
-.thin-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px; }
+.thin-scroll::-webkit-scrollbar { height: 7px; width: 7px; }
+.thin-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, currentColor 16%, transparent); border-radius: 999px; }
+.thin-scroll::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, currentColor 28%, transparent); }
 .thin-scroll::-webkit-scrollbar-track { background: transparent; }
 
-/* ─── v0.39 — acabamentos globais ──────────────────────────────────────────── */
-/* foco de teclado sempre visível (Tab) sem atrapalhar o clique: anel primário
-   discreto em qualquer elemento focável que não define o seu próprio foco */
-:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 55%, transparent); outline-offset: 2px; }
-
-/* seleção de texto com o tom do tema — detalhe de identidade */
+/* ─── Foco, seleção e palco principal ──────────────────────────────────────── */
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 65%, transparent); outline-offset: 2px; }
 ::selection { background: color-mix(in srgb, var(--primary) 22%, transparent); }
 
-/* ponto de entrada das views: leve degrau de saturação no fundo — separa o
-   palco do conteúdo (sidebar/topbar são card) sem inventar cor nova */
-main { background: linear-gradient(180deg, color-mix(in srgb, var(--muted) 45%, var(--background)) 0%, var(--background) 220px); }
+main {
+  background:
+    radial-gradient(1200px 320px at 50% -120px, color-mix(in srgb, var(--primary) 4.5%, transparent), transparent 72%),
+    var(--background);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 /* ─────────────────────────────────────────────────────────────────────────────
    IMPRESSÃO A4 — pedidos por fornecedor e guias de despacho (2 vias)

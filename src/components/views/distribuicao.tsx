@@ -1,17 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, useApp, fmtQty } from "@/store/app-store";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, useApp, fmtQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
@@ -20,15 +17,16 @@ import {
 } from "@/lib/split";
 import {
   LoaderCircle, Split, AlertTriangle, CheckCircle2, Lock, RefreshCw, ChevronRight,
-  ChevronDown, Zap,
+  ChevronDown, Zap, RotateCcw, School, Layers, Sparkles,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+import { AnimatedNumber } from "@/components/animated-number";
+import { CatChip } from "@/lib/cat-tone";
 import { isGestor } from "@/lib/roles";
 
 interface PlanSupplier {
   licitId: string; supplierId: string; supplierName: string; licitName: string | null;
   balance: number; balanceTotal: number | null;
-  // v0.20 — preço licitado DESTE fornecedor (2 fornecedores = 2 valores)
   price: number;
 }
 interface PlanProduct {
@@ -44,11 +42,14 @@ interface DistData {
 
 const fmtPct = (v: number) => `${Math.round(v)}%`;
 
-// v0.30 — paleta das fatias da barra de divisão (uma cor por fornecedor, na
-// ordem da lista; repete se houver mais de 5)
-const SPLIT_TONES = ["bg-emerald-600", "bg-amber-500", "bg-sky-600", "bg-violet-500", "bg-rose-500"] as const;
+const SPLIT_TONES = [
+  { bg: "bg-emerald-600 dark:bg-emerald-500", dot: "bg-emerald-600 dark:bg-emerald-400", text: "text-emerald-700 dark:text-emerald-400" },
+  { bg: "bg-amber-500", dot: "bg-amber-500", text: "text-amber-700 dark:text-amber-400" },
+  { bg: "bg-sky-600 dark:bg-sky-500", dot: "bg-sky-600 dark:bg-sky-400", text: "text-sky-700 dark:text-sky-400" },
+  { bg: "bg-violet-500", dot: "bg-violet-500", text: "text-violet-700 dark:text-violet-400" },
+  { bg: "bg-rose-500", dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-400" },
+] as const;
 
-// limites inteiros do slider, sempre dentro do range real (fracionário)
 const sliderBounds = (r: { min: number; max: number }) => ({
   lo: Math.min(Math.ceil(r.min), r.max),
   hi: r.max,
@@ -62,26 +63,43 @@ export function DistribuicaoView() {
 
   const [data, setData] = useState<DistData | null>(null);
   const [pcts, setPcts] = useState<Record<string, number[]>>({});
-  const [onlyMulti, setOnlyMulti] = useState(true); // só itens com 2+ fornecedores
+  const [onlyMulti, setOnlyMulti] = useState(true);
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [openSchools, setOpenSchools] = useState<Record<string, boolean>>({});
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  // v0.46 — seq-guard da carga (mesmo padrão do Lançamento v0.45/Impressos):
-  // trocar de semana com a resposta antiga em voo não sobrepõe mais o plano
   const loadSeqRef = useRef(0);
 
-  const load = async () => {
-    if (!activeWeekId) return;
+  const fetchPlan = useCallback(async (weekId: string) => {
     const seq = ++loadSeqRef.current;
     try {
-      const r = await api<DistData>(`/api/distribution?weekId=${activeWeekId}`);
+      const r = await api<DistData>(`/api/distribution?weekId=${weekId}`);
       if (seq !== loadSeqRef.current) return;
       setData(r);
       setPcts({});
-    } catch (e) { toast.error((e as Error).message); }
-  };
-  useEffect(() => { load(); }, [activeWeekId]);
+      setOpenSchools({});
+    } catch (e) {
+      if (seq === loadSeqRef.current) toast.error((e as Error).message);
+    }
+  }, []);
 
-  // divisão padrão: proporcional ao saldo de cada fornecedor
+  useEffect(() => {
+    if (!activeWeekId) return;
+    let alive = true;
+    const seq = ++loadSeqRef.current;
+    api<DistData>(`/api/distribution?weekId=${activeWeekId}`)
+      .then((r) => {
+        if (!alive || seq !== loadSeqRef.current) return;
+        setData(r);
+        setPcts({});
+        setOpenSchools({});
+      })
+      .catch((e) => {
+        if (alive && seq === loadSeqRef.current) toast.error((e as Error).message);
+      });
+    return () => { alive = false; };
+  }, [activeWeekId]);
+
   const defs = useMemo(() => {
     const m: Record<string, number[]> = {};
     for (const p of data?.pereciveis ?? []) {
@@ -90,10 +108,12 @@ export function DistribuicaoView() {
     return m;
   }, [data]);
 
-  const pctOf = (p: PlanProduct): number[] =>
-    p.suppliers.length === 1 ? [100] : (pcts[p.productId] ?? defs[p.productId] ?? []);
+  const pctOf = useCallback(
+    (p: PlanProduct): number[] =>
+      p.suppliers.length === 1 ? [100] : (pcts[p.productId] ?? defs[p.productId] ?? []),
+    [pcts, defs],
+  );
 
-  // encaixe por escola (prévia ao vivo — o servidor refaz o mesmo cálculo)
   const fits = useMemo(() => {
     const m: Record<string, ReturnType<typeof fitSchools>> = {};
     for (const p of data?.pereciveis ?? []) {
@@ -108,7 +128,7 @@ export function DistribuicaoView() {
       );
     }
     return m;
-  }, [data, pcts, defs]);
+  }, [data, pctOf]);
 
   const dirty = useMemo(
     () => (data?.pereciveis ?? []).some((p) => {
@@ -120,26 +140,38 @@ export function DistribuicaoView() {
     [data, pcts, defs],
   );
 
-  // separa: itens que pedem decisão (2+ fornecedores) dos automáticos
-  const { toDecide, automatic } = useMemo(() => {
+  const { toDecide, automatic, semLicitacao } = useMemo(() => {
     const toDecide: PlanProduct[] = [];
     const automatic: PlanProduct[] = [];
+    const semLicitacao: PlanProduct[] = [];
     for (const p of data?.pereciveis ?? []) {
       if (p.suppliers.length >= 2) toDecide.push(p);
       else if (p.suppliers.length === 1) automatic.push(p);
+      else semLicitacao.push(p);
     }
-    return { toDecide, automatic };
+    return { toDecide, automatic, semLicitacao };
   }, [data]);
 
   const visiblePlan = onlyMulti ? toDecide : [...toDecide, ...automatic];
 
-  // itens em que nem todos os saldos juntos cobrem o pedido
   const deficitCount = useMemo(
     () => (data?.pereciveis ?? []).filter((p) =>
       p.suppliers.length > 0 && isDeficit(p.suppliers.map((s) => s.balance), p.total),
     ).length,
     [data],
   );
+
+  const estimatedTotalValue = useMemo(() => {
+    let sum = 0;
+    for (const p of data?.pereciveis ?? []) {
+      const fit = fits[p.productId];
+      if (!fit) continue;
+      p.suppliers.forEach((s, i) => {
+        sum += (fit.used[i] ?? 0) * (s.price ?? 0);
+      });
+    }
+    return sum;
+  }, [data, fits]);
 
   const movePct = (p: PlanProduct, moved: number, v: number) => {
     setPcts((cur) => ({
@@ -154,13 +186,16 @@ export function DistribuicaoView() {
     }));
   };
 
+  const resetItemPct = (productId: string) => {
+    setPcts((cur) => {
+      const next = { ...cur };
+      delete next[productId];
+      return next;
+    });
+  };
+
   const apply = async () => {
     if (!activeWeekId) return;
-    // v0.46 — a semana é CAPTURADA no clique: o plano montado na tela é desta
-    // semana (e o servidor recalcula o sugerido da MESMA semana — payload
-    // parcial vs. outra semana falharia alto); com a semana ativa
-    // sincronizada entre abas (v0.45), trocar a semana num atalho não pode
-    // redirecionar a confirmação para a semana errada
     const applyWeekId = activeWeekId;
     setBusy(true);
     try {
@@ -183,279 +218,517 @@ export function DistribuicaoView() {
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
 
-  // v0.56 — a Nutrição também distribui (dia a dia completo do Adm, menos usuários)
   if (!isGestor(me)) {
     return <EmptyState icon={Lock} title="Acesso restrito" hint="A distribuição é feita pelo Adm ou pela Nutrição." />;
   }
   if (!activeWeekId) return <EmptyState icon={Split} title="Escolha uma semana" hint="Selecione no topo da tela." />;
-  if (!data) return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-      <Skeleton className="h-8 w-56" />
-      {[0, 1, 2].map((i) => <Skeleton key={i} className="h-44 rounded-xl" />)}
-    </div>
-  );
+  if (!data) {
+    return (
+      <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
+        <Skeleton className="h-9 w-56" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-2xl" />)}
+        </div>
+        {[0, 1].map((i) => <Skeleton key={i} className="h-52 rounded-2xl" />)}
+      </div>
+    );
+  }
 
   if (data.week.status === "ABERTA") {
     return (
       <div className="p-4 sm:p-6 max-w-3xl mx-auto space-y-4">
-        <Header title="Distribuição" sub={`${data.week.label} — precisa fechar antes de distribuir`} />
-        <Card><CardContent className="p-8 text-center space-y-3">
-          <Lock className="w-8 h-8 mx-auto text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">A semana ainda está aberta para lançamento.</p>
-          <Button onClick={() => setView("lancamento")}>Ir para o Lançamento</Button>
-        </CardContent></Card>
+        <PageHeader icon={Split} title="Distribuição" desc={`${data.week.label} — precisa fechar antes de distribuir`} />
+        <div className="surface-panel rounded-2xl p-10 text-center space-y-3">
+          <span className="w-12 h-12 rounded-2xl bg-muted grid place-items-center mx-auto">
+            <Lock className="w-6 h-6 text-muted-foreground" />
+          </span>
+          <div className="font-semibold text-base">Semana ainda aberta para lançamento</div>
+          <p className="text-sm text-muted-foreground max-w-md mx-auto">
+            Finalize e feche a semana no Lançamento para consolidar os pedidos e habilitar a divisão entre fornecedores.
+          </p>
+          <Button onClick={() => setView("lancamento")} className="mt-1">
+            Ir para o Lançamento <ChevronRight className="w-4 h-4" />
+          </Button>
+        </div>
       </div>
     );
   }
+
   if (data.guiasConfirmadas > 0) {
     return (
       <div className="p-4 sm:p-6 max-w-3xl mx-auto space-y-4">
-        <Header title="Distribuição" sub={`${data.week.label} — já despachada fisicamente`} />
-        <Card><CardContent className="p-8 text-center space-y-3">
-          <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-600" />
-          <p className="text-sm text-muted-foreground">Semana já despachada — suplementos em Impressos › Guias.</p>
-          <Button variant="outline" onClick={() => setView("impressos")}>Ir para Impressos</Button>
-        </CardContent></Card>
+        <PageHeader icon={Split} title="Distribuição" desc="Semana já despachada fisicamente" />
+        <div className="surface-panel rounded-2xl p-10 text-center space-y-3">
+          <span className="w-12 h-12 rounded-2xl bg-emerald-600/12 text-emerald-700 dark:text-emerald-400 grid place-items-center mx-auto">
+            <CheckCircle2 className="w-6 h-6" />
+          </span>
+          <div className="font-semibold text-base">Semana já despachada</div>
+          <p className="text-sm text-muted-foreground max-w-md mx-auto">
+            As guias já tiveram saída confirmada. Para pedidos adicionais, emita suplementos em Impressos › Guias.
+          </p>
+          <Button variant="outline" onClick={() => setView("impressos")} className="mt-1">
+            Ir para Impressos <ChevronRight className="w-4 h-4" />
+          </Button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4 pb-24">
-      <PageHeader icon={Split} title="Distribuição" desc={data.week.label} className="w-full">
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4 pb-28">
+      <PageHeader
+        icon={Split}
+        title="Distribuição"
+        desc="Divisão de perecíveis por fornecedor"
+        className="w-full"
+      >
         {data.jaDistribuido && (
-          <Badge variant="outline" className="text-amber-600 border-amber-400/60">
-            <RefreshCw className="w-3 h-3" /> re-distribuição — substitui os pedidos anteriores
+          <Badge variant="outline" className="text-amber-700 dark:text-amber-400 border-amber-500/40 bg-amber-500/10 h-8 px-3 gap-1.5">
+            <RefreshCw className="w-3.5 h-3.5" /> Redistribuição
           </Badge>
         )}
       </PageHeader>
 
-      {/* filtro */}
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <Switch id="only-multi" checked={onlyMulti} onCheckedChange={setOnlyMulti} />
-          <Label htmlFor="only-multi" className="text-sm cursor-pointer">só itens com 2+ fornecedores</Label>
+      {/* Faixa de 4 KPIs ao vivo */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="surface-panel rounded-2xl p-4 space-y-1">
+          <div className="text-xs font-medium text-muted-foreground">Com divisão</div>
+          <div className="font-mono text-2xl font-bold tabular-nums text-primary">
+            <AnimatedNumber value={toDecide.length} />
+          </div>
+          <div className="text-[11px] text-muted-foreground">2 ou mais fornecedores</div>
         </div>
-        <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {toDecide.length} para decidir · {automatic.length} automáticos
-        </span>
+
+        <div className="surface-panel rounded-2xl p-4 space-y-1">
+          <div className="text-xs font-medium text-muted-foreground">Fornecedor único</div>
+          <div className="font-mono text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+            <AnimatedNumber value={automatic.length} />
+          </div>
+          <div className="text-[11px] text-muted-foreground">alocação direta</div>
+        </div>
+
+        <div className={cn(
+          "surface-panel rounded-2xl p-4 space-y-1",
+          deficitCount > 0 && "border-amber-500/40 bg-amber-500/[0.04]",
+        )}>
+          <div className="text-xs font-medium text-muted-foreground">Déficit de saldo</div>
+          <div className={cn(
+            "font-mono text-2xl font-bold tabular-nums",
+            deficitCount > 0 ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400",
+          )}>
+            <AnimatedNumber value={deficitCount} />
+          </div>
+          <div className="text-[11px] text-muted-foreground">
+            {deficitCount > 0 ? "acima do saldo disponível" : "dentro do saldo"}
+          </div>
+        </div>
+
+        <div className="surface-panel rounded-2xl p-4 space-y-1">
+          <div className="text-xs font-medium text-muted-foreground">Valor estimado</div>
+          <div className="font-mono text-2xl font-bold tabular-nums text-foreground truncate">
+            <AnimatedNumber
+              value={estimatedTotalValue}
+              format={(n) => fmtMoney(Math.round(n * 100) / 100)}
+            />
+          </div>
+          <div className="text-[11px] text-muted-foreground">total dos perecíveis</div>
+        </div>
       </div>
 
-      {/* automáticos (fornecedor único) — colapsado */}
+      {/* Barra de controle com alternador com mola */}
+      <div className="flex flex-wrap items-center gap-3">
+        <LayoutGroup id="dist-filter-tabs">
+          <div className="inline-flex items-center gap-1 rounded-xl bg-muted/85 p-1 border border-border/75">
+            <button
+              type="button"
+              onClick={() => setOnlyMulti(true)}
+              className={cn(
+                "relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap",
+                onlyMulti ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {onlyMulti && (
+                <motion.span
+                  layoutId="dist-filter-active"
+                  transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 rounded-lg bg-card shadow-xs border border-border/70"
+                />
+              )}
+              <Split className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">Só 2+ fornecedores</span>
+              <span className="relative z-10 font-mono text-[10px] opacity-70 tabular-nums">{toDecide.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOnlyMulti(false)}
+              className={cn(
+                "relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap",
+                !onlyMulti ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {!onlyMulti && (
+                <motion.span
+                  layoutId="dist-filter-active"
+                  transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 rounded-lg bg-card shadow-xs border border-border/70"
+                />
+              )}
+              <Layers className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">Todos os itens</span>
+              <span className="relative z-10 font-mono text-[10px] opacity-70 tabular-nums">{toDecide.length + automatic.length}</span>
+            </button>
+          </div>
+        </LayoutGroup>
+      </div>
+
+      {/* Automáticos (fornecedor único) — colapsado com transição suave */}
       {automatic.length > 0 && (
-        <Collapsible defaultOpen={false}>
-          <Card>
-            <CollapsibleTrigger className="w-full px-4 py-3 flex items-center gap-2 text-left">
-              <Zap className="w-4 h-4 text-emerald-600" />
-              <span className="text-sm font-semibold">Fornecedor único — {automatic.length} itens</span>
-              <ChevronDown className="w-4 h-4 text-muted-foreground ml-auto" />
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <CardContent className="px-4 pb-4 pt-0">
-                <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+        <div className="surface-panel rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setAutoOpen((o) => !o)}
+            aria-expanded={autoOpen}
+            className="w-full px-5 py-3.5 flex items-center gap-2.5 text-left hover:bg-muted/30 transition-colors"
+          >
+            <span className="w-7 h-7 rounded-lg bg-emerald-600/12 text-emerald-700 dark:text-emerald-400 grid place-items-center shrink-0">
+              <Zap className="w-3.5 h-3.5" />
+            </span>
+            <span className="text-sm font-bold tracking-tight">Fornecedor único</span>
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              {automatic.length} {automatic.length === 1 ? "item automático" : "itens automáticos"}
+            </span>
+            <ChevronDown className={cn("w-4 h-4 text-muted-foreground ml-auto transition-transform duration-200", autoOpen && "rotate-180")} />
+          </button>
+          <AnimatePresence initial={false}>
+            {autoOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="px-5 pb-4 pt-1 border-t border-border/70 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs">
                   {automatic.map((a) => (
-                    <div key={a.productId} className="flex items-center justify-between rounded-lg border px-3 py-1.5">
-                      <span className="truncate text-xs" title={a.productName}>{a.productName}</span>
-                      <span className="text-xs text-muted-foreground tabular-nums shrink-0 ml-2">
-                        {fmtQty(a.total)} {a.unit} → <b className="text-foreground">{a.suppliers[0].supplierName.split(" ")[0]}</b>
+                    <div key={a.productId} className="flex items-center justify-between gap-2 rounded-xl border border-border/75 bg-background/60 px-3 py-2">
+                      <span className="truncate font-medium" title={a.productName}>{a.productName}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums shrink-0">
+                        {fmtQty(a.total)} {a.unit} → <b className="font-sans text-foreground">{a.suppliers[0].supplierName.split(" ")[0]}</b>
                       </span>
                     </div>
                   ))}
                 </div>
-              </CardContent>
-            </CollapsibleContent>
-          </Card>
-        </Collapsible>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
       )}
 
-      {/* sem licitação ativa — não geram pedido */}
-      {(data?.pereciveis ?? []).filter((p) => p.suppliers.length === 0).length > 0 && (() => {
-        const sem = (data?.pereciveis ?? []).filter((p) => p.suppliers.length === 0);
-        return (
-          <div className="rounded-xl border border-amber-400/50 bg-amber-500/5 px-4 py-2.5 text-sm">
-            <span className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-medium">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              {sem.length} {sem.length === 1 ? "item sem licitação ativa" : "itens sem licitação ativa"} — não geram pedido
-            </span>
-            <span className="text-xs text-muted-foreground block mt-0.5">
-              {sem.slice(0, 5).map((a) => a.productName).join(" · ")}
-              {sem.length > 5 ? " …" : ""}
-            </span>
+      {/* Sem licitação ativa */}
+      {semLicitacao.length > 0 && (
+        <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.06] px-4 py-3 text-xs space-y-1">
+          <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300 font-semibold">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            {semLicitacao.length} {semLicitacao.length === 1 ? "item sem licitação ativa" : "itens sem licitação ativa"} — não geram pedido
           </div>
-        );
-      })()}
-
-      {/* itens a decidir */}
-      {visiblePlan.length === 0 && (
-        <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">
-          {toDecide.length === 0 && automatic.length === 0
-            ? "Nenhum perecível pedido nesta semana."
-            : "Nada para decidir — confirme a distribuição."}
-        </CardContent></Card>
+          <div className="text-muted-foreground pl-6">
+            {semLicitacao.slice(0, 6).map((a) => a.productName).join(" · ")}
+            {semLicitacao.length > 6 ? ` +${semLicitacao.length - 6}` : ""}
+          </div>
+        </div>
       )}
 
-      {visiblePlan.map((p) => {
-        const ps = pctOf(p);
-        const balances = p.suppliers.map((s) => s.balance);
-        const deficit = isDeficit(balances, p.total);
-        const ranges = pctRanges(balances, p.total);
-        const fit = fits[p.productId];
-        const sumBal = balances.reduce((s, b) => s + Math.max(0, b), 0);
-        return (
-          <Card key={p.productId}>
-            <CardHeader className="pb-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="text-base">{p.productName}</CardTitle>
-                <Badge variant="secondary">{p.category}</Badge>
-                <span className="text-sm text-muted-foreground tabular-nums">
-                  total <b className="text-foreground">{fmtQty(p.total)}</b> {p.unit}
-                </span>
+      {/* Lista vazia */}
+      {visiblePlan.length === 0 && (
+        <div className="surface-panel rounded-2xl p-10 text-center text-sm text-muted-foreground space-y-1">
+          <Sparkles className="w-6 h-6 mx-auto text-emerald-600 dark:text-emerald-400 mb-2" />
+          <div className="font-semibold text-foreground">
+            {toDecide.length === 0 && automatic.length === 0
+              ? "Nenhum perecível pedido nesta semana"
+              : "Nada para decidir — tudo já está alocado"}
+          </div>
+          <p className="text-xs">
+            {toDecide.length === 0 && automatic.length === 0
+              ? "Esta semana tem apenas estocáveis do CD ou ainda não recebeu pedidos."
+              : "Confirme a distribuição abaixo para gerar os pedidos e guias."}
+          </p>
+        </div>
+      )}
+
+      {/* Cards de decisão por produto */}
+      <div className="space-y-3.5">
+        {visiblePlan.map((p) => {
+          const ps = pctOf(p);
+          const balances = p.suppliers.map((s) => s.balance);
+          const deficit = isDeficit(balances, p.total);
+          const ranges = pctRanges(balances, p.total);
+          const fit = fits[p.productId];
+          const sumBal = balances.reduce((s, b) => s + Math.max(0, b), 0);
+          const isModified = p.suppliers.length >= 2 && defs[p.productId] && ps.some((v, i) => Math.abs(v - defs[p.productId][i]) > 0.01);
+          const prices = p.suppliers.map((s) => s.price).filter((v) => v > 0);
+          const minPrice = prices.length > 1 ? Math.min(...prices) : null;
+          const hasPriceDiff = minPrice !== null && Math.max(...prices) - minPrice > 0.01;
+          const schoolsExpanded = !!openSchools[p.productId];
+
+          return (
+            <motion.section
+              key={p.productId}
+              layout
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className={cn(
+                "surface-panel rounded-2xl overflow-hidden",
+                deficit && "border-amber-500/45",
+              )}
+            >
+              {/* Cabeçalho do produto */}
+              <div className="px-5 py-3.5 border-b border-border/75 bg-muted/20 flex flex-wrap items-center gap-2.5">
+                <h3 className="text-base font-bold tracking-tight">{p.productName}</h3>
+                <CatChip cat={p.category} />
                 {deficit && (
-                  <Badge variant="outline" className="text-amber-600 border-amber-400/60">
-                    <AlertTriangle className="w-3 h-3" /> saldos cobrem {fmtQty(sumBal)} de {fmtQty(p.total)} {p.unit}
-                  </Badge>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 border border-amber-500/35 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                    <AlertTriangle className="w-3 h-3" />
+                    Saldos cobrem {fmtQty(sumBal)} de {fmtQty(p.total)} {p.unit}
+                  </span>
+                )}
+                <div className="ml-auto flex items-center gap-3">
+                  {isModified && (
+                    <button
+                      type="button"
+                      onClick={() => resetItemPct(p.productId)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                      title="Voltar à divisão proporcional aos saldos"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Proporcional
+                    </button>
+                  )}
+                  <div className="text-right font-mono tabular-nums">
+                    <span className="text-xs text-muted-foreground mr-1.5 font-sans">Pedido</span>
+                    <span className="text-base font-bold text-foreground">{fmtQty(p.total)}</span>
+                    <span className="text-xs text-muted-foreground ml-1">{p.unit}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-5 space-y-4">
+                {/* Barra proporcional segmentada */}
+                <div className="flex h-4 w-full overflow-hidden rounded-full bg-muted p-0.5 gap-0.5" role="presentation">
+                  {p.suppliers.map((s, i) => {
+                    const width = Math.max(0, Math.min(100, ps[i] ?? 0));
+                    const tone = SPLIT_TONES[i % SPLIT_TONES.length];
+                    return (
+                      <div
+                        key={s.licitId}
+                        style={{ width: `${width}%` }}
+                        className={cn(
+                          "h-full rounded-full transition-all duration-150 flex items-center justify-center overflow-hidden",
+                          tone.bg,
+                        )}
+                      >
+                        {width >= 14 && (
+                          <span className="text-[10px] font-mono font-bold text-white px-1 truncate">
+                            {fmtPct(width)}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Linhas por fornecedor */}
+                <div className="divide-y divide-border/60 rounded-xl border border-border/75 bg-background/50 overflow-hidden">
+                  {p.suppliers.map((s, i) => {
+                    const tone = SPLIT_TONES[i % SPLIT_TONES.length];
+                    const beyond = fit?.over[i] ? Math.max(0, (fit.used[i] ?? 0) - s.balance) : 0;
+                    const usedQty = fit?.used[i] ?? 0;
+                    const isCheapest = hasPriceDiff && s.price > 0 && Math.abs(s.price - (minPrice ?? 0)) <= 0.005;
+                    return (
+                      <div key={s.licitId} className="px-3.5 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", tone.dot)} aria-hidden />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="font-semibold text-sm truncate max-w-[18rem]"
+                              title={`${s.supplierName}${s.licitName ? ` — ${s.licitName}` : ""}`}
+                            >
+                              {s.supplierName}
+                            </span>
+                            {s.price > 0 && (
+                              <span className={cn(
+                                "font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded-md",
+                                isCheapest
+                                  ? "bg-emerald-600/12 text-emerald-800 dark:text-emerald-300 font-semibold"
+                                  : "bg-muted text-muted-foreground",
+                              )}>
+                                {fmtMoney(s.price)}/{p.unit}
+                                {isCheapest && " · menor"}
+                              </span>
+                            )}
+                            {s.balance <= 0.001 && s.balanceTotal != null && s.balanceTotal > 0 && (
+                              <Badge variant="outline" className="text-[10px] h-5 text-amber-700 dark:text-amber-400 border-amber-500/40">
+                                aguardando empenho
+                              </Badge>
+                            )}
+                            {s.balance <= 0.001 && (s.balanceTotal == null || s.balanceTotal <= 0) && (
+                              <Badge variant="outline" className="text-[10px] h-5 text-destructive border-destructive/40">
+                                contrato esgotado
+                              </Badge>
+                            )}
+                            {beyond > 0 && (
+                              <Badge variant="outline" className="text-[10px] h-5 text-amber-700 dark:text-amber-400 border-amber-500/40">
+                                +{fmtQty(beyond)} {p.unit} além do saldo
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-4 ml-auto font-mono tabular-nums text-xs">
+                          <span className="text-muted-foreground">
+                            saldo <strong className="text-foreground/80">{fmtQty(s.balance)}</strong> {p.unit}
+                          </span>
+                          <span className="w-24 text-right text-sm font-bold text-foreground">
+                            {fmtQty(usedQty)} <span className="text-[11px] font-normal text-muted-foreground">{p.unit}</span>
+                          </span>
+                          <span className={cn("w-12 text-right text-sm font-bold", tone.text)}>
+                            {fmtPct(ps[i] ?? 0)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Régua interativa */}
+                {p.suppliers.length === 2 ? (
+                  <div className="pt-1 px-1">
+                    <Slider
+                      value={[ps[0]]}
+                      min={sliderBounds(ranges[0]).lo}
+                      max={sliderBounds(ranges[0]).hi}
+                      step={1}
+                      onValueChange={([v]) => movePct(p, 0, v)}
+                      aria-label={`divisão de ${p.productName} entre fornecedores`}
+                    />
+                  </div>
+                ) : p.suppliers.length >= 3 ? (
+                  <div className="space-y-2.5 pt-1">
+                    {p.suppliers.map((s, i) => (
+                      <div key={s.licitId} className="flex items-center gap-3">
+                        <span className="text-xs font-medium text-muted-foreground w-28 truncate" title={s.supplierName}>
+                          {s.supplierName.split(" ")[0]}
+                        </span>
+                        <Slider
+                          className="flex-1"
+                          value={[ps[i]]}
+                          min={sliderBounds(ranges[i]).lo}
+                          max={sliderBounds(ranges[i]).hi}
+                          step={1}
+                          onValueChange={([v]) => movePct(p, i, v)}
+                          aria-label={`porcentagem de ${s.supplierName}`}
+                        />
+                        <span className="font-mono text-sm font-bold tabular-nums w-12 text-right">{fmtPct(ps[i])}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {/* Gaveta animada de escolas encaixadas */}
+                {fit && p.schools.length > 0 && (
+                  <div className="pt-1 border-t border-border/60">
+                    <button
+                      type="button"
+                      onClick={() => setOpenSchools((m) => ({ ...m, [p.productId]: !m[p.productId] }))}
+                      aria-expanded={schoolsExpanded}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors py-1"
+                    >
+                      <School className="w-3.5 h-3.5" />
+                      Escolas encaixadas ({p.schools.length}) — fornecedor e capacidade
+                      <ChevronDown className={cn("w-3.5 h-3.5 transition-transform duration-150", schoolsExpanded && "rotate-180")} />
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {schoolsExpanded && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: "auto", opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                          className="overflow-hidden"
+                        >
+                          <div className="mt-2 space-y-1 max-h-48 overflow-y-auto thin-scroll rounded-xl border border-border/60 bg-muted/20 p-2.5">
+                            {p.schools
+                              .map((sc, idx) => ({ sc, key: fit.keys[idx] ?? 0 }))
+                              .sort((a, b) => a.sc.schoolName.localeCompare(b.sc.schoolName, "pt-BR"))
+                              .map(({ sc, key }) => {
+                                const tone = SPLIT_TONES[key % SPLIT_TONES.length];
+                                const supShort = p.suppliers[key]?.supplierName.split(" ")[0] ?? "";
+                                return (
+                                  <div key={sc.schoolId} className="flex items-center gap-2 text-xs py-1 px-1.5 rounded-lg hover:bg-card/80 transition-colors">
+                                    <span className={cn("w-2 h-2 rounded-full shrink-0", tone.dot)} aria-hidden />
+                                    <span className="font-medium truncate max-w-[15rem]" title={sc.schoolName}>{sc.schoolName}</span>
+                                    <span className="font-mono font-semibold tabular-nums shrink-0">{fmtQty(sc.quantity)} {p.unit}</span>
+                                    {supShort && (
+                                      <span className={cn("text-[11px] font-medium shrink-0", tone.text)}>· {supShort}</span>
+                                    )}
+                                    {(sc.students ?? 0) > 0 ? (
+                                      <span className="ml-auto font-mono text-[11px] text-muted-foreground tabular-nums shrink-0">
+                                        {sc.students} alunos · {sc.mealsPerDay ?? 0} ref./dia
+                                      </span>
+                                    ) : (
+                                      <span className="ml-auto text-[11px] text-muted-foreground/60 shrink-0">produção</span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
                 )}
               </div>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {/* v0.30 — divisão proporcional ao vivo: a fatia de cada fornecedor
-                  acompanha o slider em tempo real (o servidor refaz o mesmo
-                  cálculo no confirmar) */}
-              <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-muted" role="presentation">
-                {p.suppliers.map((s, i) => (
-                  <div
-                    key={s.licitId}
-                    className={cn("h-full transition-all duration-200", SPLIT_TONES[i % SPLIT_TONES.length])}
-                    style={{ width: `${Math.max(0, Math.min(100, ps[i]))}%` }}
-                  />
-                ))}
-              </div>
+            </motion.section>
+          );
+        })}
+      </div>
 
-              {/* por fornecedor: saldo, kg reais do encaixe e % do slider */}
-              {p.suppliers.map((s, i) => {
-                const beyond = fit?.over[i] ? Math.max(0, (fit.used[i] ?? 0) - s.balance) : 0;
-                return (
-                  <div key={s.licitId} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className={cn("w-2.5 h-2.5 rounded-full shrink-0", SPLIT_TONES[i % SPLIT_TONES.length])} aria-hidden />
-                    <span
-                      className="font-medium text-sm truncate max-w-[16rem]"
-                      title={`${s.supplierName}${s.licitName ? ` — ${s.licitName}` : ""}`}
-                    >
-                      {s.supplierName}
-                      {/* v0.20 — preço DESTE fornecedor no chip: com 2 preços
-                          diferentes, o corte pode privilegiar o mais barato */}
-                      {s.price > 0 && (
-                        <span className="ml-1.5 text-[11px] font-normal text-muted-foreground tabular-nums">
-                          R$ {s.price.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/{p.unit}
-                        </span>
-                      )}
-                    </span>
-                    {s.balance <= 0.001 && s.balanceTotal != null && s.balanceTotal > 0 && (
-                      <Badge variant="outline" className="text-[10px] h-5 text-amber-600 border-amber-400/60">aguardando empenho</Badge>
-                    )}
-                    {s.balance <= 0.001 && (s.balanceTotal == null || s.balanceTotal <= 0) && (
-                      <Badge variant="outline" className="text-[10px] h-5 text-destructive border-destructive/40">contrato esgotado</Badge>
-                    )}
-                    {beyond > 0 && (
-                      <Badge variant="outline" className="text-[10px] h-5 text-amber-600 border-amber-400/60">
-                        {fmtQty(beyond)} {p.unit} além do saldo
-                      </Badge>
-                    )}
-                    <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-                      saldo {fmtQty(s.balance)} {p.unit}
-                    </span>
-                    <span className="w-24 text-right text-sm font-semibold tabular-nums">
-                      {fmtQty(fit?.used[i] ?? 0)} {p.unit}
-                    </span>
-                    <span className="w-12 text-right text-sm font-bold tabular-nums">{fmtPct(ps[i])}</span>
-                  </div>
-                );
-              })}
-
-              {p.suppliers.length === 2 ? (
-                // 2 fornecedores: UM slider divide o pedido entre os dois
-                <Slider
-                  value={[ps[0]]}
-                  min={sliderBounds(ranges[0]).lo}
-                  max={sliderBounds(ranges[0]).hi}
-                  step={1}
-                  onValueChange={([v]) => movePct(p, 0, v)}
-                  aria-label={`divisão de ${p.productName} entre fornecedores`}
-                />
-              ) : (
-                // 3+: um slider por fornecedor — arrastar um redistribui os demais
-                <div className="space-y-2 pt-1">
-                  {p.suppliers.map((s, i) => (
-                    <div key={s.licitId} className="flex items-center gap-3">
-                      <span className="text-xs text-muted-foreground w-28 truncate" title={s.supplierName}>
-                        {s.supplierName.split(" ")[0]}
-                      </span>
-                      <Slider
-                        className="flex-1"
-                        value={[ps[i]]}
-                        min={sliderBounds(ranges[i]).lo}
-                        max={sliderBounds(ranges[i]).hi}
-                        step={1}
-                        onValueChange={([v]) => movePct(p, i, v)}
-                        aria-label={`porcentagem de ${s.supplierName}`}
-                      />
-                      <span className="text-sm font-bold tabular-nums w-12 text-right">{fmtPct(ps[i])}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* v0.46 — o encaixe por escola com a régua de capacidade (alunos
-                  × refeições/dia): quem distribui passa a VER a que capacidade
-                  cada quantidade corresponde (o motor segue encaixando pelo
-                  pedido; padaria aparece sem alunos) */}
-              {fit && p.schools.length > 0 && (
-                <details className="text-xs">
-                  <summary className="cursor-pointer text-muted-foreground hover:text-foreground w-fit select-none">
-                    Escolas encaixadas ({p.schools.length}) — fornecedor de cada uma e capacidade
-                  </summary>
-                  <div className="mt-1.5 space-y-0.5 max-h-44 overflow-y-auto thin-scroll">
-                    {p.schools
-                      .map((sc, idx) => ({ sc, key: fit.keys[idx] ?? 0 }))
-                      .sort((a, b) => a.sc.schoolName.localeCompare(b.sc.schoolName, "pt-BR"))
-                      .map(({ sc, key }) => (
-                        <div key={sc.schoolId} className="flex items-baseline gap-2">
-                          <span className={cn("w-2.5 h-2.5 rounded-full shrink-0 self-center", SPLIT_TONES[key % SPLIT_TONES.length])} aria-hidden />
-                          <span className="font-medium truncate max-w-[15rem]" title={sc.schoolName}>{sc.schoolName}</span>
-                          <span className="text-muted-foreground tabular-nums shrink-0">{fmtQty(sc.quantity)} {p.unit}</span>
-                          {(sc.students ?? 0) > 0 ? (
-                            <span className="ml-auto text-muted-foreground tabular-nums shrink-0">{sc.students} alunos · {sc.mealsPerDay ?? 0} refeições/dia</span>
-                          ) : (
-                            <span className="ml-auto text-muted-foreground/60 shrink-0">sem alunos (padaria)</span>
-                          )}
-                        </div>
-                      ))}
-                  </div>
-                </details>
-              )}
-            </CardContent>
-          </Card>
-        );
-      })}
-
-      {/* barra de ação */}
-      <div className="fixed bottom-0 inset-x-0 lg:left-[240px] border-t bg-card/95 backdrop-blur px-4 py-3 z-30 flex items-center gap-3">
-        <div className="text-xs text-muted-foreground flex items-center gap-2">
-          {deficitCount > 0 && (
-            <span className="text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+      {/* Barra flutuante inferior alinhada à sidebar (252px) */}
+      <div className="fixed bottom-0 inset-x-0 lg:left-[252px] border-t border-border/80 bg-card/90 backdrop-blur-md px-5 py-3 z-30 flex flex-wrap items-center gap-3 shadow-[0_-4px_20px_-8px_rgba(0,0,0,0.08)]">
+        <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1">
+          {deficitCount > 0 ? (
+            <span className="text-amber-700 dark:text-amber-400 font-semibold inline-flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5" />
               {deficitCount} {deficitCount === 1 ? "item além do saldo disponível" : "itens além do saldo disponível"}
             </span>
+          ) : (
+            <span className="text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Todos os itens cobertos pelos saldos
+            </span>
           )}
-          {dirty && <span>alterações não confirmadas</span>}
-        </div>
-        <div className="ml-auto flex gap-2">
           {dirty && (
-            <Button variant="outline" onClick={load}>
-              <RefreshCw className="w-4 h-4" /> Recalcular
+            <span className="text-foreground font-medium">· ajustes manuais pendentes</span>
+          )}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {dirty && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-9"
+              onClick={() => activeWeekId && void fetchPlan(activeWeekId)}
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Recalcular padrão
             </Button>
           )}
-          <Button disabled={busy || (toDecide.length === 0 && automatic.length === 0)} onClick={() => setConfirmOpen(true)}>
+          <Button
+            type="button"
+            size="sm"
+            className="h-9 px-4 shadow-xs"
+            disabled={busy || (toDecide.length === 0 && automatic.length === 0)}
+            onClick={() => setConfirmOpen(true)}
+          >
             {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
             Confirmar distribuição <ChevronRight className="w-4 h-4" />
           </Button>
@@ -463,21 +736,21 @@ export function DistribuicaoView() {
       </div>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Confirmar distribuição?</DialogTitle>
+            <DialogTitle>Confirmar distribuição de {data.week.label}?</DialogTitle>
             <DialogDescription>
               {data.jaDistribuido ? "Substitui os pedidos anteriores e gera" : "Gera"} os pedidos por
               fornecedor e as guias do CD. A semana passa para <b>enviada</b>.
             </DialogDescription>
           </DialogHeader>
-          <div className="text-sm space-y-1.5 max-h-52 overflow-y-auto thin-scroll">
+          <div className="text-sm space-y-1.5 max-h-60 overflow-y-auto thin-scroll rounded-xl border border-border/75 bg-muted/20 p-3">
             {[...toDecide, ...automatic].map((p) => {
               const fit = fits[p.productId];
               return (
-                <div key={p.productId} className="flex items-center gap-2">
-                  <span className="flex-1 truncate">{p.productName}</span>
-                  <span className="text-muted-foreground tabular-nums text-xs">
+                <div key={p.productId} className="flex items-center gap-2 text-xs py-1 border-b border-border/40 last:border-b-0">
+                  <span className="flex-1 truncate font-medium">{p.productName}</span>
+                  <span className="font-mono text-muted-foreground tabular-nums shrink-0">
                     {p.suppliers.map((s, i) => `${s.supplierName.split(" ")[0]}: ${fmtQty(fit?.used[i] ?? 0)}`).join(" · ")}
                   </span>
                 </div>
@@ -485,8 +758,8 @@ export function DistribuicaoView() {
             })}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>Voltar</Button>
-            <Button onClick={apply} disabled={busy}>
+            <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>Voltar</Button>
+            <Button type="button" onClick={apply} disabled={busy}>
               {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Confirmar e gerar"}
             </Button>
           </DialogFooter>
@@ -496,19 +769,10 @@ export function DistribuicaoView() {
   );
 }
 
-function Header({ title, sub }: { title: string; sub: string }) {
-  return (
-    <div>
-      <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
-      <p className="text-sm text-muted-foreground mt-0.5">{sub}</p>
-    </div>
-  );
-}
-
 function EmptyState({ icon: Icon, title, hint }: { icon: React.ElementType; title: string; hint: string }) {
   return (
     <div className="p-8 max-w-3xl mx-auto">
-      <div className="rounded-xl border border-dashed p-10 text-center space-y-2">
+      <div className="rounded-2xl border border-dashed border-border p-10 text-center space-y-2">
         <Icon className="w-8 h-8 mx-auto text-muted-foreground" />
         <div className="font-semibold text-sm">{title}</div>
         <p className="text-sm text-muted-foreground">{hint}</p>

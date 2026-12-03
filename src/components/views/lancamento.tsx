@@ -5,38 +5,40 @@ import { api, useApp, fmtQty, fmtMoney, parseQty } from "@/store/app-store";
 import { cn } from "@/lib/utils";
 import { isGestor } from "@/lib/roles";
 import { toast } from "sonner";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle, AlertDialogCancel, AlertDialogAction,
 } from "@/components/ui/alert-dialog";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
-import { ExtraOrderDialog, type ExtraOrderMode } from "@/components/extra-order-dialog";
+import { ExtraOrderDialog } from "@/components/extra-order-dialog";
+import { ExtraStockDialog } from "@/components/extra-stock-dialog";
 import { PageHeader } from "@/components/page-header";
-import { CatChip } from "@/lib/cat-tone";
+import { CatChip, catRowWash } from "@/lib/cat-tone";
 import { BlindCheckDialog } from "@/components/blind-check-dialog";
+import { AnimatedNumber } from "@/components/animated-number";
 import { PHASES, PHASE_ORDER, phaseOf, checkStateOf, CHECK_META } from "@/lib/phases";
+import { normalizeSearch } from "@/lib/dashboard-pulse";
 import {
-  LoaderCircle, Star, AlertTriangle, Search, Package, Lock, PencilLine,
-  Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw, X, Plus, FilePlus2,
+  computeFuelGauge,
+  filterLancamentoProducts,
+  summarizeGradeLive,
+} from "@/lib/lancamento-metrics";
+import {
+  Star, AlertTriangle, Search, Package, PackagePlus, Lock, PencilLine,
+  Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw,
+  X, Plus, FilePlus2, Filter, Keyboard, Eye,
 } from "lucide-react";
 
 interface ProductCol {
   id: string; name: string; unit: string; category: string; origin: string;
   isStockable: boolean; approvedBrand: string | null; licitName: string | null;
   suppliers: string[]; price: number; balance: number;
-  // v0.20 — composição do saldo por fornecedor (o número da coluna é a SOMA);
-  // price por fornecedor: mesmo produto pode ter 2 preços licitados diferentes
   saldos?: { supplier: string; balance: number; balanceMoney: number | null; price?: number }[];
 }
 
-// tooltip da coluna saldo: composição por fornecedor (v0.20) — a soma deixa
-// de ser um número opaco: "COOPERLAF: 6.250 · M.A.E: 6.250 — soma 2 forn.: 12.500"
-// (v0.20.1: preço de CADA fornecedor na linha — 2 fornecedores, 2 valores)
 const saldoTitle = (p: ProductCol): string => {
   const parts = p.saldos ?? [];
   if (p.isStockable) return `Estoque CD — disponível ${fmtQty(p.balance)} ${p.unit} (físico − comprometido; não conta saldo de fornecedor)`;
@@ -48,8 +50,6 @@ const saldoTitle = (p: ProductCol): string => {
     : `${linhas[0]} — saldo disponível do contrato`;
 };
 
-// v0.20 — rótulo de preço da linha: com 2 fornecedores e preços diferentes
-// mostra a FAIXA (mín–máx) em vez de um número só que fingiria ser "o" preço
 const priceLabel = (p: ProductCol): string => {
   const prices = (p.saldos ?? []).map((s) => s.price ?? 0).filter((v) => v > 0);
   if (prices.length === 0) return p.price > 0 ? `ref. ${fmtMoney(p.price)}` : "";
@@ -60,9 +60,7 @@ const priceLabel = (p: ProductCol): string => {
   }
   return `ref. ${fmtMoney(min)}–${fmtMoney(max).replace("R$", "").trim()}`;
 };
-// v0.54 — SchoolCol afinado ao que a grade lê de fato (id/name/phase): a
-// matriz não envia mais os campos de cadastro (totalStudents, mealsPerDay,
-// isProduction) nem o checkMeta morto.
+
 interface SchoolCol {
   id: string; name: string; phase: string;
 }
@@ -77,7 +75,6 @@ interface MatrixData {
 const MAX_SCHOOLS = 7;
 const selKey = (userId?: string) => `lrv-alimenta:schools:${userId ?? "anon"}`;
 
-// nome curto p/ colunas estreitas: "Fund. Regular EÇA DE QUEIRÓS" → "EÇA DE QUEIRÓS"
 const shortName = (n: string) =>
   n.replace(/^(fund\.?\s*regular|fund\.?\s*integral|pré[\s-]?escola|creche|cei|interior|apae)\s+/i, "").trim() || n;
 
@@ -85,16 +82,11 @@ interface SchoolCheckInfo {
   itens: number; conferidos: number; divergentes: number; state: ReturnType<typeof checkStateOf>;
 }
 
-// aviso de saldo da barra inferior — dois escopos (v0.5.1):
-// • grade: soma das escolas selecionadas (o número da coluna TOTAL) — vermelho, leva à linha
-// • fora:  semana inteira, excedente causado por escolas FORA da grade — âmbar, mostra quem
 interface BalanceOver { id: string; name: string; unit: string; total: number; balance: number }
 interface BalanceOverFora extends BalanceOver {
   schools: { id: string; name: string; phase: string; qty: number; inGrade: boolean }[];
 }
 
-// células do banco → estado de digitação (chave "schoolId:productId") — pura,
-// no escopo do módulo: identidade estável p/ callbacks/effects que a usam
 const buildQty = (d: MatrixData, schoolIds: string[]): Record<string, number> => {
   const next: Record<string, number> = {};
   for (const sid of schoolIds) {
@@ -107,55 +99,41 @@ const buildQty = (d: MatrixData, schoolIds: string[]): Record<string, number> =>
 export function LancamentoView() {
   const me = useApp((s) => s.me);
   const activeWeekId = useApp((s) => s.activeWeekId);
+  const activeSchoolId = useApp((s) => s.activeSchoolId);
+  const setSchool = useApp((s) => s.setSchool);
   const setView = useApp((s) => s.setView);
   const bumpWeeks = useApp((s) => s.bumpWeeks);
 
+  const [modeTab, setModeTab] = useState<"grade" | "conferencia">("grade");
   const [data, setData] = useState<MatrixData | null>(null);
   const [mySchoolIds, setMySchoolIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
+  const [catFilter, setCatFilter] = useState("TODAS");
+  const [onlyFilled, setOnlyFilled] = useState(false);
   const [schoolSearch, setSchoolSearch] = useState("");
   const [selectorOpen, setSelectorOpen] = useState(false);
-  const [sel, setSel] = useState<string[]>([]); // escolas selecionadas (grade de lançamento)
-  const [qty, setQty] = useState<Record<string, number>>({}); // "schoolId:productId" → valor
-  // v0.45 — digitação bruta por célula: enquanto o campo está focado, o valor
-  // é STRING (draft); parseQty só no blur. Number(x)||0 comia o separador no
-  // meio ("0,5" → "5") e blur com campo vazio podia gravar 0 sem querer.
+  const [sel, setSel] = useState<string[]>([]);
+  const [qty, setQty] = useState<Record<string, number>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  // valor "vivo" da célula: enquanto há rascunho, ELE vence — o TOTAL da linha
-  // e o realce acima-do-saldo reagem à digitação como reagiam antes do draft
-  const liveOf = (schoolId: string, productId: string): number => {
+
+  const liveOf = useCallback((schoolId: string, productId: string): number => {
     const raw = drafts[`${schoolId}:${productId}`];
     return raw !== undefined ? parseQty(raw) : qty[`${schoolId}:${productId}`] ?? 0;
-  };
+  }, [drafts, qty]);
+
   const [savedFlash, setSavedFlash] = useState<Record<string, boolean>>({});
-  // v0.49 — auto-save falhado não é mais silencioso: guarda cada célula que
-  // não gravou (chave "schoolId:productId" → valor digitado) num badge
-  // persistente com retry — o rascunho local continuava na tela parecendo
-  // salvo, e só um toast fugaz avisava da perda.
   const [failedSaves, setFailedSaves] = useState<Record<string, { value: number }>>({});
   const [closeOpen, setCloseOpen] = useState(false);
-  // v0.42 — pedido extra direto do Lançamento (fornecedor = perecível com
-  // destino CD/unidades · estocável = reposição do CD): o MESMO diálogo do
-  // Impressos, componente compartilhado — o pedido sai no Impressos
-  const [extraMode, setExtraMode] = useState<ExtraOrderMode | null>(null);
+  const [extraSupplierOpen, setExtraSupplierOpen] = useState(false);
+  const [extraStockOpen, setExtraStockOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  // aviso de saldo (barra inferior): qual detalhe está aberto — "grade" | "fora" | null
   const [warnOpen, setWarnOpen] = useState<null | "grade" | "fora">(null);
 
-  // v0.4 — crosshair, relançamento (2ª digitação) e prompt pós-lançamento
   const [focusCell, setFocusCell] = useState<{ pid: string; sid: string } | null>(null);
   const [blindSchool, setBlindSchool] = useState<SchoolCol | null>(null);
   const [blindOpen, setBlindOpen] = useState(false);
   const [promptSchool, setPromptSchool] = useState<SchoolCol | null>(null);
-  // v0.43 — o convite é POR SEMANA: trocou de semana no topo, a memória zera
-  // (antes o Set vivia para sempre — escola convidada numa semana nunca era
-  // convidada de novo nas seguintes, sem conferência nenhuma)
-  // v0.52 — e agora sobrevive a SAIR da tela: o Set vivia só no mount do
-  // componente, então sair de Lançamento e voltar zerava a memória e o
-  // popup voltava a listar TODAS as pendentes — inclusive escolas que o
-  // usuário já tinha dispensado e nunca tocou. A memória agora é
-  // sessionStorage (por semana): dura a sessão da aba, morre ao fechar —
-  // no dia seguinte o lembrete volta, que é o combinado.
+
   const promptedRef = useRef<Set<string>>(new Set());
   const promptedKey = (w: string) => `lrv-prompted:${w}`;
   const promptedLoad = (w: string): Set<string> => {
@@ -165,47 +143,30 @@ export function LancamentoView() {
     } catch { return new Set(); }
   };
   const promptedSave = (w: string) => {
-    try { sessionStorage.setItem(promptedKey(w), JSON.stringify([...promptedRef.current])); } catch { /* modo privado cheio — segue só em memória */ }
+    try { sessionStorage.setItem(promptedKey(w), JSON.stringify([...promptedRef.current])); } catch { /* ignore */ }
   };
   useEffect(() => {
     promptedRef.current = activeWeekId ? promptedLoad(activeWeekId) : new Set<string>();
   }, [activeWeekId]);
+
   const promptTimer = useRef<number | null>(null);
   const blindOpenRef = useRef(false);
   const dataRef = useRef<MatrixData | null>(null);
   const selRef = useRef<string[]>([]);
   const initedWeekRef = useRef<string | null>(null);
-  // v0.45 — seq-guard da carga da matriz (mesmo padrão do Impressos v0.43):
-  // trocar de semana com a resposta antiga em voo não sobrepõe mais a matriz
-  // da semana errada (dava para digitar sobre números da semana A com a B aberta)
   const loadSeqRef = useRef(0);
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
-
-  // v0.40 — fluxo contínuo de digitação: o convite de relançamento e o diálogo
-  // cego roubavam o foco da grade; ao fechar ("Mais tarde", Esc, concluir), o
-  // cursor caía no body e o usuário tinha que clicar na célula de novo para
-  // continuar. Guardamos a última célula digitada e devolvemos o foco a ela —
-  // setas/Enter voltam a navegar na hora.
   const lastCellRef = useRef<string | null>(null);
+
   const refocusGrid = useCallback(() => {
     const k = lastCellRef.current;
     if (k) window.setTimeout(() => { inputRefs.current.get(k)?.focus(); }, 80);
   }, []);
 
-  // espelhos "valor mais recente" para uso em timers/efeitos assíncronos
   useEffect(() => { selRef.current = sel; }, [sel]);
   useEffect(() => { blindOpenRef.current = blindOpen; }, [blindOpen]);
   useEffect(() => { dataRef.current = data; }, [data]);
 
-  // v0.6.3 — MULTIUSUÁRIO: o que uma pessoa lança aparece para a outra sem
-  // sair e entrar da página. Refresh silencioso da matriz a cada 15s (+ na
-  // hora em que a janela/aba volta ao foco), com guardas para NUNCA
-  // atrapalhar quem está lançando:
-  // • não roda com a aba oculta, campo de quantidade focado ou diálogo aberto
-  // • rascunhos locais (qty ≠ célula salva) vencem o servidor no merge —
-  //   nada digitado é sobrescrito
-  // • não toca seleção de escolas, busca, scroll nem foco — só os dados
-  //   (balões, badges de conferência, TOTAL/saldo e aba Conferência)
   const promptSchoolRef = useRef(false);
   const closeOpenRef = useRef(false);
   const activeWeekIdRef = useRef(activeWeekId);
@@ -215,12 +176,6 @@ export function LancamentoView() {
   useEffect(() => { closeOpenRef.current = closeOpen; }, [closeOpen]);
   useEffect(() => { activeWeekIdRef.current = activeWeekId; }, [activeWeekId]);
 
-  // v0.53 — M7: a célula em DIGITAÇÃO era perdida ao trocar de view — o
-  // auto-save acontece no onBlur, e remover um input focado (desmonte da
-  // view) não dispara o blur do React de forma confiável. No unmount, todo
-  // draft restante com valor > 0 e DIFERENTE do já salvo é reenviado com
-  // keepalive (o fetch sobrevive à navegação interna; sem await — a view
-  // já foi). O merge de 15s/abertura traz o resultado quando voltar.
   const draftsRef = useRef<Record<string, string>>({});
   useEffect(() => { draftsRef.current = drafts; }, [drafts]);
   const cellsRef = useRef<Record<string, Record<string, number>>>({});
@@ -238,7 +193,7 @@ export function LancamentoView() {
         keepalive: true,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ weekId, schoolId, productId, quantity: v }),
-      }).catch(() => { /* best-effort: o badge de failedSaves cobre erros visíveis */ });
+      }).catch(() => { /* best-effort */ });
     }
   }, []);
 
@@ -246,7 +201,6 @@ export function LancamentoView() {
     const weekId = activeWeekIdRef.current;
     if (!weekId || !dataRef.current) return;
     if (fetchingRef.current || savingRef.current > 0) return;
-    // não atrapalhar: aba oculta, alguém digitando quantidade ou diálogo aberto
     if (document.visibilityState !== "visible") return;
     const ae = document.activeElement as HTMLElement | null;
     if (ae?.classList.contains("qty-input")) return;
@@ -254,12 +208,10 @@ export function LancamentoView() {
     fetchingRef.current = true;
     try {
       const r = await api<MatrixData>(`/api/entries?weekId=${weekId}&matrix=1`);
-      // trocou de semana, começou a digitar/salvar durante o fetch → descarta
       if (activeWeekIdRef.current !== weekId || savingRef.current > 0) return;
       const old = dataRef.current;
       if (!old) return;
       setData(r);
-      // grade: células já salvas acompanham o servidor; rascunho não-salvo vence
       setQty((q) => {
         const dirty = new Set<string>();
         for (const [k, v] of Object.entries(q)) {
@@ -270,11 +222,10 @@ export function LancamentoView() {
         for (const k of dirty) next[k] = q[k];
         return next;
       });
-    } catch { /* silencioso: rede oscilou, o próximo tick tenta de novo */ }
+    } catch { /* silencioso */ }
     finally { fetchingRef.current = false; }
   }, []);
 
-  // tick a cada 15s + imediato ao trazer a janela/aba de volta
   useEffect(() => {
     if (!activeWeekId) return;
     const t = window.setInterval(() => { void silentRefresh(); }, 15000);
@@ -288,7 +239,6 @@ export function LancamentoView() {
     };
   }, [activeWeekId, silentRefresh]);
 
-  // dados + atribuição + preferência salva de escolas
   useEffect(() => {
     const seq = ++loadSeqRef.current;
     (async () => {
@@ -296,11 +246,8 @@ export function LancamentoView() {
       try {
         const r = await api<MatrixData>(`/api/entries?weekId=${activeWeekId}&matrix=1`);
         const a = await api<{ assignments: { userId: string; schoolId: string }[] }>("/api/assignments");
-        // v0.45 — resposta velha não sobrepõe a semana nova (seq-guard)
         if (seq !== loadSeqRef.current) return;
         setMySchoolIds(new Set(a.assignments.filter((x) => x.userId === me?.id).map((x) => x.schoolId)));
-        // recarregou (fechamento/conferência): MANTÉM a seleção atual da grade;
-        // primeira carga da semana: usa a preferência salva do usuário
         let selIds: string[];
         if (initedWeekRef.current === activeWeekId && selRef.current.length > 0) {
           selIds = selRef.current.filter((id) => r.schools.some((s) => s.id === id));
@@ -312,18 +259,42 @@ export function LancamentoView() {
           } catch { saved = []; }
           const valid = saved.filter((id) => r.schools.some((s) => s.id === id)).slice(0, MAX_SCHOOLS);
           selIds = valid.length ? valid : r.schools.length ? [r.schools[0].id] : [];
+          const requestedSchool = useApp.getState().activeSchoolId;
+          if (requestedSchool && r.schools.some((s) => s.id === requestedSchool)) {
+            selIds = [requestedSchool, ...selIds.filter((id) => id !== requestedSchool)].slice(0, MAX_SCHOOLS);
+            setSchool(null);
+            try { localStorage.setItem(selKey(me?.id), JSON.stringify(selIds)); } catch { /* ignore */ }
+          }
           setSel(selIds);
-          // já tem escolas na grade → seletor começa recolhido (menos scroll);
-          // sem seleção → abre para a primeira escolha
           setSelectorOpen(selIds.length === 0);
         }
-        setDrafts({}); // rascunhos eram da semana anterior — nenhum sobrevive
-        setFailedSaves({}); // v0.49 — idem: falhas de auto-save não atravessam semana
+        setDrafts({});
+        setFailedSaves({});
         setData(r);
         setQty(buildQty(r, selIds));
       } catch (e) { toast.error((e as Error).message); }
     })();
-  }, [activeWeekId, me?.id, reloadKey]);
+  }, [activeWeekId, me?.id, reloadKey, setSchool]);
+
+  // Se o usuário já estiver no Lançamento e escolher uma escola via Ctrl+K
+  useEffect(() => {
+    if (!activeSchoolId || !data) return;
+    const raf = requestAnimationFrame(() => {
+      if (!data.schools.some((s) => s.id === activeSchoolId)) {
+        setSchool(null);
+        return;
+      }
+      const next = [activeSchoolId, ...selRef.current.filter((id) => id !== activeSchoolId)].slice(0, MAX_SCHOOLS);
+      setSel(next);
+      selRef.current = next;
+      setQty(buildQty(data, next));
+      setSelectorOpen(false);
+      setModeTab("grade");
+      try { localStorage.setItem(selKey(me?.id), JSON.stringify(next)); } catch { /* ignore */ }
+      setSchool(null);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeSchoolId, data, me?.id, setSchool]);
 
   const persistSel = (ids: string[]) => {
     setSel(ids);
@@ -334,7 +305,6 @@ export function LancamentoView() {
   const toggleSchool = (id: string) => {
     if (sel.includes(id)) {
       persistSel(sel.filter((s) => s !== id));
-      // removeu a última escola da grade → abre o seletor para escolher outra
       if (sel.length === 1) setSelectorOpen(true);
     } else {
       if (sel.length >= MAX_SCHOOLS) {
@@ -342,7 +312,6 @@ export function LancamentoView() {
         return;
       }
       persistSel([...sel, id]);
-      // células já lançadas dessa escola entram na grade
       if (data) {
         const cells = data.cells[id] ?? {};
         setQty((q) => {
@@ -354,7 +323,6 @@ export function LancamentoView() {
     }
   };
 
-  // escolas ordenadas: minhas primeiro, depois alfabético
   const schoolsOrdered = useMemo(() => {
     if (!data) return [];
     return [...data.schools].sort((a, b) => {
@@ -364,12 +332,11 @@ export function LancamentoView() {
     });
   }, [data, mySchoolIds]);
 
-  // seletor agrupado por fase (v0.4)
   const selectorGroups = useMemo(() => {
-    const term = schoolSearch.trim().toLowerCase();
+    const term = normalizeSearch(schoolSearch.trim());
     const g = new Map<string, SchoolCol[]>();
     for (const s of schoolsOrdered) {
-      if (term && !s.name.toLowerCase().includes(term)) continue;
+      if (term && !normalizeSearch(s.name).includes(term)) continue;
       const key = PHASES[s.phase] ? s.phase : "REGULAR";
       const arr = g.get(key) ?? [];
       arr.push(s);
@@ -387,10 +354,9 @@ export function LancamentoView() {
 
   const selSchools = useMemo(
     () => sel.map((id) => data?.schools.find((s) => s.id === id)).filter(Boolean) as SchoolCol[],
-    [sel, data]
+    [sel, data],
   );
 
-  // estado da conferência cega de uma escola (1ª × 2ª digitação)
   const checkInfo = useCallback((schoolId: string): SchoolCheckInfo => {
     if (!data) return { itens: 0, conferidos: 0, divergentes: 0, state: "vazia" };
     const cells = data.cells[schoolId] ?? {};
@@ -404,19 +370,37 @@ export function LancamentoView() {
       if (Math.abs(q2 - q1) < 0.001) conferidos++;
       else divergentes++;
     }
-    // itens "só na 2ª" (1ª = 0) também são divergência
     for (const [pid, q2] of Object.entries(cells2)) {
       if (q2 > 0 && !(cells[pid] > 0)) divergentes++;
     }
     return { itens, conferidos, divergentes, state: checkStateOf(itens, conferidos, divergentes) };
   }, [data]);
 
-  // produtos visíveis (busca) agrupados por categoria
+  const categories = useMemo(() => {
+    if (!data) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const p of data.products) {
+      if (!seen.has(p.category)) {
+        seen.add(p.category);
+        out.push(p.category);
+      }
+    }
+    return out;
+  }, [data]);
+
+  const selIds = useMemo(() => selSchools.map((s) => s.id), [selSchools]);
+
   const visibleProducts = useMemo(() => {
     if (!data) return [];
-    const term = search.trim().toLowerCase();
-    return data.products.filter((p) => !term || p.name.toLowerCase().includes(term) || (p.licitName ?? "").toLowerCase().includes(term));
-  }, [data, search]);
+    return filterLancamentoProducts(data.products, {
+      search,
+      category: catFilter,
+      onlyFilled,
+      schoolIds: selIds,
+      getLiveQty: liveOf,
+    });
+  }, [data, search, catFilter, onlyFilled, selIds, liveOf]);
 
   const groups = useMemo(() => {
     const g = new Map<string, ProductCol[]>();
@@ -428,27 +412,41 @@ export function LancamentoView() {
     return [...g.entries()];
   }, [visibleProducts]);
 
-  const cellOf = (schoolId: string, productId: string) => data?.cells[schoolId]?.[productId] ?? 0;
+  const gradeSummary = useMemo(() => {
+    if (!data) return { filledCells: 0, activeProducts: 0, estimatedValue: 0, overBalanceCount: 0 };
+    return summarizeGradeLive(data.products, selIds, liveOf);
+  }, [data, selIds, liveOf]);
 
-  // salvar um item (auto-save ao sair do campo)
+  // Contador global de escolas lançadas e pendentes de conferência (para a badge da aba Conferência)
+  const weekConferenceCounts = useMemo(() => {
+    if (!data) return { launched: 0, pendingCheck: 0 };
+    let launched = 0;
+    let pendingCheck = 0;
+    for (const s of data.schools) {
+      const info = checkInfo(s.id);
+      if (info.itens > 0) {
+        launched++;
+        if (info.state !== "conferida") pendingCheck++;
+      }
+    }
+    return { launched, pendingCheck };
+  }, [data, checkInfo]);
+
   const saveItem = useCallback(async (schoolId: string, productId: string, value: number) => {
     if (!activeWeekId) return;
     const key = `${schoolId}:${productId}`;
-    const prev = cellOf(schoolId, productId);
-    if (value === prev) { setFailedSaves((f) => { if (!(key in f)) return f; const rest = { ...f }; delete rest[key]; return rest; }); return; }
+    const prev = dataRef.current?.cells[schoolId]?.[productId] ?? 0;
+    if (value === prev) {
+      setFailedSaves((f) => { if (!(key in f)) return f; const rest = { ...f }; delete rest[key]; return rest; });
+      return;
+    }
     savingRef.current++;
     try {
       await api("/api/entries", {
         method: "POST",
         body: JSON.stringify({ weekId: activeWeekId, schoolId, productId, quantity: value }),
       });
-      // v0.45 — o POST grava na semana capturada aqui: se o usuário trocou de
-      // semana enquanto ele voava, o merge NÃO pode tocar a matriz da semana
-      // nova (criava célula fantasma e mudava o estado de conferência dela)
       if (activeWeekIdRef.current === activeWeekId) {
-        // v0.45 — o qty também acompanha: com o draft vivendo como string até o
-        // blur, sem este update a célula mostraria o valor VELHO até o refresh
-        // de 15s (o setQty per-keystroke que existia antes morou no onChange)
         setQty((q) => ({ ...q, [`${schoolId}:${productId}`]: value }));
         setData((d) => {
           if (!d) return d;
@@ -456,28 +454,24 @@ export function LancamentoView() {
           const row = { ...(cells[schoolId] ?? {}) };
           if (value > 0) row[productId] = value; else delete row[productId];
           cells[schoolId] = row;
-        // editar a 1ª digitação invalida a conferência daquele item
-        const cells2 = { ...d.cells2 };
-        const row2 = { ...(cells2[schoolId] ?? {}) };
-        delete row2[productId];
-        cells2[schoolId] = row2;
-        return { ...d, cells, cells2 };
+          const cells2 = { ...d.cells2 };
+          const row2 = { ...(cells2[schoolId] ?? {}) };
+          delete row2[productId];
+          cells2[schoolId] = row2;
+          return { ...d, cells, cells2 };
         });
         setSavedFlash((f) => ({ ...f, [key]: true }));
         setFailedSaves((f) => { if (!(key in f)) return f; const rest = { ...f }; delete rest[key]; return rest; });
-        setTimeout(() => setSavedFlash((f) => ({ ...f, [key]: false })), 900);
+        setTimeout(() => setSavedFlash((f) => ({ ...f, [key]: false })), 950);
       }
     } catch (e) {
-      // v0.49 — além do toast, a falha fica VISÍVEL no badge até resolver
       setFailedSaves((f) => ({ ...f, [key]: { value } }));
       toast.error((e as Error).message);
     } finally {
       savingRef.current--;
     }
-  }, [activeWeekId, data]);
+  }, [activeWeekId]);
 
-  // v0.49 — reenvia todas as células que falharam (botão do badge). O valor
-  // reenviado é o que o usuário DIGITOU (não o do servidor).
   const retryFailedSaves = async () => {
     const pending = Object.entries(failedSaves);
     for (const [key, { value }] of pending) {
@@ -486,7 +480,6 @@ export function LancamentoView() {
     }
   };
 
-  // navegação tipo planilha: Enter/setas ↓↑ = produto | ←→ = escola
   const handleKey = (pIdx: number, sIdx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
     const prods = visibleProducts;
     let target: string | null = null;
@@ -510,12 +503,6 @@ export function LancamentoView() {
 
   const isAberta = data?.week.status === "ABERTA";
 
-  // prompt pós-lançamento: ao focar célula de OUTRA escola, a anterior "terminou"
-  // v0.52 — o convite passa a mirar SÓ a escola que o usuário acabou de
-  // editar (a que estava em foco antes de trocar): a versão anterior varria
-  // TODAS as colunas da grade e convidava a 1ª pendente que encontrasse —
-  // escola que ninguém tocou nesse turno recebia popup "relançar?" do nada.
-  // O estado pendente de todas continua VISÍVEL na coluna (badge), como sempre.
   const onCellFocus = (pid: string, sid: string) => {
     setFocusCell({ pid, sid });
     const prevKey = lastCellRef.current;
@@ -533,9 +520,6 @@ export function LancamentoView() {
     }
   };
 
-  // ...e ao sair da grade (blur), a última escola editada também pode ser relançada
-  // v0.45 — recebe o valor que ACABOU de ser salvo: com o rascunho virando
-  // string até o blur, o qty ainda não o tem quando o POST está em voo
   const onCellBlur = (schoolId: string, justSaved = 0) => {
     if (!data || !isAberta || blindOpenRef.current) return;
     const st = checkInfo(schoolId);
@@ -545,10 +529,8 @@ export function LancamentoView() {
     if (st.itens === 0 && !temDigitadoLocal) return;
     if (promptTimer.current) window.clearTimeout(promptTimer.current);
     promptTimer.current = window.setTimeout(() => {
-      // ainda digitando nesta escola (ou diálogo aberto)? não interromper
       const activeKey = [...inputRefs.current.entries()].find(([, el]) => el === document.activeElement)?.[0];
       if ((activeKey && activeKey.startsWith(`${schoolId}:`)) || blindOpenRef.current) return;
-      // relê os dados já salvos (o auto-save do blur pode ter acabado de gravar)
       const d = dataRef.current;
       if (!d) return;
       const itens = Object.values(d.cells[schoolId] ?? {}).filter((v) => v > 0).length;
@@ -571,23 +553,16 @@ export function LancamentoView() {
     setBlindOpen(true);
   };
 
-  // levar a linha do produto para o centro do sheet
   const scrollRow = (pid: string) =>
     document.getElementById(`row-${pid}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 
-  // aviso de saldo da barra inferior, em DOIS escopos (v0.5.1) — antes somava a
-  // semana inteira e o aviso acendia (e direcionava p/ uma linha não-vermelha)
-  // mesmo quando o excedente vinha de escola fora da grade:
-  // • grade — só as escolas selecionadas, ao vivo (qty), = coluna TOTAL: clicável
-  // • fora  — semana inteira (todas as escolas) MENOS o que já está na grade:
-  //   mostra as escolas que contribuíram; chip traz a escola para a grade
   const balanceWarn = useMemo(() => {
     if (!data) return { grade: [] as BalanceOver[], fora: [] as BalanceOverFora[] };
     const inGrade = new Set(selSchools.map((s) => s.id));
     const grade = data.products
       .map((p) => ({
         id: p.id, name: p.name, unit: p.unit,
-        total: selSchools.reduce((s, sc) => s + (qty[`${sc.id}:${p.id}`] ?? 0), 0),
+        total: selSchools.reduce((s, sc) => s + liveOf(sc.id, p.id), 0),
         balance: p.balance,
       }))
       .filter((p) => p.total > p.balance)
@@ -599,8 +574,7 @@ export function LancamentoView() {
         let total = 0;
         const schools: BalanceOverFora["schools"] = [];
         for (const sc of data.schools) {
-          // escolas na grade: valor ao vivo (qty); fora da grade: o que está salvo
-          const v = inGrade.has(sc.id) ? (qty[`${sc.id}:${p.id}`] ?? 0) : (data.cells[sc.id]?.[p.id] ?? 0);
+          const v = inGrade.has(sc.id) ? liveOf(sc.id, p.id) : (data.cells[sc.id]?.[p.id] ?? 0);
           if (v > 0) {
             total += v;
             schools.push({ id: sc.id, name: sc.name, phase: sc.phase, qty: v, inGrade: inGrade.has(sc.id) });
@@ -612,548 +586,773 @@ export function LancamentoView() {
       .filter((p) => p.total > p.balance)
       .sort((a, b) => (b.total - b.balance) - (a.total - a.balance));
     return { grade, fora };
-  }, [data, qty, selSchools]);
+  }, [data, selSchools, liveOf]);
+
+  // Largura da coluna Produto ajustada ao maior nome visível na lista (sem espaço ocioso)
+  const prodColW = useMemo(() => {
+    const longest = visibleProducts.reduce((max, p) => Math.max(max, p.name.length), 14);
+    return Math.min(285, Math.max(168, Math.round(longest * 7.6 + 40)));
+  }, [visibleProducts]);
 
   if (!activeWeekId) {
     return <Empty hint="Escolha uma semana no topo para lançar pedidos." />;
   }
   if (!data) {
-    // v0.30 — skeleton em forma de página no lugar do spinner
     return (
-      <div className="p-4 sm:p-6 space-y-4">
-        <div className="h-8 w-56 rounded-md bg-accent animate-pulse" />
-        <div className="grid gap-3 sm:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => <div key={i} className="h-20 rounded-xl bg-accent animate-pulse" />)}
-        </div>
-        <div className="h-80 rounded-xl bg-accent animate-pulse" />
+      <div className="p-4 sm:p-6 max-w-[1600px] mx-auto space-y-4">
+        <div className="h-8 w-56 rounded-lg bg-accent animate-pulse" />
+        <div className="h-12 rounded-xl bg-accent animate-pulse" />
+        <div className="h-[520px] rounded-2xl bg-accent animate-pulse" />
       </div>
     );
   }
 
-  // v0.56 — Adm E Nutrição fecham a semana, vão à distribuição e lançam extras
-  // (a nutricionista passou a ter o dia a dia completo do Adm; só usuários
-  // continuam restritos a ele — o nome da variável ficou pelo histórico)
   const isAdmin = isGestor(me);
 
   return (
-    <div className="h-full flex flex-col p-4 sm:p-6 max-w-[1600px] mx-auto gap-3 sm:gap-4">
+    <div className="h-full flex flex-col p-4 sm:p-5 max-w-[1600px] mx-auto gap-3">
+      {/* Cabeçalho + Ações da semana */}
       <div className="flex flex-wrap items-end gap-3 shrink-0">
-        <PageHeader icon={PencilLine} title="Lançamento" desc={
-          <>
-            {data.week.label} · {isAberta ? "aberta" : data.week.status === "FECHADA" ? "fechada" : "enviada"}
-            {!isAberta && " — grade em modo leitura"}
-            {!isAberta && (isAdmin
-              ? " · para corrigir, reabra em Cadastros › Calendário"
-              : " · peça ao Adm ou à Nutrição para reabrir")}
-          </>
-        } className="flex-1 min-w-[220px]" />
-        {isAberta && isAdmin && (
-          <Button onClick={() => setCloseOpen(true)}>
-            <Lock className="w-4 h-4" /> Fechar semana
-          </Button>
-        )}
-        {!isAberta && isAdmin && data.week.status === "FECHADA" && (
-          <Button onClick={() => setView("distribuicao")}>
-            <Split className="w-4 h-4" /> Ir para a distribuição
-          </Button>
-        )}
-        {/* v0.52 — pedido extra só com a semana FECHADA (ou já ENVIADA):
-            com a semana aberta o pedido entra pela PRÓPRIA grade — o extra
-            existe para o que a grade não alcança depois do fechamento.
-            A API re-confere o status (esconder botão não é controle). */}
-        {!isAberta && isAdmin && (
-          <>
-            <Button variant="outline" onClick={() => setExtraMode("fornecedor")}>
-              <FilePlus2 className="w-4 h-4" /> Extra fornecedor
+        <PageHeader
+          icon={PencilLine}
+          title="Lançamento"
+          desc={!isAberta ? "Somente leitura" : undefined}
+          className="flex-1 min-w-[220px]"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {isAberta && isAdmin && (
+            <Button size="sm" className="h-9 shadow-xs" onClick={() => setCloseOpen(true)}>
+              <Lock className="w-4 h-4" /> Fechar semana
             </Button>
-            <Button variant="outline" onClick={() => setExtraMode("estocavel")}>
-              <Package className="w-4 h-4" /> Extra estocável
+          )}
+          {!isAberta && isAdmin && data.week.status === "FECHADA" && (
+            <Button size="sm" className="h-9 shadow-xs" onClick={() => setView("distribuicao")}>
+              <Split className="w-4 h-4" /> Ir para a distribuição
             </Button>
-          </>
-        )}
+          )}
+          {!isAberta && isAdmin && (
+            <Button size="sm" variant="outline" className="h-9" onClick={() => setExtraSupplierOpen(true)}>
+              <FilePlus2 className="w-3.5 h-3.5" /> Extra fornecedor
+            </Button>
+          )}
+          {data.week.status === "ENVIADA" && isAdmin && (
+            <Button size="sm" variant="outline" className="h-9" onClick={() => setExtraStockOpen(true)}>
+              <PackagePlus className="w-3.5 h-3.5" /> Extra estoque
+            </Button>
+          )}
+        </div>
       </div>
 
-      <Tabs defaultValue="grade" className="flex-1 min-h-0 flex flex-col">
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <TabsList>
-            <TabsTrigger value="grade">Lançamento</TabsTrigger>
-            <TabsTrigger value="conferencia">Conferência (todas as escolas)</TabsTrigger>
-          </TabsList>
-          <div className="relative ml-auto">
-            <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar produto…" className="pl-8 h-9 w-44 sm:w-56"
-            />
-          </div>
-        </div>
+      {/* Barra de controle: Abas com mola + Filtros rápidos + Busca */}
+      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <LayoutGroup id="lancamento-mode-tabs">
+          <div className="inline-flex items-center gap-1 rounded-xl bg-muted/85 p-1 border border-border/75">
+            <button
+              type="button"
+              onClick={() => setModeTab("grade")}
+              className={cn(
+                "relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap",
+                modeTab === "grade" ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {modeTab === "grade" && (
+                <motion.span
+                  layoutId="lancamento-mode-tab"
+                  transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 rounded-lg bg-card shadow-xs border border-border/70"
+                />
+              )}
+              <PencilLine className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">Grade de digitação</span>
+            </button>
 
-        {/* ── GRADE MULTI-ESCOLA ─────────────────────────────────────── */}
-        <TabsContent value="grade" className="flex-1 min-h-0 flex flex-col gap-3 mt-3">
-          {/* seletor de escolas — UMA linha quando recolhido (chips da grade inline);
-              expandido vira uma lista com scroll próprio (tipo dropdown) */}
-          <Card className="shrink-0">
-            <CardContent className="px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <School className="w-4 h-4 text-muted-foreground shrink-0" />
-                <span className="text-sm font-semibold whitespace-nowrap">Escolas na grade</span>
-                <Badge variant="secondary" className={cn(sel.length > 0 && "bg-primary/15 text-primary")}>
+            <button
+              type="button"
+              onClick={() => setModeTab("conferencia")}
+              className={cn(
+                "relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap",
+                modeTab === "conferencia" ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {modeTab === "conferencia" && (
+                <motion.span
+                  layoutId="lancamento-mode-tab"
+                  transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 rounded-lg bg-card shadow-xs border border-border/70"
+                />
+              )}
+              <ShieldCheck className="relative z-10 w-3.5 h-3.5" />
+              <span className="relative z-10">Conferência</span>
+              {weekConferenceCounts.pendingCheck > 0 && (
+                <span className="relative z-10 font-mono text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-400 tabular-nums">
+                  {weekConferenceCounts.pendingCheck} pend.
+                </span>
+              )}
+            </button>
+          </div>
+        </LayoutGroup>
+
+        {/* Filtros rápidos da grade */}
+        {modeTab === "grade" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filtrar por categoria"
+              value={catFilter}
+              onChange={(e) => setCatFilter(e.target.value)}
+              className="h-9 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+            >
+              <option value="TODAS">Todas as categorias ({data.products.length})</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setOnlyFilled((v) => !v)}
+              className={cn(
+                "h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap",
+                onlyFilled
+                  ? "border-primary bg-primary/10 text-primary font-semibold"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground hover:bg-accent/50",
+              )}
+            >
+              <Filter className="w-3.5 h-3.5" />
+              Só preenchidos
+              {gradeSummary.activeProducts > 0 && (
+                <span className="font-mono text-[11px] tabular-nums opacity-80">
+                  ({gradeSummary.activeProducts})
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Busca de produto */}
+        <div className="relative ml-auto">
+          <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar produto…"
+            className="pl-8 pr-8 h-9 w-48 sm:w-60 bg-card"
+          />
+          {search && (
+            <button
+              type="button"
+              aria-label="Limpar busca de produto"
+              onClick={() => setSearch("")}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ── CONTEÚDO: GRADE MULTI-ESCOLA ─────────────────────────────────────── */}
+      {modeTab === "grade" ? (
+        <div className="flex-1 min-h-0 flex flex-col gap-3">
+          {/* Dock seletor de escolas — enxuto em 1 linha quando fechado */}
+          <div className="surface-panel rounded-xl px-3 py-1.5 shrink-0">
+            <div className={cn(
+              "flex items-center gap-2 min-w-0",
+              selectorOpen ? "flex-wrap py-0.5" : "flex-nowrap",
+            )}>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <School className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span className="text-xs font-semibold tracking-tight whitespace-nowrap">Escolas</span>
+                <span className={cn(
+                  "font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums",
+                  sel.length > 0 ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground",
+                )}>
                   {sel.length}/{MAX_SCHOOLS}
-                </Badge>
-                {/* recolhido: escolas atuais da grade na MESMA linha (clique remove) */}
-                {!selectorOpen && selSchools.map((s) => {
-                  const ph = phaseOf(s.phase);
-                  return (
-                    <button
-                      key={s.id}
-                      onClick={() => toggleSchool(s.id)}
-                      title={`${s.name} — remover da grade`}
-                      className={cn(
-                        "h-6 pl-2 pr-1 rounded-full border flex items-center gap-1 text-[11px] font-medium transition-colors hover:brightness-95 dark:hover:brightness-125",
-                        ph.chip
-                      )}
-                    >
-                      {shortName(s.name)}
-                      <X className="w-3 h-3 opacity-60" />
-                    </button>
-                  );
-                })}
-                <div className="relative ml-auto">
-                  <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={schoolSearch} onChange={(e) => setSchoolSearch(e.target.value)}
-                    placeholder="Buscar escola…" className="pl-8 h-8 w-36 sm:w-52"
-                  />
-                </div>
-                <Button size="sm" variant="outline" className="h-8" onClick={selectMine}>
-                  <Star className="w-3.5 h-3.5" /> Minhas escolas
-                </Button>
-                <Button
-                  size="sm" variant="ghost" className="h-8"
-                  onClick={() => setSelectorOpen((o) => !o)}
-                >
-                  {selectorOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                  {selectorOpen ? "Recolher" : "Expandir"}
-                </Button>
+                </span>
               </div>
 
-              {selectorOpen && (
-                <div className="mt-2 space-y-2 max-h-56 overflow-y-auto thin-scroll pr-0.5">
-                  {selectorGroups.map(([phKey, list]) => {
-                    const ph = PHASES[phKey];
+              {!selectorOpen && (
+                <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+                  {selSchools.map((s) => {
+                    const ph = phaseOf(s.phase);
+                    const chk = checkInfo(s.id);
                     return (
-                      <div key={phKey}>
-                        <div className="flex items-center gap-1.5 mb-1 sticky top-0 bg-card/95 backdrop-blur py-0.5 z-10">
-                          <span className={cn("w-2 h-2 rounded-full", ph.dot)} />
-                          <span className={cn("text-[11px] font-bold uppercase tracking-wide", ph.text)}>{ph.label}</span>
-                          <span className="text-[10px] text-muted-foreground">{list.length}</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {list.map((s) => {
-                            const count = Object.keys(data.cells[s.id] ?? {}).length;
-                            const mine = mySchoolIds.has(s.id);
-                            const active = sel.includes(s.id);
-                            const chk = checkInfo(s.id);
-                            return (
-                              <button
-                                key={s.id}
-                                onClick={() => toggleSchool(s.id)}
-                                title={`${s.name} — ${ph.label}${count > 0 ? ` · ${count} itens` : ""}`}
-                                className={cn(
-                                  "h-8 pl-2.5 pr-2 rounded-full border flex items-center gap-1.5 text-xs transition-colors",
-                                  active
-                                    ? cn(ph.chipOn, "font-semibold")
-                                    : cn(ph.chip, "hover:brightness-95 dark:hover:brightness-125")
-                                )}
-                              >
-                                {active ? <Check className="w-3 h-3" /> : mine ? <Star className="w-3 h-3 fill-current" /> : null}
-                                <span className="max-w-[11rem] truncate">{shortName(s.name)}</span>
-                                {count > 0 && (
-                                  <span className={cn(
-                                    "text-[10px] font-bold rounded-full px-1.5 min-w-5",
-                                    chk.state === "divergente"
-                                      ? "bg-destructive/15 text-destructive"
-                                      : chk.state === "conferida"
-                                        ? "bg-emerald-600/20 text-emerald-800 dark:text-emerald-300"
-                                        : active ? "bg-white/25" : "bg-black/[0.06] dark:bg-white/10"
-                                  )}>{count}</span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        key={s.id}
+                        onClick={() => toggleSchool(s.id)}
+                        title={`${s.name} — clique para remover da grade`}
+                        className={cn(
+                          "h-6 pl-2 pr-1 rounded-md border inline-flex items-center gap-1 text-[11px] font-medium shrink-0 whitespace-nowrap transition-all hover:brightness-95 dark:hover:brightness-125",
+                          ph.chip,
+                        )}
+                      >
+                        {chk.state === "conferida" && <Check className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                        {chk.state === "divergente" && <AlertTriangle className="w-2.5 h-2.5 text-destructive shrink-0" />}
+                        {(chk.state === "rascunho" || chk.state === "conferindo") && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                        )}
+                        <span className="max-w-[7.5rem] truncate">{shortName(s.name)}</span>
+                        <X className="w-2.5 h-2.5 opacity-55 shrink-0" />
+                      </button>
                     );
                   })}
-                  {selectorGroups.length === 0 && (
-                    <div className="text-sm text-muted-foreground py-2 text-center">Nenhuma escola encontrada.</div>
-                  )}
                 </div>
               )}
-            </CardContent>
-          </Card>
 
-          {selSchools.length === 0 ? (
-            <Card className="shrink-0"><CardContent className="p-8 text-center text-sm text-muted-foreground">
-              Selecione ao menos uma escola acima para começar a lançar.
-            </CardContent></Card>
-          ) : (
-            <Card className="flex-1 min-h-0 flex flex-col">
-              <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
-                {/* v0.49 — falha de auto-save visível até resolver */}
-                {Object.keys(failedSaves).length > 0 && (
-                  <div className="flex items-center gap-2 px-3 py-2 border-b bg-amber-500/10 text-sm">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span className="flex-1 text-amber-700 dark:text-amber-400">
-                      {Object.keys(failedSaves).length} célula{Object.keys(failedSaves).length > 1 ? "s" : ""} NÃO salva{Object.keys(failedSaves).length > 1 ? "s" : ""} — o que você digitou pode se perder ao recarregar.
-                    </span>
-                    <Button size="sm" variant="outline" onClick={() => void retryFailedSaves()}>Tentar de novo</Button>
+              <div className="ml-auto flex items-center gap-1 shrink-0">
+                {selectorOpen && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={schoolSearch}
+                      onChange={(e) => setSchoolSearch(e.target.value)}
+                      placeholder="Filtrar escola…"
+                      className="pl-8 h-7 w-40 sm:w-52 text-xs"
+                    />
                   </div>
                 )}
-                <div className="flex-1 min-h-0 overflow-auto thin-scroll">
-                  <table
-                    className="text-sm tabular-nums"
-                    style={{ minWidth: 250 + selSchools.length * 110 + 210 }}
-                  >
-                    <thead className="sticky top-0 z-20">
-                      <tr className="bg-muted">
-                        <th className="text-left font-semibold px-3 py-1 border-r border-b sticky left-0 bg-muted z-30 min-w-[230px]">
-                          <div className="h-5 flex items-center">Produto</div>
-                        </th>
-                        {selSchools.map((s) => {
-                          const ph = phaseOf(s.phase);
-                          const chk = checkInfo(s.id);
-                          const activeCol = focusCell?.sid === s.id;
-                          // binário, sem contagem: ✓ conferida (1ª = 2ª) · ⚠ divergência ·
-                          // ● lançada sem conferência · nada = sem lançamento.
-                          // Clique na coluna = relançar (2ª digitação cega).
-                          const label = chk.state === "conferida"
-                            ? "conferida — 1ª e 2ª digitação batem"
-                            : chk.state === "divergente"
-                              ? "divergência aberta — relance para resolver"
-                              : chk.state === "vazia"
-                                ? "sem lançamento"
-                                : isAberta ? "lançada — relançar (2ª digitação cega)" : "lançada, sem conferência";
-                          return (
-                            <th
-                              key={s.id}
-                              onClick={() => isAberta && chk.state !== "vazia" && openBlind(s)}
-                              onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && isAberta && chk.state !== "vazia") { e.preventDefault(); openBlind(s); } }}
-                              tabIndex={isAberta && chk.state !== "vazia" ? 0 : undefined}
-                              role={isAberta && chk.state !== "vazia" ? "button" : undefined}
-                              title={`${s.name} — ${label}`}
-                              className={cn(
-                                "relative px-1.5 py-1 border-r border-b text-xs whitespace-nowrap select-none",
-                                isAberta && chk.state !== "vazia" && "cursor-pointer",
-                                activeCol && "bg-primary/10"
-                              )}
-                            >
-                              <div className={cn("absolute top-0 inset-x-0 h-[3px] rounded-t", ph.bar)} />
-                              <div className="flex items-center justify-center gap-1 h-5 min-w-[86px]">
-                                <span className="max-w-[110px] truncate font-semibold">{shortName(s.name)}</span>
-                                {chk.state === "conferida" && <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />}
-                                {chk.state === "divergente" && <AlertTriangle className="w-3 h-3 text-destructive shrink-0" />}
-                                {(chk.state === "rascunho" || chk.state === "conferindo") && (
-                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                                )}
-                              </div>
-                            </th>
-                          );
-                        })}
-                        <th className="px-2 py-1 border-r border-b text-right text-xs bg-primary/10 whitespace-nowrap">TOTAL</th>
-                        <th className="px-2 py-1 border-b text-right text-xs whitespace-nowrap">saldo</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {groups.map(([cat, prods]) => (
-                        <Fragment key={cat}>
-                          <tr>
-                            <td
-                              colSpan={selSchools.length + 3}
-                              // v0.41 — a faixa voltou a ROLAR com a tabela: antes
-                              // ela congelava colada sob o thead com fundo
-                              // translúcido (bg-muted/90 + blur) e a primeira
-                              // linha do scroll aparecia através dela — o efeito
-                              // de barra cinza tampando o item.
-                              // v0.39 — chip com cor estável (a MESMA cor do
-                              // preview no painel): reconhecer a faixa atravessando
-                              // o sistema orienta a digitação
-                              className="bg-muted/60 px-3 py-1 border-b"
-                            >
-                              <CatChip cat={cat} count={prods.length} />
-                            </td>
-                          </tr>
-                          {prods.map((p) => {
-                            const totalSel = selSchools.reduce((s, sc) => s + liveOf(sc.id, p.id), 0);
-                            const overTotal = totalSel > p.balance;
-                            const activeRow = focusCell?.pid === p.id;
-                            return (
-                              <tr
-                                key={p.id} id={`row-${p.id}`}
-                                className={cn("border-b border-border/60", activeRow && "bg-[#eef5f0] dark:bg-[#1c2b21]")}
-                              >
-                                <td className={cn(
-                                  "px-3 py-1 border-r sticky left-0 z-10 min-w-[230px]",
-                                  activeRow ? "bg-[#e8f1ec] dark:bg-[#1e3024]" : "bg-card"
-                                )}>
-                                  <div className="text-[13px] font-medium truncate" title={p.licitName ?? p.name}>
-                                    {p.name}
-                                    {p.licitName && p.licitName !== p.name && (
-                                      <span className="ml-1.5 text-[10px] text-muted-foreground font-normal">({p.licitName})</span>
-                                    )}
-                                  </div>
-                                  <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                                    <span>{p.unit}</span>
-                                    {p.price > 0 && <span>· {priceLabel(p)}</span>}
-                                    {p.approvedBrand && <Badge variant="outline" className="h-3.5 px-1 text-[9px]">{p.approvedBrand}</Badge>}
-                                  </div>
-                                </td>
-                                {selSchools.map((sc) => {
-                                  const key = `${sc.id}:${p.id}`;
-                                  const v = liveOf(sc.id, p.id); // v0.45 — valor vivo (rascunho vence)
-                                  const above = v > p.balance;
-                                  const q2 = data.cells2[sc.id]?.[p.id];
-                                  const div = q2 !== undefined && Math.abs(q2 - (data.cells[sc.id]?.[p.id] ?? 0)) >= 0.001;
-                                  const ok = q2 !== undefined && !div;
-                                  const activeCol = focusCell?.sid === sc.id;
-                                  const isActive = focusCell?.sid === sc.id && focusCell?.pid === p.id;
-                                  return (
-                                    <td key={key} className={cn(
-                                      "px-1.5 py-1 border-r relative",
-                                      above && "bg-destructive/10",
-                                      activeCol && !activeRow && "bg-[#eef5f0] dark:bg-[#1c2b21]",
-                                      isActive && "bg-[#dcebe2] dark:bg-[#22371f]",
-                                      div && "bg-amber-500/10"
-                                    )}>
-                                      {isAberta ? (
-                                        <Input
-                                          ref={(el) => { if (el) inputRefs.current.set(key, el); else inputRefs.current.delete(key); }}
-                                          // v0.45 — type="text" + inputMode="decimal": o valor
-                                          // vive como STRING no drafts e só vira número no
-                                          // blur (parseQty). type="number" com value re-derivado
-                                          // comia o separador no meio ("0,5" virava "5") e
-                                          // limpava o campo ao digitar "0" inicial
-                                          type="text" inputMode="decimal" autoComplete="off"
-                                          className={cn(
-                                            "qty-input h-8 text-sm font-semibold text-right",
-                                            above && "border-destructive bg-destructive text-destructive-foreground",
-                                            savedFlash[key] && "border-primary",
-                                            isActive && "ring-2 ring-primary/50"
-                                          )}
-                                          value={drafts[key] ?? (v === 0 ? "" : fmtQty(v))}
-                                          placeholder="·"
-                                          onFocus={(e) => { e.currentTarget.select(); onCellFocus(p.id, sc.id); }}
-                                          onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-                                          onBlur={() => {
-                                            // v0.55 — célula só PERCORRIDA (seta ↑↓←→, Tab ou
-                                            // clique passou pelo campo e ninguém digitou): sem
-                                            // rascunho não há o que salvar. O "?? """ fabricava
-                                            // um rascunho vazio para célula com valor já salvo e
-                                            // parseQty("")=0 gravava quantity 0 — navegar pela
-                                            // grade APAGAVA cada célula salva que atravessava
-                                            // (e re-navegar apagava o que tinha acabado de
-                                            // digitar). Rascunho VAZIO ("", usuário limpou o
-                                            // campo) continua apagando de propósito.
-                                            const raw = drafts[key];
-                                            setDrafts((d) => { const n = { ...d }; delete n[key]; return n; });
-                                            if (raw === undefined) return;
-                                            const val = parseQty(raw);
-                                            saveItem(sc.id, p.id, val);
-                                            onCellBlur(sc.id, val);
-                                          }}
-                                          onKeyDown={(e) => handleKey(visibleProducts.indexOf(p), selSchools.indexOf(sc), e)}
-                                        />
-                                      ) : (
-                                        <div className={cn("h-8 grid place-items-center text-sm font-semibold", v > 0 ? "" : "text-muted-foreground/40")}>
-                                          {v > 0 ? fmtQty(v) : "·"}
-                                        </div>
-                                      )}
-                                      {savedFlash[key] && (
-                                        <span className="absolute -top-1 -right-1 text-[9px] text-primary font-bold bg-card rounded">✓</span>
-                                      )}
-                                      {div && (
-                                        <span
-                                          className="absolute top-0.5 right-1 text-[10px] text-amber-600 dark:text-amber-400 font-bold"
-                                          title={`Divergência aberta — 1ª: ${fmtQty(data.cells[sc.id]?.[p.id] ?? 0)} · 2ª: ${fmtQty(q2 ?? 0)}. Relance a coluna para resolver.`}
-                                        >
-                                          <AlertTriangle className="w-3 h-3" />
-                                        </span>
-                                      )}
-                                      {ok && !savedFlash[key] && (
-                                        <span className="absolute bottom-0.5 right-1 text-[8px] text-emerald-600 dark:text-emerald-400" title="conferido (2ª digitação igual)">●</span>
-                                      )}
-                                    </td>
-                                  );
-                                })}
-                                <td className={cn("px-2 py-1 text-right border-r font-bold bg-primary/5", overTotal && "text-destructive")}>
-                                  {totalSel > 0 ? fmtQty(totalSel) : "·"}
-                                </td>
-                                <td className={cn(
-                                  "px-2 py-1 text-right text-[11px]",
-                                  overTotal ? "text-destructive font-semibold" : "text-muted-foreground"
-                                )}>
-                                  <div className="flex flex-col items-end leading-tight" title={saldoTitle(p)}>
-                                    <span className="whitespace-nowrap">{fmtQty(p.balance)} {p.unit}</span>
-                                    {(p.saldos?.length ?? 0) > 1 && (
-                                      <span className="text-[9px] font-semibold text-primary/80 whitespace-nowrap">
-                                        {p.saldos!.length} forn. · soma
-                                      </span>
-                                    )}
-                                    {p.isStockable && <span className="text-[9px] text-muted-foreground/70">CD</span>}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </Fragment>
-                      ))}
-                      {visibleProducts.length === 0 && (
-                        <tr><td colSpan={selSchools.length + 3} className="p-8 text-center text-sm text-muted-foreground">
-                          Nenhum produto encontrado.
-                        </td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-[11px] gap-1 shrink-0" onClick={selectMine}>
+                  <Star className="w-3 h-3" /> Minhas
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={selectorOpen ? "secondary" : "ghost"}
+                  className="h-7 px-2.5 text-[11px] gap-1 shrink-0"
+                  onClick={() => setSelectorOpen((o) => !o)}
+                >
+                  {selectorOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  {selectorOpen ? "Fechar" : "Escolher"}
+                </Button>
+              </div>
+            </div>
 
-                {/* barra inferior — aviso de saldo em DOIS escopos (v0.5.1):
-                    na grade (vermelho, cada item leva à linha dele) e fora da
-                    grade (âmbar, mostra as escolas que causaram o excedente) */}
-                <div id="above-bar" className={cn(
-                  "shrink-0 px-4 py-2 border-t text-sm",
-                  balanceWarn.grade.length > 0
-                    ? "bg-destructive/10"
-                    : balanceWarn.fora.length > 0
-                      ? "bg-amber-500/10"
-                      : "bg-muted/40"
-                )}>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                    {balanceWarn.grade.length > 0 && (() => {
-                      const g = balanceWarn.grade;
+            <AnimatePresence initial={false}>
+              {selectorOpen && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-3 pt-2.5 border-t border-border/75 space-y-2.5 max-h-56 overflow-y-auto thin-scroll pr-1">
+                    {selectorGroups.map(([phKey, list]) => {
+                      const ph = PHASES[phKey];
                       return (
-                        <button
-                          className="flex items-center gap-2 text-destructive font-medium text-left"
-                          title="Abrir a lista completa — cada item leva à linha dele na grade"
-                          onClick={() => {
-                            const willOpen = warnOpen !== "grade";
-                            setWarnOpen(willOpen ? "grade" : null);
-                            // espera o painel abrir/ocupar espaço antes de rolar
-                            if (willOpen) requestAnimationFrame(() => requestAnimationFrame(() => scrollRow(g[0].id)));
-                          }}
-                        >
-                          <AlertTriangle className="w-4 h-4 shrink-0" />
-                          {g.length} {g.length === 1 ? "item acima do saldo na grade" : "itens acima do saldo na grade"}:
-                          <span className="font-normal truncate max-w-[30rem] underline decoration-dotted underline-offset-2">
-                            {g.slice(0, 3).map((a) => a.name).join("; ")}
-                            {g.length > 3 && ` +${g.length - 3}`}
-                          </span>
-                          {warnOpen === "grade"
-                            ? <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                            : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
-                        </button>
-                      );
-                    })()}
-
-                    {balanceWarn.fora.length > 0 && (() => {
-                      const f = balanceWarn.fora;
-                      return (
-                        <button
-                          className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-medium text-left"
-                          title="Excedente da semana causado por escolas fora desta grade — clique para ver quais"
-                          onClick={() => setWarnOpen((o) => (o === "fora" ? null : "fora"))}
-                        >
-                          <AlertTriangle className="w-4 h-4 shrink-0" />
-                          {f.length} {f.length === 1 ? "item acima do saldo" : "itens acima do saldo"} fora da grade
-                          {warnOpen === "fora"
-                            ? <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                            : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
-                        </button>
-                      );
-                    })()}
-
-                    {balanceWarn.grade.length === 0 && balanceWarn.fora.length === 0 && (
-                      <span className="flex items-center gap-2 text-muted-foreground">
-                        <Package className="w-4 h-4" /> tudo dentro do saldo
-                      </span>
-                    )}
-                  </div>
-
-                  {/* detalhe (na grade): TODOS os itens excedidos — clique leva à linha */}
-                  {warnOpen === "grade" && balanceWarn.grade.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {balanceWarn.grade.map((d) => (
-                        <button
-                          key={d.id}
-                          onClick={() => scrollRow(d.id)}
-                          title={`Ver ${d.name} na grade`}
-                          className="h-7 px-2 rounded-md border border-destructive/30 bg-destructive/10 hover:bg-destructive/20 dark:hover:bg-destructive/30 flex items-center gap-1.5 text-xs"
-                        >
-                          <span className="font-medium">{d.name}</span>
-                          <span className="tabular-nums text-destructive">{fmtQty(d.total)}/{fmtQty(d.balance)} {d.unit}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* detalhe (fora da grade): soma da semana inteira + escolas que
-                      contribuíram — chip (+) traz a escola para a grade */}
-                  {warnOpen === "fora" && balanceWarn.fora.length > 0 && (
-                    <div className="mt-2 max-h-36 overflow-y-auto thin-scroll pr-1 space-y-1.5">
-                      <div className="text-[11px] text-muted-foreground">
-                        Soma de todas as escolas da semana — clique numa escola para colocá-la na grade e ver o item.
-                      </div>
-                      {balanceWarn.fora.map((d) => (
-                        <div key={d.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-xs font-medium">{d.name}</span>
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
-                            semana {fmtQty(d.total)}/{fmtQty(d.balance)} {d.unit}
-                          </span>
-                          <span className="flex flex-wrap gap-1">
-                            {d.schools.map((c) => {
-                              const ph = phaseOf(c.phase);
-                              return c.inGrade ? (
-                                <span
-                                  key={c.id}
-                                  title={`${c.name} — já está na grade (${fmtQty(c.qty)} ${d.unit} deste item)`}
-                                  className={cn("h-6 pl-2 pr-1.5 rounded-full border flex items-center gap-1 text-[11px] opacity-60", ph.chip)}
-                                >
-                                  <Check className="w-3 h-3" />
-                                  {shortName(c.name)}
-                                  <span className="tabular-nums font-semibold">{fmtQty(c.qty)}</span>
-                                </span>
-                              ) : (
+                        <div key={phKey}>
+                          <div className="flex items-center gap-1.5 mb-1.5 sticky top-0 bg-card/95 backdrop-blur py-0.5 z-10">
+                            <span className={cn("w-2 h-2 rounded-full", ph.dot)} />
+                            <span className={cn("text-[11px] font-bold uppercase tracking-wide", ph.text)}>{ph.label}</span>
+                            <span className="font-mono text-[10px] text-muted-foreground">{list.length}</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {list.map((s) => {
+                              const count = Object.keys(data.cells[s.id] ?? {}).length;
+                              const mine = mySchoolIds.has(s.id);
+                              const active = sel.includes(s.id);
+                              const chk = checkInfo(s.id);
+                              return (
                                 <button
-                                  key={c.id}
-                                  onClick={() => toggleSchool(c.id)}
-                                  title={`${c.name} — colocar na grade (${fmtQty(c.qty)} ${d.unit} deste item)`}
+                                  type="button"
+                                  key={s.id}
+                                  onClick={() => toggleSchool(s.id)}
+                                  title={`${s.name} — ${ph.label}${count > 0 ? ` · ${count} itens` : ""}`}
                                   className={cn(
-                                    "h-6 pl-1.5 pr-1.5 rounded-full border flex items-center gap-1 text-[11px] font-medium transition-colors hover:brightness-95 dark:hover:brightness-125",
-                                    ph.chip,
+                                    "h-8 pl-2.5 pr-2 rounded-lg border flex items-center gap-1.5 text-xs transition-all",
+                                    active
+                                      ? cn(ph.chipOn, "font-semibold shadow-xs")
+                                      : cn(ph.chip, "hover:brightness-95 dark:hover:brightness-125"),
                                   )}
                                 >
-                                  <Plus className="w-3 h-3" />
-                                  {shortName(c.name)}
-                                  <span className="tabular-nums opacity-80">{fmtQty(c.qty)}</span>
+                                  {active ? <Check className="w-3 h-3" /> : mine ? <Star className="w-3 h-3 fill-current" /> : null}
+                                  <span className="max-w-[11rem] truncate">{shortName(s.name)}</span>
+                                  {count > 0 && (
+                                    <span className={cn(
+                                      "font-mono text-[10px] font-bold rounded px-1.5 py-0.5 tabular-nums",
+                                      chk.state === "divergente"
+                                        ? "bg-destructive/15 text-destructive"
+                                        : chk.state === "conferida"
+                                          ? "bg-emerald-600/20 text-emerald-800 dark:text-emerald-300"
+                                          : active ? "bg-white/25" : "bg-black/[0.06] dark:bg-white/10",
+                                    )}>
+                                      {count}
+                                    </span>
+                                  )}
                                 </button>
                               );
                             })}
-                          </span>
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      );
+                    })}
+                    {selectorGroups.length === 0 && (
+                      <div className="text-sm text-muted-foreground py-3 text-center">Nenhuma escola encontrada.</div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {selSchools.length === 0 ? (
+            <div className="surface-panel rounded-2xl p-10 text-center text-sm text-muted-foreground">
+              Selecione ao menos uma escola acima para começar a lançar.
+            </div>
+          ) : (
+            <div className="surface-panel rounded-2xl overflow-hidden flex-1 min-h-0 flex flex-col">
+              {/* Falha de auto-save visível até resolver */}
+              {Object.keys(failedSaves).length > 0 && (
+                <div className="flex items-center gap-2 px-4 py-2.5 border-b border-amber-500/30 bg-amber-500/10 text-xs">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span className="flex-1 text-amber-800 dark:text-amber-300 font-medium">
+                    {Object.keys(failedSaves).length} célula{Object.keys(failedSaves).length > 1 ? "s" : ""} não salva{Object.keys(failedSaves).length > 1 ? "s" : ""} — o que você digitou pode se perder ao recarregar.
+                  </span>
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void retryFailedSaves()}>
+                    Tentar de novo
+                  </Button>
                 </div>
-              </CardContent>
-            </Card>
+              )}
+
+              {/* Matriz de precisão com coluna Produto auto-ajustável */}
+              <div className="flex-1 min-h-0 overflow-auto thin-scroll bg-muted/20">
+                <table
+                  className="text-sm tabular-nums w-max border-separate border-spacing-0 bg-card"
+                  style={{ minWidth: prodColW + selSchools.length * 98 + 213 }}
+                >
+                  <thead className="sticky top-0 z-20">
+                    <tr className="bg-muted">
+                      <th
+                        style={{ width: prodColW, minWidth: prodColW, maxWidth: prodColW }}
+                        className="text-left font-semibold px-3.5 py-2 border-r border-b border-border sticky left-0 bg-muted z-30 text-xs text-muted-foreground uppercase tracking-wider"
+                      >
+                        Produto
+                      </th>
+                      {selSchools.map((s) => {
+                        const ph = phaseOf(s.phase);
+                        const chk = checkInfo(s.id);
+                        const activeCol = focusCell?.sid === s.id;
+                        const label = chk.state === "conferida"
+                          ? "conferida — 1ª e 2ª digitação batem"
+                          : chk.state === "divergente"
+                            ? "divergência aberta — clique para relançar e resolver"
+                            : chk.state === "vazia"
+                              ? "sem lançamento"
+                              : isAberta ? "lançada — clique para 2ª digitação cega" : "lançada, sem conferência";
+                        return (
+                          <th
+                            key={s.id}
+                            onClick={() => isAberta && chk.state !== "vazia" && openBlind(s)}
+                            onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && isAberta && chk.state !== "vazia") { e.preventDefault(); openBlind(s); } }}
+                            tabIndex={isAberta && chk.state !== "vazia" ? 0 : undefined}
+                            role={isAberta && chk.state !== "vazia" ? "button" : undefined}
+                            title={`${s.name} — ${label}`}
+                            className={cn(
+                              "relative px-1.5 py-2 border-r border-b border-border text-xs whitespace-nowrap select-none transition-colors w-[100px] min-w-[96px] bg-muted",
+                              isAberta && chk.state !== "vazia" && "cursor-pointer hover:bg-accent/70",
+                              activeCol && "bg-primary/12",
+                            )}
+                          >
+                            <div className={cn("absolute top-0 inset-x-0 h-[3px]", ph.bar)} />
+                            <div className="flex items-center justify-center gap-1">
+                              <span className={cn("max-w-[74px] truncate font-bold text-[11px]", activeCol ? "text-primary" : "text-foreground")}>
+                                {shortName(s.name)}
+                              </span>
+                              {chk.state === "conferida" && <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                              {chk.state === "divergente" && <AlertTriangle className="w-3 h-3 text-destructive shrink-0" />}
+                              {(chk.state === "rascunho" || chk.state === "conferindo") && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                              )}
+                            </div>
+                          </th>
+                        );
+                      })}
+                      <th className="sticky right-[133px] z-30 px-2.5 py-2 border-l border-b border-border text-right text-[11px] font-bold tracking-wider uppercase bg-muted text-primary whitespace-nowrap w-[79px] min-w-[79px] overflow-hidden">
+                        <span aria-hidden className="pointer-events-none absolute inset-0 bg-primary/10" />
+                        <span className="relative z-10">TOTAL</span>
+                      </th>
+                      <th className="sticky right-0 z-40 px-3 py-2 border-l border-b border-border text-right text-[11px] font-semibold tracking-wider uppercase text-muted-foreground whitespace-nowrap w-[134px] min-w-[134px] bg-muted">
+                        Saldo
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groups.map(([cat, prods]) => (
+                      <Fragment key={cat}>
+                        <tr className={catRowWash(cat)}>
+                          <td
+                            colSpan={selSchools.length + 3}
+                            className="px-3.5 py-1.5 border-b border-border/75"
+                          >
+                            <CatChip cat={cat} count={prods.length} />
+                          </td>
+                        </tr>
+                        {prods.map((p) => {
+                          const totalSel = selSchools.reduce((s, sc) => s + liveOf(sc.id, p.id), 0);
+                          const gauge = computeFuelGauge(totalSel, p.balance);
+                          const overTotal = gauge.tier === "critical";
+                          const activeRow = focusCell?.pid === p.id;
+
+                          return (
+                            <tr
+                              key={p.id}
+                              id={`row-${p.id}`}
+                              className={cn(
+                                "transition-colors",
+                                activeRow ? "bg-primary/[0.06]" : "hover:bg-muted/25",
+                              )}
+                            >
+                              {/* Coluna fixa do Produto ajustada ao maior nome da lista */}
+                              <td
+                                style={{ width: prodColW, minWidth: prodColW, maxWidth: prodColW }}
+                                className={cn(
+                                  "relative px-3.5 py-1.5 border-r border-b border-border/60 sticky left-0 z-10 transition-colors",
+                                  activeRow ? "bg-emerald-50/95 dark:bg-[#13261c]" : "bg-card",
+                                )}
+                              >
+                                {activeRow && (
+                                  <span className="absolute inset-y-0 left-0 w-[3px] bg-primary" />
+                                )}
+                                <div
+                                  className="text-[13px] font-semibold truncate text-foreground"
+                                  title={p.licitName && p.licitName !== p.name ? `${p.name}\nLicitação: ${p.licitName}` : p.name}
+                                >
+                                  {p.name}
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground mt-0.5">
+                                  <span className="font-mono font-semibold text-foreground/70">{p.unit}</span>
+                                  {p.price > 0 && <span className="font-mono">· {priceLabel(p)}</span>}
+                                  {p.approvedBrand && (
+                                    <span className="px-1 py-px rounded bg-muted text-[9px] font-medium text-muted-foreground truncate max-w-[110px]">
+                                      {p.approvedBrand}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* Células de digitação por escola */}
+                              {selSchools.map((sc) => {
+                                const key = `${sc.id}:${p.id}`;
+                                const v = liveOf(sc.id, p.id);
+                                const above = v > p.balance;
+                                const q2 = data.cells2[sc.id]?.[p.id];
+                                const div = q2 !== undefined && Math.abs(q2 - (data.cells[sc.id]?.[p.id] ?? 0)) >= 0.001;
+                                const ok = q2 !== undefined && !div;
+                                const activeCol = focusCell?.sid === sc.id;
+                                const isActive = activeCol && activeRow;
+
+                                return (
+                                  <td
+                                    key={key}
+                                    className={cn(
+                                      "px-1.5 py-1.5 border-r border-b border-border/60 relative transition-colors",
+                                      above && "bg-destructive/10",
+                                      activeCol && !activeRow && "bg-primary/[0.045]",
+                                      isActive && "bg-primary/[0.11]",
+                                      div && !above && "bg-amber-500/10",
+                                    )}
+                                  >
+                                    {isAberta ? (
+                                      <Input
+                                        ref={(el) => { if (el) inputRefs.current.set(key, el); else inputRefs.current.delete(key); }}
+                                        type="text"
+                                        inputMode="decimal"
+                                        autoComplete="off"
+                                        className={cn(
+                                          "qty-input h-8 text-sm font-mono font-bold text-right transition-all bg-background/85",
+                                          above && "border-destructive bg-destructive text-destructive-foreground",
+                                          savedFlash[key] && !above && "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40",
+                                          isActive && !above && "ring-2 ring-primary/50 border-primary bg-card shadow-xs",
+                                        )}
+                                        value={drafts[key] ?? (v === 0 ? "" : fmtQty(v))}
+                                        placeholder="·"
+                                        onFocus={(e) => { e.currentTarget.select(); onCellFocus(p.id, sc.id); }}
+                                        onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+                                        onBlur={() => {
+                                          const raw = drafts[key];
+                                          setDrafts((d) => { const n = { ...d }; delete n[key]; return n; });
+                                          if (raw === undefined) return;
+                                          const val = parseQty(raw);
+                                          saveItem(sc.id, p.id, val);
+                                          onCellBlur(sc.id, val);
+                                        }}
+                                        onKeyDown={(e) => handleKey(visibleProducts.indexOf(p), selSchools.indexOf(sc), e)}
+                                      />
+                                    ) : (
+                                      <div className={cn("h-8 grid place-items-center text-sm font-mono font-semibold", v > 0 ? "" : "text-muted-foreground/35")}>
+                                        {v > 0 ? fmtQty(v) : "·"}
+                                      </div>
+                                    )}
+
+                                    <AnimatePresence>
+                                      {savedFlash[key] && (
+                                        <motion.span
+                                          initial={{ opacity: 0, scale: 0.5 }}
+                                          animate={{ opacity: 1, scale: 1 }}
+                                          exit={{ opacity: 0, scale: 0.7 }}
+                                          transition={{ type: "spring", stiffness: 500, damping: 28 }}
+                                          className="pointer-events-none absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-emerald-600 text-white grid place-items-center text-[9px] font-bold shadow-xs"
+                                        >
+                                          ✓
+                                        </motion.span>
+                                      )}
+                                    </AnimatePresence>
+
+                                    {div && (
+                                      <span
+                                        className="absolute top-0.5 right-1 text-amber-600 dark:text-amber-400"
+                                        title={`Divergência aberta — 1ª: ${fmtQty(data.cells[sc.id]?.[p.id] ?? 0)} · 2ª: ${fmtQty(q2 ?? 0)}. Clique na coluna para resolver.`}
+                                      >
+                                        <AlertTriangle className="w-3 h-3" />
+                                      </span>
+                                    )}
+                                    {ok && !savedFlash[key] && (
+                                      <span
+                                        className="pointer-events-none absolute bottom-1 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
+                                        title="Conferido (2ª digitação igual)"
+                                      />
+                                    )}
+                                  </td>
+                                );
+                              })}
+
+                              {/* TOTAL da grade — fixo à direita, 1px sob Saldo para eliminar fresta */}
+                              <td className={cn(
+                                "sticky right-[133px] z-10 px-2.5 py-1.5 text-right border-l border-b border-border/60 font-mono font-bold bg-card w-[79px] min-w-[79px] overflow-hidden",
+                                overTotal ? "text-destructive" : totalSel > 0 ? "text-foreground" : "text-muted-foreground/40",
+                              )}>
+                                <span aria-hidden className="pointer-events-none absolute inset-0 bg-primary/[0.045]" />
+                                <span className="relative z-10">{totalSel > 0 ? fmtQty(totalSel) : "·"}</span>
+                              </td>
+
+                              {/* SALDO com barra medidora — fixo à direita */}
+                              <td className={cn(
+                                "sticky right-0 z-20 px-3 py-1.5 text-right border-l border-r border-b border-border/60 w-[134px] min-w-[134px]",
+                                activeRow ? "bg-emerald-50/95 dark:bg-[#13261c]" : "bg-card",
+                              )}>
+                                <div className="flex flex-col items-end gap-1" title={saldoTitle(p)}>
+                                  <div className="flex items-baseline gap-1.5 leading-none">
+                                    {overTotal && (
+                                      <span className="font-mono text-[10px] font-bold text-destructive">
+                                        +{fmtQty(gauge.excess)}
+                                      </span>
+                                    )}
+                                    <span className={cn(
+                                      "font-mono text-[11px] whitespace-nowrap",
+                                      overTotal
+                                        ? "text-destructive font-bold"
+                                        : gauge.tier === "warning"
+                                          ? "text-amber-700 dark:text-amber-400 font-semibold"
+                                          : "text-muted-foreground",
+                                    )}>
+                                      {fmtQty(p.balance)} {p.unit}
+                                    </span>
+                                  </div>
+
+                                  {/* Barra medidora em tempo real */}
+                                  <div className="w-full h-1.5 rounded-full bg-muted overflow-hidden">
+                                    <div
+                                      style={{ width: `${gauge.fillPct}%` }}
+                                      className={cn(
+                                        "h-full rounded-full transition-all duration-200",
+                                        gauge.tier === "idle" && "bg-transparent",
+                                        gauge.tier === "healthy" && "bg-emerald-600 dark:bg-emerald-400",
+                                        gauge.tier === "warning" && "bg-amber-500",
+                                        gauge.tier === "critical" && "bg-destructive",
+                                      )}
+                                    />
+                                  </div>
+
+                                  {((p.saldos?.length ?? 0) > 1 || p.isStockable) && (
+                                    <span className="text-[9px] leading-none text-muted-foreground/80 whitespace-nowrap">
+                                      {p.isStockable
+                                        ? "Estoque CD"
+                                        : `${p.saldos!.length} forn. · soma`}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
+                    {visibleProducts.length === 0 && (
+                      <tr>
+                        <td colSpan={selSchools.length + 3} className="p-10 text-center text-sm text-muted-foreground">
+                          {onlyFilled
+                            ? "Nenhum item preenchido para as escolas selecionadas."
+                            : "Nenhum produto encontrado com esses filtros."}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Barra inferior de telemetria + alertas de saldo em 2 escopos */}
+              <div
+                id="above-bar"
+                className={cn(
+                  "shrink-0 px-4 py-2.5 border-t border-border text-xs transition-colors",
+                  balanceWarn.grade.length > 0
+                    ? "bg-destructive/[0.08]"
+                    : balanceWarn.fora.length > 0
+                      ? "bg-amber-500/[0.08]"
+                      : "bg-muted/35",
+                )}
+              >
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                  {balanceWarn.grade.length > 0 && (() => {
+                    const g = balanceWarn.grade;
+                    return (
+                      <button
+                        type="button"
+                        className="flex items-center gap-2 text-destructive font-semibold text-left"
+                        title="Abrir lista completa — cada item leva à linha dele na grade"
+                        onClick={() => {
+                          const willOpen = warnOpen !== "grade";
+                          setWarnOpen(willOpen ? "grade" : null);
+                          if (willOpen) requestAnimationFrame(() => requestAnimationFrame(() => scrollRow(g[0].id)));
+                        }}
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        {g.length} {g.length === 1 ? "item acima do saldo na grade" : "itens acima do saldo na grade"}:
+                        <span className="font-normal truncate max-w-[26rem] underline decoration-dotted underline-offset-2">
+                          {g.slice(0, 3).map((a) => a.name).join("; ")}
+                          {g.length > 3 && ` +${g.length - 3}`}
+                        </span>
+                        {warnOpen === "grade" ? <ChevronUp className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })()}
+
+                  {balanceWarn.fora.length > 0 && (() => {
+                    const f = balanceWarn.fora;
+                    return (
+                      <button
+                        type="button"
+                        className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-semibold text-left"
+                        title="Excedente da semana causado por escolas fora desta grade"
+                        onClick={() => setWarnOpen((o) => (o === "fora" ? null : "fora"))}
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        {f.length} {f.length === 1 ? "item acima do saldo" : "itens acima do saldo"} fora da grade
+                        {warnOpen === "fora" ? <ChevronUp className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })()}
+
+                  {balanceWarn.grade.length === 0 && balanceWarn.fora.length === 0 && (
+                    <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-medium">
+                      <Package className="w-3.5 h-3.5" /> Tudo dentro do saldo
+                    </span>
+                  )}
+
+                  {/* Telemetria ao vivo da grade + atalhos de teclado */}
+                  <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground font-mono tabular-nums">
+                    <span>
+                      <strong className="text-foreground">{gradeSummary.filledCells}</strong> células
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Est. <strong className="text-foreground">{fmtMoney(gradeSummary.estimatedValue)}</strong>
+                    </span>
+                    <span className="hidden xl:inline-flex items-center gap-1 font-sans text-[11px] pl-2 border-l border-border">
+                      <Keyboard className="w-3.5 h-3.5" /> Enter/↓ desce · Tab/→ escola
+                    </span>
+                  </div>
+                </div>
+
+                {/* Detalhe: itens acima do saldo na grade */}
+                <AnimatePresence initial={false}>
+                  {warnOpen === "grade" && balanceWarn.grade.length > 0 && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-2.5 pt-2 border-t border-destructive/20 flex flex-wrap gap-1.5">
+                        {balanceWarn.grade.map((d) => (
+                          <button
+                            type="button"
+                            key={d.id}
+                            onClick={() => scrollRow(d.id)}
+                            title={`Ver ${d.name} na grade`}
+                            className="h-7 px-2.5 rounded-lg border border-destructive/30 bg-destructive/10 hover:bg-destructive/20 flex items-center gap-1.5 text-xs transition-colors"
+                          >
+                            <span className="font-medium">{d.name}</span>
+                            <span className="font-mono tabular-nums text-destructive font-semibold">
+                              {fmtQty(d.total)}/{fmtQty(d.balance)} {d.unit}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </motion.div>
+                  )}
+
+                  {warnOpen === "fora" && balanceWarn.fora.length > 0 && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-2.5 pt-2 border-t border-amber-500/25 max-h-36 overflow-y-auto thin-scroll pr-1 space-y-1.5">
+                        <div className="text-[11px] text-muted-foreground">
+                          Soma de todas as escolas da semana — clique numa escola para colocá-la na grade.
+                        </div>
+                        {balanceWarn.fora.map((d) => (
+                          <div key={d.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="text-xs font-semibold">{d.name}</span>
+                            <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                              semana {fmtQty(d.total)}/{fmtQty(d.balance)} {d.unit}
+                            </span>
+                            <span className="flex flex-wrap gap-1">
+                              {d.schools.map((c) => {
+                                const ph = phaseOf(c.phase);
+                                return c.inGrade ? (
+                                  <span
+                                    key={c.id}
+                                    className={cn("h-6 pl-2 pr-1.5 rounded-lg border flex items-center gap-1 text-[11px] opacity-60", ph.chip)}
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    {shortName(c.name)}
+                                    <span className="font-mono tabular-nums font-semibold">{fmtQty(c.qty)}</span>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    key={c.id}
+                                    onClick={() => toggleSchool(c.id)}
+                                    className={cn(
+                                      "h-6 pl-1.5 pr-1.5 rounded-lg border flex items-center gap-1 text-[11px] font-medium transition-all hover:brightness-95",
+                                      ph.chip,
+                                    )}
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    {shortName(c.name)}
+                                    <span className="font-mono tabular-nums opacity-80">{fmtQty(c.qty)}</span>
+                                  </button>
+                                );
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
           )}
-        </TabsContent>
-
-        {/* ══ CONFERÊNCIA (TODAS AS ESCOLAS) ══ */}
+        </div>
+      ) : (
         <ConferenceTab data={data} isAberta={isAberta} onRelaunch={openBlind} search={search} />
+      )}
 
-      </Tabs>
-
-      {/* fechamento da semana */}
+      {/* Fechamento da semana */}
       <CloseWeekDialog
         weekId={activeWeekId}
         label={data.week.label}
@@ -1161,14 +1360,12 @@ export function LancamentoView() {
         onOpenChange={setCloseOpen}
         onClosed={() => {
           bumpWeeks();
-          // otimista: a semana virou FECHADA agora — o botão troca na hora para
-          // "Ir para a distribuição" (o reload confirma com os dados do banco)
           setData((d) => (d ? { ...d, week: { ...d.week, status: "FECHADA" } } : d));
           setReloadKey((k) => k + 1);
         }}
       />
 
-      {/* convite pós-lançamento: "relançar agora?" */}
+      {/* Convite pós-lançamento */}
       <AlertDialog open={!!promptSchool} onOpenChange={(o) => { if (!o) { setPromptSchool(null); refocusGrid(); } }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1200,33 +1397,36 @@ export function LancamentoView() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* relançamento (2ª digitação cega) */}
+      {/* Relançamento (2ª digitação cega) */}
       <BlindCheckDialog
         weekId={activeWeekId}
         school={blindSchool}
         products={data.products.map((p) => ({ id: p.id, name: p.name, unit: p.unit, category: p.category, licitName: p.licitName }))}
-        // v0.6.1 — a 2ª digitação submetida fica salva (quantity2); reabrir o
-        // diálogo retoma esses valores em vez de zerar o formulário
         initial={blindSchool ? (data.cells2[blindSchool.id] ?? {}) : {}}
         open={blindOpen}
         onOpenChange={(o) => { setBlindOpen(o); if (!o) refocusGrid(); }}
         onDone={() => setReloadKey((k) => k + 1)}
       />
 
-      {/* v0.42 — pedido extra (fornecedor / estocável), o mesmo diálogo do Impressos */}
+      {/* Pedidos extras (mesmos componentes compartilhados com Impressos) */}
       <ExtraOrderDialog
-        open={extraMode !== null}
-        onOpenChange={(o) => { if (!o) setExtraMode(null); }}
+        open={extraSupplierOpen}
+        onOpenChange={setExtraSupplierOpen}
         weekId={activeWeekId}
-        mode={extraMode ?? "fornecedor"}
+        mode="fornecedor"
+      />
+      <ExtraStockDialog
+        open={extraStockOpen}
+        onOpenChange={setExtraStockOpen}
+        weekId={activeWeekId}
+        schools={data.schools}
+        stockProducts={data.products.filter((p) => p.isStockable)}
       />
     </div>
   );
 }
 
 // ─── CONFERÊNCIA (TODAS AS ESCOLAS) ─────────────────────────────────────────
-// v0.4: resumo no topo, colunas agrupadas por fase (com as cores dos balões),
-// hover de coluna/linha, estado da 2ª digitação por escola e R$ estimado.
 function ConferenceTab({
   data, isAberta, onRelaunch, search,
 }: {
@@ -1234,7 +1434,6 @@ function ConferenceTab({
 }) {
   const [hoverCol, setHoverCol] = useState<string | null>(null);
 
-  // estatísticas gerais da semana
   const stats = useMemo(() => {
     let itens = 0, conferidos = 0, divergentes = 0, escolasCom = 0, escolasConferidas = 0;
     for (const s of data.schools) {
@@ -1257,7 +1456,6 @@ function ConferenceTab({
     return { itens, conferidos, divergentes, escolasCom, escolasTotal: data.schools.length, escolasConferidas };
   }, [data]);
 
-  // estado por escola (1ª × 2ª digitação)
   const bySchool = useMemo(() => {
     const m = new Map<string, { itens: number; conferidos: number; divergentes: number }>();
     for (const s of data.schools) {
@@ -1279,7 +1477,6 @@ function ConferenceTab({
     return m;
   }, [data]);
 
-  // colunas agrupadas por fase
   const confGroups = useMemo(() => {
     const g = new Map<string, SchoolCol[]>();
     for (const s of data.schools) {
@@ -1293,19 +1490,17 @@ function ConferenceTab({
 
   const confSchools = useMemo(() => confGroups.flatMap(([, list]) => list), [confGroups]);
 
-  // v0.40 — fila de pendências: lançada e (sem conferência | com divergência)
-  const pendientes = useMemo(() => confSchools.filter((s) => {
+  const pendentes = useMemo(() => confSchools.filter((s) => {
     const chk = bySchool.get(s.id) ?? { itens: 0, conferidos: 0, divergentes: 0 };
     const st = checkStateOf(chk.itens, chk.conferidos, chk.divergentes);
     return st === "rascunho" || st === "conferindo" || st === "divergente";
   }), [confSchools, bySchool]);
 
-  // produtos lançados (com filtro de busca)
-  const term = search.trim().toLowerCase();
+  const term = normalizeSearch(search.trim());
   const productsShown = useMemo(() => (
     data.products.filter((p) =>
       Object.values(data.cells).some((row) => (row[p.id] ?? 0) > 0) &&
-      (!term || p.name.toLowerCase().includes(term))
+      (!term || normalizeSearch(p.name).includes(term)),
     )
   ), [data, term]);
 
@@ -1315,266 +1510,262 @@ function ConferenceTab({
   const totalValue = confSchools.reduce((s, sc) => s + schoolValue(sc.id), 0);
 
   return (
-    <TabsContent value="conferencia" className="mt-3 flex-1 min-h-0 flex flex-col gap-2.5">
-      {/* v0.40 — resumo numa LINHA compacta: antes eram 4 cards que comiam ~
-          110px da tela; os números importam, os subtítulos não. A tabela é a
-          estrela daqui — ela herdou a altura (e as pendências de conferência
-          vieram junto, ver rodapé). */}
-      <div className="flex flex-wrap items-stretch gap-2 shrink-0 text-xs">
-        <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5">
-          <span className="text-muted-foreground">lançaram</span>
-          <span className="font-bold tabular-nums text-sm">{stats.escolasCom}/{stats.escolasTotal}</span>
+    <div className="flex-1 min-h-0 flex flex-col gap-3">
+      {/* Faixa de KPIs animados */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 shrink-0">
+        <div className="surface-panel rounded-xl px-3.5 py-2.5">
+          <div className="text-[11px] font-medium text-muted-foreground">Escolas lançadas</div>
+          <div className="font-mono font-bold text-lg tabular-nums mt-0.5">
+            <AnimatedNumber value={stats.escolasCom} />
+            <span className="text-xs font-normal text-muted-foreground"> / {stats.escolasTotal}</span>
+          </div>
         </div>
-        <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5">
-          <span className="text-muted-foreground">itens</span>
-          <span className="font-bold tabular-nums text-sm">{stats.itens}</span>
-        </div>
-        <div className={cn(
-          "flex items-center gap-2 rounded-lg border px-3 py-1.5",
-          stats.escolasConferidas === stats.escolasCom && stats.escolasCom > 0 ? "border-emerald-600/40 bg-emerald-600/[0.06]" : "bg-card",
-        )}>
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-          <span className="text-muted-foreground">conferidas</span>
-          <span className={cn("font-bold tabular-nums text-sm", stats.escolasConferidas === stats.escolasCom && stats.escolasCom > 0 ? "text-emerald-600 dark:text-emerald-400" : "")}>
-            {stats.escolasConferidas}/{stats.escolasCom}
-          </span>
+        <div className="surface-panel rounded-xl px-3.5 py-2.5">
+          <div className="text-[11px] font-medium text-muted-foreground">Linhas digitadas</div>
+          <div className="font-mono font-bold text-lg tabular-nums mt-0.5">
+            <AnimatedNumber value={stats.itens} />
+          </div>
         </div>
         <div className={cn(
-          "flex items-center gap-2 rounded-lg border px-3 py-1.5",
-          stats.divergentes > 0 ? "border-destructive/40 bg-destructive/[0.06]" : "bg-card",
+          "surface-panel rounded-xl px-3.5 py-2.5",
+          stats.escolasConferidas === stats.escolasCom && stats.escolasCom > 0 && "border-emerald-600/35 bg-emerald-600/[0.05]",
         )}>
-          <span className="text-muted-foreground">divergências</span>
-          <span className={cn("font-bold tabular-nums text-sm", stats.divergentes > 0 ? "text-destructive" : "text-emerald-600 dark:text-emerald-400")}>{stats.divergentes}</span>
+          <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            Conferidas
+          </div>
+          <div className={cn(
+            "font-mono font-bold text-lg tabular-nums mt-0.5",
+            stats.escolasConferidas === stats.escolasCom && stats.escolasCom > 0 && "text-emerald-700 dark:text-emerald-400",
+          )}>
+            <AnimatedNumber value={stats.escolasConferidas} />
+            <span className="text-xs font-normal text-muted-foreground"> / {stats.escolasCom}</span>
+          </div>
         </div>
-        <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5 ml-auto">
-          <span className="text-muted-foreground">R$ estimado</span>
-          <span className="font-bold tabular-nums text-sm text-primary">{totalValue > 0 ? fmtMoney(totalValue) : "—"}</span>
+        <div className={cn(
+          "surface-panel rounded-xl px-3.5 py-2.5",
+          stats.divergentes > 0 && "border-destructive/40 bg-destructive/[0.05]",
+        )}>
+          <div className="text-[11px] font-medium text-muted-foreground">Divergências</div>
+          <div className={cn(
+            "font-mono font-bold text-lg tabular-nums mt-0.5",
+            stats.divergentes > 0 ? "text-destructive" : "text-emerald-700 dark:text-emerald-400",
+          )}>
+            <AnimatedNumber value={stats.divergentes} />
+          </div>
+        </div>
+        <div className="surface-panel rounded-xl px-3.5 py-2.5 col-span-2 sm:col-span-1">
+          <div className="text-[11px] font-medium text-muted-foreground">R$ estimado</div>
+          <div className="font-mono font-bold text-lg tabular-nums text-primary mt-0.5 truncate">
+            {totalValue > 0 ? <AnimatedNumber value={totalValue} format={(n) => fmtMoney(Math.round(n * 100) / 100)} /> : "—"}
+          </div>
         </div>
       </div>
 
-      {/* v0.40 — fila de pendências: escolas lançadas que ainda NÃO foram
-          relançadas (2ª digitação) ou com divergência aberta — chips clicáveis
-          que abrem o relançamento direto. Antes só a bolinha miúda no nome da
-          coluna sinalizava; agora o "onde clicar" está explícito e a próprio
-          coluna ganha um fundo âmbar suave na pendência. */}
-      {pendientes.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400 flex items-center gap-1">
-            <RefreshCw className="w-3 h-3" /> falta relançar
+      {/* Fila direta para conferência */}
+      {pendentes.length > 0 && (
+        <div className="surface-panel rounded-xl px-3.5 py-2.5 flex flex-wrap items-center gap-2 shrink-0 border-amber-500/30 bg-amber-500/[0.04]">
+          <span className="text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5 mr-1">
+            <Eye className="w-3.5 h-3.5" /> Aguardando conferência:
           </span>
-          {pendientes.map((s) => (
+          {pendentes.map((s) => (
             <button
               key={s.id}
               type="button"
               onClick={() => isAberta && onRelaunch(s)}
               disabled={!isAberta}
               className={cn(
-                "group inline-flex items-center gap-1.5 h-7 pl-2 pr-1.5 rounded-full border text-xs font-medium transition-colors",
-                "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20",
-                !isAberta && "opacity-60 cursor-not-allowed",
+                "group inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-xs font-semibold transition-all",
+                "border-amber-500/40 bg-card text-amber-800 dark:text-amber-300 hover:border-amber-500 hover:-translate-y-0.5 shadow-xs",
+                !isAberta && "opacity-60 cursor-not-allowed hover:translate-y-0",
               )}
-              title={isAberta ? `${s.name} — abrir 2ª digitação (cega)` : "semana fechada"}
+              title={isAberta ? `${s.name} — abrir 2ª conferência` : "Semana fechada"}
             >
               <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", phaseOf(s.phase).dot)} />
               <span className="max-w-[11rem] truncate">{shortName(s.name)}</span>
-              <RefreshCw className="w-3 h-3 opacity-50 group-hover:opacity-100 transition-opacity" />
+              <RefreshCw className="w-3 h-3 opacity-60 group-hover:opacity-100 transition-opacity" />
             </button>
           ))}
         </div>
       )}
 
-      <Card className="flex-1 min-h-0 flex flex-col">
-        <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
-          {/* legenda de fases */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2 border-b text-[11px] text-muted-foreground shrink-0">
-            {confGroups.map(([k, list]) => (
-              <span key={k} className="flex items-center gap-1.5">
-                <span className={cn("w-2 h-2 rounded-full", PHASES[k].dot)} />
-                <span className={cn("font-semibold", PHASES[k].text)}>{PHASES[k].label}</span>
-                <span>{list.length}</span>
-              </span>
-            ))}
-            <span className="ml-auto hidden sm:block">
-              {isAberta ? "clique na escola para relançar" : "conferência em modo leitura"}
+      {/* Matriz consolidada */}
+      <div className="surface-panel rounded-2xl overflow-hidden flex-1 min-h-0 flex flex-col">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2 border-b border-border/80 text-[11px] text-muted-foreground shrink-0 bg-muted/25">
+          {confGroups.map(([k, list]) => (
+            <span key={k} className="flex items-center gap-1.5">
+              <span className={cn("w-2 h-2 rounded-full", PHASES[k].dot)} />
+              <span className={cn("font-semibold", PHASES[k].text)}>{PHASES[k].label}</span>
+              <span className="font-mono">{list.length}</span>
             </span>
-          </div>
+          ))}
+        </div>
 
-          <div className="flex-1 min-h-0 overflow-auto thin-scroll">
-            {/* v0.6.2 — minWidth conta as 2 colunas congeladas (104+88): antes o
-                layout espremia o saldo p/ baixo de 88px e abria uma fresta entre
-                ele e o TOTAL, com a tabela rolando por trás */}
-            <table className="text-sm tabular-nums" style={{ minWidth: Math.max(680, 342 + confSchools.length * 92) }}>
-              <thead className="sticky top-0 z-20">
-                <tr className="bg-muted">
-                  <th rowSpan={2} className="text-left font-semibold px-3 py-2 border-r border-b sticky left-0 bg-muted z-30 min-w-[150px]">
-                    Produto
+        <div className="flex-1 min-h-0 overflow-auto thin-scroll">
+          <table className="text-sm tabular-nums border-separate border-spacing-0 w-max">
+            <thead className="sticky top-0 z-30">
+              <tr className="bg-muted">
+                <th rowSpan={2} className="text-left font-semibold px-3.5 py-2 border-r border-b border-border sticky left-0 bg-muted z-40 w-[220px] min-w-[180px] max-w-[260px] text-xs uppercase tracking-wider text-muted-foreground">
+                  Produto
+                </th>
+                {confGroups.map(([k, list]) => (
+                  <th key={k} colSpan={list.length} className={cn("px-1 py-1 border-r border-b border-border bg-muted", PHASES[k].soft)}>
+                    <span className={cn("flex items-center justify-center gap-1 text-[10px] font-bold uppercase tracking-wide", PHASES[k].text)}>
+                      <span className={cn("w-1.5 h-1.5 rounded-full", PHASES[k].dot)} />
+                      {PHASES[k].label.replace(" (padaria)", "")}
+                    </span>
                   </th>
-                  {confGroups.map(([k, list]) => (
-                    <th key={k} colSpan={list.length} className={cn("px-1 py-1 border-r border-b", PHASES[k].soft)}>
-                      <span className={cn("flex items-center justify-center gap-1 text-[10px] font-bold uppercase tracking-wide", PHASES[k].text)}>
-                        <span className={cn("w-1.5 h-1.5 rounded-full", PHASES[k].dot)} />
-                        {PHASES[k].label.replace(" (padaria)", "")}
-                      </span>
-                    </th>
-                  ))}
-                  {/* v0.6.1 — TOTAL e saldo congeladas à direita: com 26 escolas a
-                      tabela rola ~2500px e o total da semana sumia da vista.
-                      v0.6.3 — separador opaco no saldo (border-l): a border-r do
-                      TOTAL era translúcida (/60) e o arredondamento subpixel da
-                      tabela abria uma fresta por onde o rolamento aparecia.
-                      v0.40 — SALDO em caps (era "saldo" minúsculo, único header
-                      assim) e faixa contínua bg-primary/10 colada no TOTAL,
-                      sem fresta entre as duas colunas fixas */}
-                  <th rowSpan={2} className="relative px-3 py-2 text-right font-bold bg-muted border-b border-l sticky right-[88px] z-30 w-[104px] min-w-[104px] whitespace-nowrap">
-                    <span className="absolute inset-0 bg-primary/10" />
-                    <span className="relative text-[11px] tracking-wide">TOTAL</span>
-                  </th>
-                  <th rowSpan={2} className="px-2 py-2 text-right text-[11px] font-semibold uppercase tracking-wide bg-muted border-b border-l sticky right-0 z-30 w-[88px] min-w-[88px] whitespace-nowrap">saldo</th>
-                </tr>
-                <tr className="bg-muted">
-                  {confSchools.map((s) => {
-                    const chk = bySchool.get(s.id) ?? { itens: 0, conferidos: 0, divergentes: 0 };
-                    const state = checkStateOf(chk.itens, chk.conferidos, chk.divergentes);
-                    const active = hoverCol === s.id;
-                    // v0.40 — pendência ganha cor: sem 2ª digitação ou com
-                    // divergência = âmbar; a coluna "acende" e o título diz o
-                    // que fazer (antes só uma bolinha de 8px no nome)
-                    const pendente = state === "rascunho" || state === "conferindo" || state === "divergente";
-                    // binário, sem contagem (regra: conferida só se 1ª = 2ª)
-                    const label = state === "conferida" ? "conferida — 1ª e 2ª digitação batem"
-                      : state === "divergente" ? "divergência aberta — relance para resolver"
-                        : state === "vazia" ? "sem lançamento"
-                          : "lançada, sem conferência";
-                    return (
-                      <th
-                        key={s.id}
-                        onMouseEnter={() => setHoverCol(s.id)}
-                        onMouseLeave={() => setHoverCol((c) => (c === s.id ? null : c))}
-                        className={cn(
-                          "relative px-1.5 py-1 border-r border-b text-xs whitespace-nowrap",
-                          pendente && isAberta && "bg-amber-500/[0.08] hover:bg-amber-500/[0.16]",
-                          active && "bg-primary/10",
-                          isAberta ? "cursor-pointer" : "cursor-default",
-                        )}
-                        onClick={() => isAberta && onRelaunch(s)}
-                        onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && isAberta) { e.preventDefault(); onRelaunch(s); } }}
-                        tabIndex={isAberta ? 0 : undefined}
-                        role={isAberta ? "button" : undefined}
-                        title={`${s.name} — ${label}${isAberta ? " · clique para relançar (2ª digitação)" : ""}`}
-                      >
-                        <div className={cn("absolute top-0 inset-x-0 h-[3px] rounded-t", phaseOf(s.phase).bar)} />
-                        <div className="pt-0.5 flex flex-col items-center gap-0.5 min-w-[74px]">
-                          <span className="inline-block max-w-[82px] truncate align-bottom font-semibold">{shortName(s.name)}</span>
-                          {/* binário: ✓ conferida · ⚠ divergência · ● lançada sem conferir · nada = sem lançamento */}
-                          <span className={cn("flex items-center h-3 gap-0.5", CHECK_META[state].text)}>
-                            {state === "conferida" ? <Check className="w-3 h-3" />
-                              : state === "divergente" ? <AlertTriangle className="w-3 h-3" />
-                                : chk.itens === 0 ? null
-                                  : <span className={cn("w-2 h-2 rounded-full", CHECK_META[state].dot)} />}
-                            {pendente && isAberta && <RefreshCw className="w-2.5 h-2.5 opacity-60" />}
-                          </span>
-                        </div>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {productsShown.map((p, i) => {
-                  const total = data.schools.reduce((s, sc) => s + (data.cells[sc.id]?.[p.id] ?? 0), 0);
-                  const over = total > p.balance;
+                ))}
+                <th rowSpan={2} className="relative px-3 py-2 text-right font-bold bg-muted border-b border-l border-border sticky right-[87px] z-30 w-[105px] min-w-[105px] whitespace-nowrap">
+                  <span className="absolute inset-0 bg-primary/10" />
+                  <span className="relative text-[11px] tracking-wider text-primary">TOTAL</span>
+                </th>
+                <th rowSpan={2} className="px-2 py-2 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted border-b border-l border-border sticky right-0 z-40 w-[88px] min-w-[88px] whitespace-nowrap">
+                  Saldo
+                </th>
+              </tr>
+              <tr className="bg-muted">
+                {confSchools.map((s) => {
+                  const chk = bySchool.get(s.id) ?? { itens: 0, conferidos: 0, divergentes: 0 };
+                  const state = checkStateOf(chk.itens, chk.conferidos, chk.divergentes);
+                  const active = hoverCol === s.id;
+                  const pendente = state === "rascunho" || state === "conferindo" || state === "divergente";
+                  const label = state === "conferida" ? "conferida — 1ª e 2ª digitação batem"
+                    : state === "divergente" ? "divergência aberta — relance para resolver"
+                      : state === "vazia" ? "sem lançamento"
+                        : "lançada, sem conferência";
                   return (
-                    <tr key={p.id} className={cn("border-b hover:bg-muted/30 transition-colors", i % 2 === 1 && "bg-muted/[0.12]")}>
-                      <td className={cn("px-3 py-1.5 border-r sticky left-0 z-10 min-w-[150px]", i % 2 === 1 ? "bg-muted" : "bg-card")}>
-                        <div className="text-xs font-medium truncate" title={p.name}>{p.name}</div>
-                        <div className="text-[10px] text-muted-foreground">{p.unit} · {p.category}</div>
-                      </td>
-                      {confSchools.map((sc) => {
-                        const v = data.cells[sc.id]?.[p.id] ?? 0;
-                        const q2 = data.cells2[sc.id]?.[p.id];
-                        // v0.43 — MESMA regra do ⚠ da coluna (bySchool lá em
-                        // cima): item digitado só na 2ª (1ª zerada) também é
-                        // divergência. Antes a célula só acendia com 1ª > 0 —
-                        // a coluna acusava ⚠ sem NENHUMA célula destacada.
-                        const div = q2 !== undefined && Math.abs(q2 - v) >= 0.001;
-                        const ok = q2 !== undefined && !div;
-                        return (
-                          <td
-                            key={sc.id}
-                            onMouseEnter={() => setHoverCol(sc.id)}
-                            onMouseLeave={() => setHoverCol((c) => (c === sc.id ? null : c))}
-                            className={cn(
-                              "px-2 py-1.5 border-r text-right text-xs",
-                              v > 0 ? "" : "text-muted-foreground/40",
-                              hoverCol === sc.id && "bg-primary/[0.07]",
-                              div && "bg-amber-500/15 font-bold"
-                            )}
-                            title={div ? `1ª: ${fmtQty(v)} · 2ª: ${fmtQty(q2 ?? 0)} — relance a escola para resolver` : ok ? "conferido ✓" : undefined}
-                          >
-                            {v > 0 ? fmtQty(v) : "·"}
-                          </td>
-                        );
-                      })}
-                      <td className={cn(
-                        "relative px-3 py-1.5 text-right font-bold border-l sticky right-[88px] z-10 w-[104px] min-w-[104px]",
-                        i % 2 === 1 ? "bg-muted" : "bg-card",
-                        over && "text-destructive",
-                      )}>
-                        <span className="absolute inset-0 bg-primary/5" />
-                        <span className="relative">{fmtQty(total)}</span>
-                      </td>
-                      <td className={cn(
-                        "px-2 py-1.5 text-right text-xs border-l sticky right-0 z-10 w-[88px] min-w-[88px]",
-                        i % 2 === 1 ? "bg-muted" : "bg-card",
-                        over ? "text-destructive font-semibold" : "text-muted-foreground",
-                      )}>
-                        <div className="flex flex-col items-end leading-tight" title={saldoTitle(p)}>
-                          <span className="whitespace-nowrap">{fmtQty(p.balance)}</span>
-                          {(p.saldos?.length ?? 0) > 1 && (
-                            <span className="text-[9px] font-semibold text-primary/80 whitespace-nowrap">
-                              {p.saldos!.length} forn. · soma
-                            </span>
-                          )}
-                          {p.isStockable && <span className="text-[9px] text-muted-foreground/70">CD</span>}
-                        </div>
-                      </td>
-                    </tr>
+                    <th
+                      key={s.id}
+                      onMouseEnter={() => setHoverCol(s.id)}
+                      onMouseLeave={() => setHoverCol((c) => (c === s.id ? null : c))}
+                      className={cn(
+                        "relative px-1.5 py-1.5 border-r border-b border-border bg-muted text-xs whitespace-nowrap transition-colors",
+                        pendente && isAberta && "bg-amber-500/[0.08] hover:bg-amber-500/[0.16]",
+                        active && "bg-primary/10",
+                        isAberta ? "cursor-pointer" : "cursor-default",
+                      )}
+                      onClick={() => isAberta && onRelaunch(s)}
+                      onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && isAberta) { e.preventDefault(); onRelaunch(s); } }}
+                      tabIndex={isAberta ? 0 : undefined}
+                      role={isAberta ? "button" : undefined}
+                      title={`${s.name} — ${label}${isAberta ? " · clique para relançar (2ª digitação)" : ""}`}
+                    >
+                      <div className={cn("absolute top-0 inset-x-0 h-[3px]", phaseOf(s.phase).bar)} />
+                      <div className="pt-0.5 flex flex-col items-center gap-0.5 min-w-[74px]">
+                        <span className="inline-block max-w-[82px] truncate align-bottom font-semibold">{shortName(s.name)}</span>
+                        <span className={cn("flex items-center h-3 gap-0.5", CHECK_META[state].text)}>
+                          {state === "conferida" ? <Check className="w-3 h-3" />
+                            : state === "divergente" ? <AlertTriangle className="w-3 h-3" />
+                              : chk.itens === 0 ? null
+                                : <span className={cn("w-2 h-2 rounded-full", CHECK_META[state].dot)} />}
+                          {pendente && isAberta && <RefreshCw className="w-2.5 h-2.5 opacity-60" />}
+                        </span>
+                      </div>
+                    </th>
                   );
                 })}
-                {productsShown.length === 0 && (
-                  <tr><td colSpan={confSchools.length + 3} className="p-8 text-center text-sm text-muted-foreground">
-                    {term ? "Nenhum item encontrado com essa busca." : "Nenhum lançamento nesta semana ainda."}
-                  </td></tr>
-                )}
-              </tbody>
-              <tfoot className="sticky bottom-0 bg-muted">
-                <tr>
-                  <td className="px-3 py-1.5 font-semibold text-xs sticky left-0 bg-muted z-10">R$ estimado</td>
-                  {confSchools.map((sc) => (
-                    <td key={sc.id} className={cn("px-2 py-1.5 text-right text-[11px] text-muted-foreground border-r", hoverCol === sc.id && "bg-primary/10")}>
-                      {schoolValue(sc.id) > 0 ? fmtMoney(schoolValue(sc.id)) : "—"}
+              </tr>
+            </thead>
+            <tbody>
+              {productsShown.map((p, i) => {
+                const total = data.schools.reduce((s, sc) => s + (data.cells[sc.id]?.[p.id] ?? 0), 0);
+                const over = total > p.balance;
+                const rowSolidBg = i % 2 === 1 ? "bg-muted" : "bg-card";
+                return (
+                  <tr key={p.id} className={cn("hover:bg-muted/35 transition-colors", i % 2 === 1 && "bg-muted/[0.15]")}>
+                    <td className={cn("px-3.5 py-1.5 border-b border-r border-border/75 sticky left-0 z-10 min-w-[170px]", rowSolidBg)}>
+                      <div
+                        className="text-xs font-semibold truncate"
+                        title={p.licitName && p.licitName !== p.name ? `${p.name}\nLicitação: ${p.licitName}` : p.name}
+                      >
+                        {p.name}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground">{p.unit} · {p.category}</div>
                     </td>
-                  ))}
-                  <td className="px-3 py-1.5 text-right text-xs font-bold text-primary border-r bg-muted sticky right-0 z-20 w-[192px] min-w-[192px]" colSpan={2}>
-                    {totalValue > 0 ? fmtMoney(totalValue) : "—"}
+                    {confSchools.map((sc) => {
+                      const v = data.cells[sc.id]?.[p.id] ?? 0;
+                      const q2 = data.cells2[sc.id]?.[p.id];
+                      const div = q2 !== undefined && Math.abs(q2 - v) >= 0.001;
+                      const ok = q2 !== undefined && !div;
+                      return (
+                        <td
+                          key={sc.id}
+                          onMouseEnter={() => setHoverCol(sc.id)}
+                          onMouseLeave={() => setHoverCol((c) => (c === sc.id ? null : c))}
+                          className={cn(
+                            "px-2 py-1.5 border-b border-r border-border/50 text-right font-mono text-xs transition-colors",
+                            v > 0 ? "text-foreground font-medium" : "text-muted-foreground/35",
+                            hoverCol === sc.id && "bg-primary/[0.07]",
+                            div && "bg-amber-500/15 font-bold text-amber-800 dark:text-amber-300",
+                          )}
+                          title={div ? `1ª: ${fmtQty(v)} · 2ª: ${fmtQty(q2 ?? 0)} — relance a escola para resolver` : ok ? "Conferido ✓" : undefined}
+                        >
+                          {v > 0 ? fmtQty(v) : "·"}
+                        </td>
+                      );
+                    })}
+                    <td className={cn(
+                      "relative px-3 py-1.5 text-right font-mono font-bold border-b border-l border-border sticky right-[87px] z-10 w-[105px] min-w-[105px]",
+                      rowSolidBg,
+                      over && "text-destructive",
+                    )}>
+                      <span className="pointer-events-none absolute inset-0 bg-primary/[0.06]" />
+                      <span className="relative">{fmtQty(total)}</span>
+                    </td>
+                    <td className={cn(
+                      "px-2 py-1.5 text-right font-mono text-xs border-b border-l border-border sticky right-0 z-20 w-[88px] min-w-[88px]",
+                      rowSolidBg,
+                      over ? "text-destructive font-bold" : "text-muted-foreground",
+                    )}>
+                      <div className="flex flex-col items-end leading-tight" title={saldoTitle(p)}>
+                        <span className="whitespace-nowrap">{fmtQty(p.balance)}</span>
+                        {(p.saldos?.length ?? 0) > 1 && (
+                          <span className="text-[9px] font-sans font-semibold text-primary/80 whitespace-nowrap">
+                            {p.saldos!.length} forn.
+                          </span>
+                        )}
+                        {p.isStockable && <span className="text-[9px] font-sans text-muted-foreground/70">CD</span>}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {productsShown.length === 0 && (
+                <tr>
+                  <td colSpan={confSchools.length + 3} className="p-10 text-center text-sm text-muted-foreground">
+                    {term ? "Nenhum item encontrado com essa busca." : "Nenhum lançamento nesta semana ainda."}
                   </td>
                 </tr>
-              </tfoot>
-            </table>
-          </div>
-          <div className="px-4 py-2 border-t text-[11px] text-muted-foreground leading-relaxed shrink-0">
-            ✓ conferida (1ª = 2ª digitação) · ⚠ divergência — relance a escola · ● lançada, sem conferência · R$ estimado usa a média dos preços licitados quando o produto tem mais de um fornecedor.
-          </div>
-        </CardContent>
-      </Card>
-    </TabsContent>
+              )}
+            </tbody>
+            <tfoot className="sticky bottom-0 z-30 bg-muted">
+              <tr className="bg-muted">
+                <td className="px-3.5 py-2 font-bold text-xs sticky left-0 bg-muted z-40 border-t border-r border-border">R$ estimado</td>
+                {confSchools.map((sc) => (
+                  <td key={sc.id} className={cn("px-2 py-2 text-right font-mono text-[11px] text-muted-foreground bg-muted border-t border-r border-border/50", hoverCol === sc.id && "bg-accent")}>
+                    {schoolValue(sc.id) > 0 ? fmtMoney(schoolValue(sc.id)) : "—"}
+                  </td>
+                ))}
+                <td className="px-3 py-2 text-right font-mono text-xs font-bold text-primary border-t border-l border-border bg-muted sticky right-0 z-40 w-[193px] min-w-[193px]" colSpan={2}>
+                  {totalValue > 0 ? fmtMoney(totalValue) : "—"}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <div className="px-4 py-1.5 border-t border-border/80 text-[11px] text-muted-foreground shrink-0 bg-muted/20">
+          ✓ Conferida · ⚠ Divergência · ● A conferir
+        </div>
+      </div>
+    </div>
   );
 }
 
 function Empty({ hint }: { hint: string }) {
   return (
     <div className="p-8 max-w-6xl mx-auto">
-      <div className="rounded-xl border border-dashed p-10 text-center text-muted-foreground text-sm">{hint}</div>
+      <div className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground text-sm">{hint}</div>
     </div>
   );
 }

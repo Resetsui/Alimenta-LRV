@@ -1,17 +1,19 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Geist_Mono } from "next/font/google";
+import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import { Providers } from "@/components/providers";
 
-const inter = Inter({
-  variable: "--font-inter",
+const jakarta = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
 });
 
 export const metadata: Metadata = {
@@ -25,15 +27,11 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#177245" },
-    { media: "(prefers-color-scheme: dark)", color: "#111613" },
+    { media: "(prefers-color-scheme: light)", color: "#0f6b3e" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a0f0c" },
   ],
   width: "device-width",
   initialScale: 1,
-  // v0.54 — maximumScale removido: travar o zoom em 1 é falha de
-  // acessibilidade (WCAG 1.4.4 — o usuário com visão baixa precisa poder
-  // ampliar a página no celular; iOS/Android ignoram o pinch quando há
-  // maximum-scale=1). A UI já suporta texto ampliado (layout flexível).
 };
 
 export default function RootLayout({
@@ -42,15 +40,14 @@ export default function RootLayout({
   return (
     <html lang="pt-BR" suppressHydrationWarning>
       <head>
-        {/* v0.50 — tema aplicado ANTES do primeiro paint: o localStorage só era
-            lido no mount (main-app) e quem usa escuro via um flash claro */}
+        {/* Tema aplicado antes do primeiro paint para evitar flash */}
         <script dangerouslySetInnerHTML={{ __html: 'try{if(localStorage.getItem("lrv-theme")==="dark"){document.documentElement.classList.add("dark")}}catch(e){}' }} />
       </head>
       <body
-        className={`${inter.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
+        className={`${jakarta.variable} ${jetbrainsMono.variable} font-sans antialiased bg-background text-foreground selection:bg-primary/20`}
       >
         <Providers>{children}</Providers>
-        <Toaster position="bottom-right" richColors closeButton duration={2200} />
+        <Toaster position="bottom-right" richColors closeButton duration={2400} />
       </body>
     </html>
   );

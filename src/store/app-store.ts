@@ -121,6 +121,7 @@ export async function api<T = unknown>(url: string, init?: RequestInit): Promise
   // v0.16 — sessão inválida (expirou ou a conta foi desativada): volta para o
   // login em vez de ficar mostrando erro em cada tela
   if (res.status === 401 && typeof window !== "undefined") {
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign("/?sessao=expirada");
     throw new Error("Não autenticado");
   }

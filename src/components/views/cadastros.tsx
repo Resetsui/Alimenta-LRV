@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, useApp, fmtBR, dateOnly, parseQty, fmtMoney } from "@/store/app-store";
 import { cn } from "@/lib/utils";
+import { LayoutGroup, motion } from "framer-motion";
 import { toast } from "sonner";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
 import { semesterOf } from "@/lib/calendar";
@@ -15,7 +16,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -105,6 +105,7 @@ export function CadastrosView() {
   const me = useApp((s) => s.me);
   const [exporting, setExporting] = useState(false);
   const [backing, setBacking] = useState(false);
+  const [tab, setTab] = useState<"escolas" | "produtos" | "fornecedores" | "vinculos" | "usuarios" | "calendario">("escolas");
   // v0.56 — a Nutrição também entra em Cadastros (escolas, produtos,
   // fornecedores e calendário). Continuam só do Adm: a aba Usuários e o
   // backup completo (leva as senhas criptografadas — é o plano B do sistema).
@@ -257,34 +258,66 @@ export function CadastrosView() {
     }
   };
 
+  const tabs = [
+    { id: "escolas" as const, label: "Escolas" },
+    { id: "produtos" as const, label: "Produtos" },
+    { id: "fornecedores" as const, label: "Fornecedores" },
+    ...(canVinculos ? [{ id: "vinculos" as const, label: "Vínculos" }] : []),
+    ...(canUsers ? [{ id: "usuarios" as const, label: "Usuários" }] : []),
+    { id: "calendario" as const, label: "Calendário" },
+  ];
+
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-      <PageHeader icon={Settings} title="Cadastros" desc={canUsers ? "Escolas, produtos, fornecedores, usuários e o calendário do ano." : "Escolas, produtos, fornecedores e o calendário do ano."} className="w-full">
-        {canUsers && <Button size="sm" variant="outline" onClick={backupJson} disabled={backing} data-cad="backup-json" title="Baixa uma cópia COMPLETA do banco em JSON — o plano B do sistema (guarde 1× por semana)">
-          {backing ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <DatabaseBackup className="w-3.5 h-3.5" />}
-          Backup JSON
-        </Button>}
-        <Button size="sm" variant="outline" onClick={exportXlsx} disabled={exporting} data-cad="export-xlsx" title={canUsers ? "Baixa tudo em uma planilha Excel (6 abas)" : "Baixa tudo em uma planilha Excel (5 abas)"}>
+      <PageHeader icon={Settings} title="Cadastros" desc="Base cadastral e calendário letivo" className="w-full">
+        {canUsers && (
+          <Button size="sm" variant="outline" className="h-9" onClick={backupJson} disabled={backing} data-cad="backup-json" title="Baixa cópia completa do banco em JSON">
+            {backing ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <DatabaseBackup className="w-3.5 h-3.5" />}
+            Backup JSON
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className="h-9" onClick={exportXlsx} disabled={exporting} data-cad="export-xlsx">
           {exporting ? <LoaderCircle className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
           Exportar XLSX
         </Button>
       </PageHeader>
-      <Tabs defaultValue="escolas">
-        <TabsList className="flex-wrap h-auto">
-          <TabsTrigger value="escolas">Escolas</TabsTrigger>
-          <TabsTrigger value="produtos">Produtos</TabsTrigger>
-          <TabsTrigger value="fornecedores">Fornecedores</TabsTrigger>
-          {canVinculos && <TabsTrigger value="vinculos">Vínculos</TabsTrigger>}
-          {canUsers && <TabsTrigger value="usuarios">Usuários</TabsTrigger>}
-          <TabsTrigger value="calendario">Calendário</TabsTrigger>
-        </TabsList>
-        <TabsContent value="escolas" className="mt-3"><EscolasTab /></TabsContent>
-        <TabsContent value="produtos" className="mt-3"><ProdutosTab /></TabsContent>
-        <TabsContent value="fornecedores" className="mt-3"><FornecedoresTab /></TabsContent>
-        {canVinculos && <TabsContent value="vinculos" className="mt-3"><VinculosTab /></TabsContent>}
-        {canUsers && <TabsContent value="usuarios" className="mt-3"><UsuariosTab /></TabsContent>}
-        <TabsContent value="calendario" className="mt-3"><CalendarioTab /></TabsContent>
-      </Tabs>
+
+      <LayoutGroup id="cadastros-tabs">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-muted/85 p-1 border border-border/75">
+          {tabs.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  "relative px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap",
+                  active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="cadastros-tab-active"
+                    transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                    className="absolute inset-0 rounded-lg bg-card shadow-xs border border-border/70"
+                  />
+                )}
+                <span className="relative z-10">{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
+
+      <div className="space-y-3">
+        {tab === "escolas" && <EscolasTab />}
+        {tab === "produtos" && <ProdutosTab />}
+        {tab === "fornecedores" && <FornecedoresTab />}
+        {tab === "vinculos" && canVinculos && <VinculosTab />}
+        {tab === "usuarios" && canUsers && <UsuariosTab />}
+        {tab === "calendario" && <CalendarioTab />}
+      </div>
     </div>
   );
 }

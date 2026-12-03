@@ -131,15 +131,17 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
   // abre: traz o que já foi contado nesta contagem
   useEffect(() => {
     if (!open) return;
-    setBusca("");
-    setSituacao("carregando");
-    dirty.current = new Set();
+    let alive = true;
     const id = countId;
     idRef.current = id;
-    if (!id) return;
-    api<{ count: ContagemView }>(`/api/stock/contagem?id=${encodeURIComponent(id)}`)
-      .then((r) => {
-        if (idRef.current !== r.count.id) return;
+    dirty.current = new Set();
+    (async () => {
+      setBusca("");
+      setSituacao("carregando");
+      if (!id) return;
+      try {
+        const r = await api<{ count: ContagemView }>(`/api/stock/contagem?id=${encodeURIComponent(id)}`);
+        if (!alive || idRef.current !== r.count.id) return;
         const d: Record<string, string> = {};
         for (const it of r.count.items ?? []) d[it.productId] = fmtQty(it.contado);
         draftsRef.current = d;
@@ -148,9 +150,14 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
         setObs(obsRef.current);
         setDetail(r.count);
         setSituacao("pronto");
-      })
-      .catch((e) => { toast.error((e as Error).message); onOpenChange(false); });
-  }, [open, countId]);
+      } catch (e) {
+        if (!alive) return;
+        toast.error((e as Error).message);
+        onOpenChange(false);
+      }
+    })();
+    return () => { alive = false; };
+  }, [open, countId, onOpenChange]);
 
   // fechar só depois de salvar o que foi digitado (X, Esc e clique fora passam por aqui)
   const fechar = useCallback(async () => {

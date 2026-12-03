@@ -8,12 +8,11 @@ import { PHASE_ORDER, phaseOf } from "@/lib/phases";
 import { shortSchool } from "@/lib/school-format";
 import { semesterOf, fmtBR } from "@/lib/calendar";
 import { toast } from "sonner";
+import { LayoutGroup, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Card, CardContent } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   FileBarChart, LoaderCircle, FileSpreadsheet, Printer, School, LayoutGrid,
@@ -21,7 +20,8 @@ import {
   ArrowUp, ArrowDown, ChevronsUpDown, Landmark,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
-import { CatDot } from "@/lib/cat-tone";
+import { AnimatedNumber } from "@/components/animated-number";
+import { CatDot, catRowWash, catTone } from "@/lib/cat-tone";
 
 // Relatórios v0.12 — repaginação v0.11 + ajustes pedidos pelo gestor.
 // O que o gestor pediu, e onde está nesta tela:
@@ -236,26 +236,35 @@ export function RelatoriosView() {
   const [bethaWeeks, setBethaWeeks] = useState<{ id: string; startDate: string; endDate: string; monthIndex: number }[]>([]);
   const [bethaBusy, setBethaBusy] = useState(false);
 
-  // semanas do ano escolhido — só carrega quando o popover abre (o ano é o
-  // mesmo seletor da tela); trocar de ano limpa a semana marcada
+  // semanas do ano escolhido — só carrega quando o popover abre
   useEffect(() => {
     if (!bethaOpen) return;
+    let alive = true;
     api<{ weeks: { id: string; startDate: string; endDate: string; monthIndex: number }[] }>(`/api/weeks?year=${year}`)
-      .then((r) => setBethaWeeks(r.weeks ?? []))
-      .catch(() => setBethaWeeks([]));
-    setBethaWeek("");
+      .then((r) => {
+        if (!alive) return;
+        setBethaWeeks(r.weeks ?? []);
+        setBethaWeek("");
+      })
+      .catch(() => {
+        if (!alive) return;
+        setBethaWeeks([]);
+        setBethaWeek("");
+      });
+    return () => { alive = false; };
   }, [bethaOpen, year]);
 
-  // o mês do Betha nasce do filtro da tela, mas o popover tem o dele — o
-  // export é semana/mês e não depende da aba (mensal/semestral/anual) ativa
   const semanasDoMes = bethaWeeks
     .filter((w) => w.monthIndex === bethaMonth)
     .sort((a, b) => a.startDate.localeCompare(b.startDate));
 
   // catálogo de unidades (filtro) + anos disponíveis (do calendário real)
   useEffect(() => {
+    let alive = true;
+    const currentYear = new Date().getFullYear();
     api<{ schools: Record<string, unknown>[] }>("/api/schools")
       .then((r) => {
+        if (!alive) return;
         const list = (r.schools ?? [])
           .filter((s) => s.active)
           .map((s) => ({
@@ -269,47 +278,50 @@ export function RelatoriosView() {
       .catch(() => {});
     api<{ weeks: { year: number }[] }>("/api/weeks")
       .then((r) => {
+        if (!alive) return;
         const ys = [...new Set((r.weeks ?? []).map((w) => w.year))].sort((a, b) => b - a);
-        if (!ys.includes(now.getFullYear())) ys.push(now.getFullYear());
+        if (!ys.includes(currentYear)) ys.push(currentYear);
         ys.sort((a, b) => b - a);
         setYears(ys);
       })
       .catch(() => {});
+    return () => { alive = false; };
   }, []);
 
   const selKey = [...sel].sort().join(",");
-  // v0.43 — same seqRef as the dashboard: quick change of period/filter while
-  // the previous response is in flight → the OLD one (from the previous period)
-  // is discarded; only the response of the CURRENT selection updates the screen.
   const loadSeq = useRef(0);
-  const load = async () => {
-    const mySeq = ++loadSeq.current;
-    setLoading(true);
-    try {
-      const q = new URLSearchParams({ type, year: String(year) });
-      if (type === "month") q.set("month", String(month));
-      if (type === "semester") q.set("semester", String(semester));
-      if (sel.size > 0) q.set("schoolIds", selKey);
-      const r = await api<ReportData>(`/api/reports?${q.toString()}`);
-      if (mySeq !== loadSeq.current) return; // the selection has already changed
-      setData(r);
-    } catch (e) {
-      if (mySeq !== loadSeq.current) return;
-      toast.error((e as Error).message);
-    } finally {
-      if (mySeq === loadSeq.current) setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-    // período/filtro mudou → volta à ordenação padrão (as colunas de tempo
-    // mudam de lugar, as chaves t<i> ficariam velhas)
+
+  const resetSorts = () => {
     setRankSort({ key: "custo", dir: -1 });
     setProdSort(null);
     setMatSort(null);
+  };
+
+  useEffect(() => {
+    let alive = true;
+    const mySeq = ++loadSeq.current;
+    (async () => {
+      setLoading(true);
+      try {
+        const q = new URLSearchParams({ type, year: String(year) });
+        if (type === "month") q.set("month", String(month));
+        if (type === "semester") q.set("semester", String(semester));
+        if (selKey) q.set("schoolIds", selKey);
+        const r = await api<ReportData>(`/api/reports?${q.toString()}`);
+        if (!alive || mySeq !== loadSeq.current) return;
+        setData(r);
+      } catch (e) {
+        if (!alive || mySeq !== loadSeq.current) return;
+        toast.error((e as Error).message);
+      } finally {
+        if (alive && mySeq === loadSeq.current) setLoading(false);
+      }
+    })();
+    return () => { alive = false; };
   }, [type, year, month, semester, selKey]);
 
   const toggleSchool = (id: string) => {
+    resetSorts();
     setSel((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -580,7 +592,7 @@ export function RelatoriosView() {
   return (
     <>
       <div className="p-4 sm:p-6 max-w-[1600px] mx-auto space-y-4">
-        <PageHeader icon={FileBarChart} title="Relatórios" desc="Consumo e custo por item, categoria e escola — mensal, semestral e anual. Valores estimados pelo preço licitado." className="w-full">
+        <PageHeader icon={FileBarChart} title="Relatórios" desc="Consumo e custo estimado por período, categoria e unidade" className="w-full">
           <Button variant="outline" onClick={exportXlsx} disabled={!data || data.rows.length === 0}>
             <FileSpreadsheet className="w-4 h-4" /> XLSX
           </Button>
@@ -648,43 +660,72 @@ export function RelatoriosView() {
           </Button>
         </PageHeader>
 
-        {/* filtros: período + unidades (1, várias ou todas) */}
-        <div className="flex flex-wrap gap-2 items-center">
-          <Tabs value={type} onValueChange={(v) => setType(v as typeof type)}>
-            <TabsList>
-              <TabsTrigger value="month">Mensal</TabsTrigger>
-              <TabsTrigger value="semester">Semestral</TabsTrigger>
-              <TabsTrigger value="year">Anual</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
-            <SelectTrigger className="w-24 h-9"><SelectValue /></SelectTrigger>
+        {/* Barra de filtros: período com abas de mola + unidades */}
+        <div className="surface-panel rounded-2xl px-3.5 py-2.5 flex flex-wrap gap-2 items-center">
+          <LayoutGroup id="relatorios-period-tabs">
+            <div className="inline-flex items-center gap-1 rounded-xl bg-muted/85 p-1 border border-border/75">
+              {([
+                ["month", "Mensal"],
+                ["semester", "Semestral"],
+                ["year", "Anual"],
+              ] as const).map(([val, label]) => {
+                const active = type === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => { resetSorts(); setType(val); }}
+                    className={cn(
+                      "relative px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap",
+                      active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="relatorios-period-tab"
+                        transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                        className="absolute inset-0 rounded-lg bg-card shadow-xs border border-border/70"
+                      />
+                    )}
+                    <span className="relative z-10">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
+
+          <Select value={String(year)} onValueChange={(v) => { resetSorts(); setYear(Number(v)); }}>
+            <SelectTrigger className="w-24 h-9 bg-background"><SelectValue /></SelectTrigger>
             <SelectContent>
               {years.map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
             </SelectContent>
           </Select>
+
           {type === "month" && (
-            <Select value={String(month)} onValueChange={(v) => setMonth(Number(v))}>
-              <SelectTrigger className="w-36 h-9"><SelectValue /></SelectTrigger>
+            <Select value={String(month)} onValueChange={(v) => { resetSorts(); setMonth(Number(v)); }}>
+              <SelectTrigger className="w-36 h-9 bg-background"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {MESES.slice(2).map((m, i) => <SelectItem key={m} value={String(i + 2)}>{m}</SelectItem>)}
               </SelectContent>
             </Select>
           )}
+
           {type === "semester" && (
-            <Select value={String(semester)} onValueChange={(v) => setSemester(Number(v) === 2 ? 2 : 1)}>
-              <SelectTrigger className="w-40 h-9"><SelectValue /></SelectTrigger>
+            <Select value={String(semester)} onValueChange={(v) => { resetSorts(); setSemester(Number(v) === 2 ? 2 : 1); }}>
+              <SelectTrigger className="w-44 h-9 bg-background"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="1">1º semestre (fev–jul)</SelectItem>
                 <SelectItem value="2">2º semestre (ago–dez)</SelectItem>
               </SelectContent>
             </Select>
           )}
+
           <div className="h-6 w-px bg-border mx-1 hidden sm:block" />
+
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" className="h-9 max-w-[320px]" data-rep="school-select">
-                <School className="w-4 h-4 shrink-0" />
+              <Button variant="outline" className="h-9 max-w-[320px] bg-background" data-rep="school-select">
+                <School className="w-4 h-4 shrink-0 text-primary" />
                 <span className="truncate">{selLabel}</span>
                 <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60" />
               </Button>
@@ -692,7 +733,7 @@ export function RelatoriosView() {
             <PopoverContent className="w-80 p-0" align="start">
               <div className="flex items-center justify-between px-3 py-2 border-b">
                 <span className="text-sm font-semibold">Unidades</span>
-                <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setSel(new Set())}>
+                <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { resetSorts(); setSel(new Set()); }}>
                   todas
                 </Button>
               </div>
@@ -702,7 +743,7 @@ export function RelatoriosView() {
                   return (
                     <label
                       key={s.id}
-                      className="flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-accent cursor-pointer text-sm"
+                      className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-accent cursor-pointer text-sm"
                     >
                       <Checkbox
                         checked={sel.has(s.id)}
@@ -711,8 +752,8 @@ export function RelatoriosView() {
                       />
                       <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", meta.dot)} />
                       <span className="flex-1 truncate">{s.name}</span>
-                      <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
-                        {s.isProduction ? "produção" : `${s.students} alunos`}
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums shrink-0">
+                        {s.isProduction ? "produção" : `${s.students} al.`}
                       </span>
                     </label>
                   );
@@ -725,485 +766,517 @@ export function RelatoriosView() {
               </div>
             </PopoverContent>
           </Popover>
+
           {sel.size > 0 && (
             <button
-              onClick={() => setSel(new Set())}
-              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-md border bg-muted/50 text-xs hover:bg-muted"
+              type="button"
+              onClick={() => { resetSorts(); setSel(new Set()); }}
+              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border bg-muted/60 text-xs font-medium hover:bg-muted transition-colors"
               title="Remover filtro de unidades"
             >
-              <X className="w-3 h-3" /> filtro
+              <X className="w-3 h-3" /> limpar unidades
             </button>
           )}
         </div>
 
         {loading && (
-          // v0.30 — linhas pulsando no lugar do spinner
-          <div className="space-y-2">
-            {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="h-9 rounded-lg bg-accent animate-pulse" />)}
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[0, 1, 2, 3].map((i) => <div key={i} className="h-24 rounded-2xl bg-accent animate-pulse" />)}
+            </div>
+            <div className="grid gap-3 lg:grid-cols-2">
+              <div className="h-64 rounded-2xl bg-accent animate-pulse" />
+              <div className="h-64 rounded-2xl bg-accent animate-pulse" />
+            </div>
           </div>
         )}
 
         {!loading && data && data.rows.length === 0 && (
-          <Card>
-            <CardContent className="p-10 text-center text-muted-foreground">
-              <FileBarChart className="w-8 h-8 mx-auto mb-3 opacity-40" />
-              <div className="font-medium text-foreground">Sem lançamentos neste período</div>
-              <div className="text-sm mt-1">
-                Nenhum pedido foi lançado pelas unidades em {data.period.label}
-                {sel.size > 0 ? " para as unidades selecionadas" : ""}.
-              </div>
-            </CardContent>
-          </Card>
+          <div className="surface-panel rounded-2xl p-12 text-center text-muted-foreground space-y-2">
+            <span className="w-12 h-12 rounded-2xl bg-muted grid place-items-center mx-auto">
+              <FileBarChart className="w-6 h-6 opacity-50" />
+            </span>
+            <div className="font-semibold text-base text-foreground">Sem lançamentos neste período</div>
+            <div className="text-sm max-w-md mx-auto">
+              Nenhum pedido foi lançado pelas unidades em {data.period.label}
+              {sel.size > 0 ? " para as unidades selecionadas" : ""}. Experimente trocar o mês ou abrir a visão Semestral / Anual.
+            </div>
+          </div>
         )}
 
         {!loading && data && data.rows.length > 0 && (
           <>
-            {/* ── cards de resumo ─────────────────────────────────────────── */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-rep="cards">
-              <Card><CardContent className="p-4">
-                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <Wallet className="w-3.5 h-3.5" /> custo total estimado
+            {/* ── 4 KPIs animados ─────────────────────────────────────────── */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-rep="cards">
+              <div className="surface-panel rounded-2xl p-4 space-y-1">
+                <div className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-primary" /> Custo total estimado
                 </div>
-                <div className="text-2xl font-bold tabular-nums">{fmtMoney(data.totals.custo)}</div>
-                {isYear && (
-                  <div className="text-[11px] text-muted-foreground mt-0.5">
-                    1º sem {fmtMoney(data.totals.custoSem1)} · 2º sem {fmtMoney(data.totals.custoSem2)}
-                  </div>
-                )}
-                <div className="text-[11px] text-muted-foreground">qtd × preço licitado</div>
-              </CardContent></Card>
-              <Card><CardContent className="p-4">
-                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <CalendarDays className="w-3.5 h-3.5" /> custo por aluno/dia
+                <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground">
+                  <AnimatedNumber value={data.totals.custo} format={(n) => fmtMoney(Math.round(n * 100) / 100)} />
                 </div>
-                <div className="text-2xl font-bold tabular-nums">
-                  {data.totals.custoAlunoDia === null ? "—" : fmtMoney3(data.totals.custoAlunoDia)}
+                <div className="text-[11px] text-muted-foreground tabular-nums">
+                  {data.period.semanasComDados} sem. · {data.period.diasLetivos} dias letivos
+                  {data.period.abertas > 0 && (
+                    <span className="text-amber-700 dark:text-amber-400 font-medium"> ({data.period.abertas} aberta)</span>
+                  )}
                 </div>
-                <div className="text-[11px] text-muted-foreground">custo ÷ (alunos × dias letivos)</div>
-              </CardContent></Card>
-              <Card><CardContent className="p-4">
-                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <UtensilsCrossed className="w-3.5 h-3.5" /> custo por refeição
+              </div>
+
+              <div className="surface-panel rounded-2xl p-4 space-y-1">
+                <div className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                  <CalendarDays className="w-3.5 h-3.5 text-primary" /> Custo por aluno/dia
                 </div>
-                <div className="text-2xl font-bold tabular-nums">
-                  {data.totals.custoRefeicao === null ? "—" : fmtMoney3(data.totals.custoRefeicao)}
+                <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground">
+                  {data.totals.custoAlunoDia === null
+                    ? "—"
+                    : <AnimatedNumber value={data.totals.custoAlunoDia} format={(n) => fmtMoney3(n)} />}
                 </div>
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-[11px] text-muted-foreground tabular-nums">
+                  {data.totals.alunos.toLocaleString("pt-BR")} alunos atendidos
+                </div>
+              </div>
+
+              <div className="surface-panel rounded-2xl p-4 space-y-1">
+                <div className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                  <UtensilsCrossed className="w-3.5 h-3.5 text-primary" /> Custo por refeição
+                </div>
+                <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground">
+                  {data.totals.custoRefeicao === null
+                    ? "—"
+                    : <AnimatedNumber value={data.totals.custoRefeicao} format={(n) => fmtMoney3(n)} />}
+                </div>
+                <div className="text-[11px] text-muted-foreground tabular-nums">
                   {data.totals.refeicoes.toLocaleString("pt-BR")} refeições no período
                 </div>
-              </CardContent></Card>
-              <Card><CardContent className="p-4">
-                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <Activity className="w-3.5 h-3.5" /> custo médio por {mediaLabel}
+              </div>
+
+              <div className="surface-panel rounded-2xl p-4 space-y-1">
+                <div className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-primary" /> Média por {mediaLabel}
                 </div>
-                <div className="text-2xl font-bold tabular-nums">{fmtMoney(custoMedio)}</div>
-                <div className="text-[11px] text-muted-foreground">
-                  custo ÷ {data.timeCols.length} {type === "month" ? "semanas" : "meses"} com lançamento
+                <div className="font-mono text-2xl font-bold tracking-tight tabular-nums text-foreground">
+                  <AnimatedNumber value={custoMedio} format={(n) => fmtMoney(Math.round(n * 100) / 100)} />
                 </div>
-              </CardContent></Card>
-              <Card><CardContent className="p-4">
-                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                  <FileBarChart className="w-3.5 h-3.5" /> período
+                <div className="text-[11px] text-muted-foreground tabular-nums">
+                  {data.timeCols.length} {data.timeCols.length === 1 ? (type === "month" ? "semana" : "mês") : (type === "month" ? "semanas" : "meses")} com dados
                 </div>
-                <div className="font-bold">{data.period.label}</div>
-                <div className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
-                  {data.period.semanasComDados} semanas com lançamento
-                  {data.period.abertas > 0 && <span className="text-amber-600 dark:text-amber-400"> ({data.period.abertas} aberta(s))</span>}<br />
-                  {data.period.diasLetivos} dias letivos · de {data.period.de} a {data.period.ate}
-                </div>
-              </CardContent></Card>
+              </div>
             </div>
 
-            {/* ── categorias + tendência ──────────────────────────────────── */}
-            <div className="grid gap-3 lg:grid-cols-2">
-              <Card data-rep="categorias">
-                <CardContent className="p-0">
-                  <div className="flex items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
-                    <LayoutGrid className="w-4 h-4 text-primary" />
-                    <span className="text-sm font-semibold">Investimento por categoria</span>
-                    <span className="text-xs text-muted-foreground ml-auto">
-                      % do custo total do período
-                    </span>
-                  </div>
-                  <div className="p-4 space-y-3">
-                    {data.byCategory.map((c) => (
-                      <div key={c.category} data-rep="catbar">
-                        <div className="flex items-baseline justify-between gap-2 text-sm mb-1">
-                          <span className="font-medium min-w-0 break-words" title={`${c.category}${c.top ? ` — principal item: ${c.top}` : ""}`}>
-                            <CatDot cat={c.category} className="mr-1.5" />{c.category}
-                            <span className="text-muted-foreground font-normal"> · {c.itens} itens</span>
+            {/* ── Categorias (cor estável + animação) + Tendência ────────── */}
+            <div className="grid gap-4 lg:grid-cols-2">
+              <section className="surface-panel rounded-2xl overflow-hidden flex flex-col" data-rep="categorias">
+                <div className="flex items-center gap-2 px-5 py-3.5 border-b border-border/80 bg-muted/20">
+                  <LayoutGrid className="w-4 h-4 text-primary" />
+                  <h3 className="text-sm font-bold tracking-tight">Investimento por categoria</h3>
+                  <span className="text-xs text-muted-foreground ml-auto">
+                    % do custo total
+                  </span>
+                </div>
+                <div className="p-5 space-y-3.5 flex-1">
+                  {data.byCategory.map((c, idx) => {
+                    const tone = catTone(c.category);
+                    const pctWidth = Math.max(2, (c.value / maxCat) * 100);
+                    return (
+                      <div key={c.category} data-rep="catbar" className="group">
+                        <div className="flex items-baseline justify-between gap-2 text-xs mb-1.5">
+                          <span className="font-semibold min-w-0 truncate" title={`${c.category}${c.top ? ` — principal item: ${c.top}` : ""}`}>
+                            <CatDot cat={c.category} className="mr-1.5" />
+                            {c.category}
+                            <span className="text-muted-foreground font-normal"> · {c.itens} it.</span>
                             {c.top && (
-                              <span className="text-muted-foreground font-normal"> · principal: {c.top}</span>
+                              <span className="text-muted-foreground font-normal hidden sm:inline"> · {c.top}</span>
                             )}
                           </span>
-                          <span className="tabular-nums shrink-0">
-                            <b>{fmtMoney(c.value)}</b>
+                          <span className="font-mono tabular-nums shrink-0">
+                            <strong className="text-foreground">{fmtMoney(c.value)}</strong>
                             <span className="text-muted-foreground"> · {c.pct.toFixed(1)}%</span>
                           </span>
                         </div>
-                        <div className="h-2.5 bg-muted rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-primary/80 rounded-full"
-                            style={{ width: `${(c.value / maxCat) * 100}%` }}
+                        <div className="h-2 bg-muted rounded-full overflow-hidden">
+                          <motion.div
+                            initial={{ scaleX: 0 }}
+                            animate={{ scaleX: pctWidth / 100 }}
+                            transition={{ duration: 0.45, delay: Math.min(idx * 0.04, 0.25), ease: [0.16, 1, 0.3, 1] }}
+                            style={{ transformOrigin: "left" }}
+                            className={cn("h-full w-full rounded-full opacity-85 group-hover:opacity-100 transition-opacity", tone.dot)}
                           />
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
+                    );
+                  })}
+                </div>
+              </section>
 
-              <Card data-rep="tendencia">
-                <CardContent className="p-0">
-                  <div className="flex items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
-                    <TrendingUp className="w-4 h-4 text-primary" />
-                    <span className="text-sm font-semibold">{trendTitle}</span>
-                    <span className="text-xs text-muted-foreground ml-auto">custo estimado (R$)</span>
-                  </div>
-                  <div className="p-4">
-                    <div className="flex items-end gap-2 h-40">
-                      {data.timeCols.map((tc) => (
-                        <div key={tc.key} className="flex-1 min-w-0 flex flex-col items-center gap-1 h-full justify-end">
-                          <span className="text-[10px] font-medium tabular-nums truncate w-full text-center" title={fmtMoney(tc.custo)}>
+              <section className="surface-panel rounded-2xl overflow-hidden flex flex-col" data-rep="tendencia">
+                <div className="flex items-center gap-2 px-5 py-3.5 border-b border-border/80 bg-muted/20">
+                  <TrendingUp className="w-4 h-4 text-primary" />
+                  <h3 className="text-sm font-bold tracking-tight">{trendTitle}</h3>
+                  <span className="text-xs text-muted-foreground ml-auto">custo estimado (R$)</span>
+                </div>
+                <div className="p-5 flex-1 flex flex-col justify-end">
+                  <div className="relative flex items-end gap-3 h-48 pt-6">
+                    {/* Linhas-guia sutis */}
+                    <div aria-hidden className="pointer-events-none absolute inset-x-0 top-6 bottom-6 flex flex-col justify-between">
+                      <div className="border-t border-dashed border-border/70" />
+                      <div className="border-t border-dashed border-border/50" />
+                      <div className="border-t border-border/80" />
+                    </div>
+
+                    {data.timeCols.map((tc, idx) => {
+                      const heightPct = Math.max((tc.custo / maxTrend) * 100, 3);
+                      return (
+                        <div key={tc.key} className="group relative z-10 flex-1 min-w-0 flex flex-col items-center gap-1.5 h-full justify-end">
+                          <span className="font-mono text-[10px] font-semibold text-muted-foreground group-hover:text-foreground tabular-nums truncate w-full text-center transition-colors" title={fmtMoney(tc.custo)}>
                             {fmtMoney(tc.custo)}
                           </span>
-                          <div
-                            className="w-full max-w-16 rounded-t-md bg-primary/80 hover:bg-primary transition-colors"
-                            style={{ height: `${Math.max((tc.custo / maxTrend) * 100, 2)}%` }}
-                            title={`${tc.label}: ${fmtMoney(tc.custo)}`}
-                          />
-                          <span className="text-[10px] text-muted-foreground truncate w-full text-center">{tc.label}</span>
+                          <div className="w-full flex-1 flex items-end justify-center">
+                            <motion.div
+                              initial={{ scaleY: 0 }}
+                              animate={{ scaleY: 1 }}
+                              transition={{ duration: 0.45, delay: Math.min(idx * 0.05, 0.3), ease: [0.16, 1, 0.3, 1] }}
+                              style={{ height: `${heightPct}%`, transformOrigin: "bottom" }}
+                              className="w-full max-w-14 rounded-t-lg bg-primary/80 group-hover:bg-primary transition-colors shadow-xs"
+                              title={`${tc.label}: ${fmtMoney(tc.custo)}`}
+                            />
+                          </div>
+                          <span className="font-mono text-[11px] font-medium text-muted-foreground truncate w-full text-center">
+                            {tc.label}
+                          </span>
                         </div>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </section>
             </div>
 
-            {/* ── ranking de unidades ─────────────────────────────────────── */}
-            <Card data-rep="ranking">
-              <CardContent className="p-0">
-                <div className="flex items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
-                  <School className="w-4 h-4 text-primary" />
-                  <span className="text-sm font-semibold">Ranking de unidades por gasto</span>
-                  <span className="text-xs text-muted-foreground ml-auto">
-                    {data.bySchool.length} unidades · clique no título da coluna para ordenar · na linha para ver só ela
-                  </span>
-                </div>
-                <div className="overflow-auto thin-scroll max-h-[28rem]">
-                  <table className="text-sm tabular-nums w-full" style={{ minWidth: isYear ? 980 : 760 }}>
-                    <thead className="sticky top-0 bg-muted z-10">
-                      <tr className="text-xs uppercase tracking-wide text-muted-foreground">
-                        <th className="text-left px-3 py-2">#</th>
-                        <th className="text-left px-3 py-2">
-                          <SortBtn label="Unidade" sortKey="name" active={rankSort.key === "name"} dir={rankSort.dir} onClick={() => clickRank("name", 1)} />
+            {/* ── Ranking de unidades ─────────────────────────────────────── */}
+            <section className="surface-panel rounded-2xl overflow-hidden" data-rep="ranking">
+              <div className="flex flex-wrap items-center gap-2 px-5 py-3.5 border-b border-border/80 bg-muted/20">
+                <School className="w-4 h-4 text-primary" />
+                <h3 className="text-sm font-bold tracking-tight">Ranking de unidades por gasto</h3>
+                <span className="text-xs text-muted-foreground ml-auto font-mono">
+                  {data.bySchool.length} unidades
+                </span>
+              </div>
+              <div className="overflow-auto thin-scroll max-h-[28rem]">
+                <table className="text-sm tabular-nums w-full border-collapse" style={{ minWidth: isYear ? 980 : 760 }}>
+                  <thead className="sticky top-0 bg-muted z-10">
+                    <tr className="text-[11px] uppercase tracking-wider text-muted-foreground border-b border-border">
+                      <th className="text-left px-3.5 py-2.5">#</th>
+                      <th className="text-left px-3 py-2.5">
+                        <SortBtn label="Unidade" sortKey="name" active={rankSort.key === "name"} dir={rankSort.dir} onClick={() => clickRank("name", 1)} />
+                      </th>
+                      <th className="text-right px-3 py-2.5">
+                        <SortBtn label="Alunos" sortKey="students" active={rankSort.key === "students"} dir={rankSort.dir} onClick={() => clickRank("students")} />
+                      </th>
+                      <th className="text-right px-3 py-2.5">
+                        <SortBtn label="Dias" sortKey="dias" active={rankSort.key === "dias"} dir={rankSort.dir} onClick={() => clickRank("dias")} />
+                      </th>
+                      <th className="text-right px-3 py-2.5">
+                        <SortBtn label="Itens" sortKey="itens" active={rankSort.key === "itens"} dir={rankSort.dir} onClick={() => clickRank("itens")} />
+                      </th>
+                      {isYear && (
+                        <th className="text-right px-3 py-2.5">
+                          <SortBtn label="Custo 1º sem" sortKey="custoSem1" active={rankSort.key === "custoSem1"} dir={rankSort.dir} onClick={() => clickRank("custoSem1")} />
                         </th>
-                        <th className="text-right px-3 py-2">
-                          <SortBtn label="Alunos" sortKey="students" active={rankSort.key === "students"} dir={rankSort.dir} onClick={() => clickRank("students")} />
+                      )}
+                      {isYear && (
+                        <th className="text-right px-3 py-2.5">
+                          <SortBtn label="Custo 2º sem" sortKey="custoSem2" active={rankSort.key === "custoSem2"} dir={rankSort.dir} onClick={() => clickRank("custoSem2")} />
                         </th>
-                        <th className="text-right px-3 py-2">
-                          <SortBtn label="Dias" sortKey="dias" active={rankSort.key === "dias"} dir={rankSort.dir} onClick={() => clickRank("dias")} />
-                        </th>
-                        <th className="text-right px-3 py-2">
-                          <SortBtn label="Itens" sortKey="itens" active={rankSort.key === "itens"} dir={rankSort.dir} onClick={() => clickRank("itens")} />
-                        </th>
-                        {isYear && (
-                          <th className="text-right px-3 py-2">
-                            <SortBtn label="Custo 1º sem" sortKey="custoSem1" active={rankSort.key === "custoSem1"} dir={rankSort.dir} onClick={() => clickRank("custoSem1")} />
-                          </th>
-                        )}
-                        {isYear && (
-                          <th className="text-right px-3 py-2">
-                            <SortBtn label="Custo 2º sem" sortKey="custoSem2" active={rankSort.key === "custoSem2"} dir={rankSort.dir} onClick={() => clickRank("custoSem2")} />
-                          </th>
-                        )}
-                        <th className="text-right px-3 py-2 bg-primary/10">
-                          <SortBtn label="Custo total" sortKey="custo" active={rankSort.key === "custo"} dir={rankSort.dir} onClick={() => clickRank("custo")} />
-                        </th>
-                        <th className="text-right px-3 py-2">
-                          <SortBtn label="R$/aluno-dia" sortKey="custoAlunoDia" active={rankSort.key === "custoAlunoDia"} dir={rankSort.dir} onClick={() => clickRank("custoAlunoDia")} />
-                        </th>
-                        <th className="text-right px-3 py-2">
-                          <SortBtn label="R$/refeição" sortKey="custoRefeicao" active={rankSort.key === "custoRefeicao"} dir={rankSort.dir} onClick={() => clickRank("custoRefeicao")} />
-                        </th>
-                        <th className="text-right px-3 py-2">%</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {schoolsSorted.map((s, i) => {
-                        const meta = phaseOf(s.phase);
-                        const pct = data.totals.custo > 0 ? (s.custo / data.totals.custo) * 100 : 0;
-                        return (
-                          <tr
-                            key={s.schoolId}
-                            onClick={() => setSel(new Set([s.schoolId]))}
-                            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(new Set([s.schoolId])); } }}
-                            tabIndex={0}
-                            role="button"
-                            className="border-b hover:bg-accent/50 cursor-pointer"
-                            title={`Ver relatório detalhado de ${s.name}`}
-                          >
-                            <td className="px-3 py-1.5 text-xs text-muted-foreground">{i + 1}</td>
-                            <td className="px-3 py-1.5 font-medium whitespace-nowrap">
-                              <span className={cn("w-1.5 h-1.5 rounded-full inline-block mr-1.5", meta.dot)} />
-                              {s.name}
-                            </td>
-                            <td className="px-3 py-1.5 text-right text-muted-foreground">{s.isProduction ? "—" : s.students}</td>
-                            <td className="px-3 py-1.5 text-right text-muted-foreground">{s.dias}</td>
-                            <td className="px-3 py-1.5 text-right text-muted-foreground">{s.itens}</td>
-                            {isYear && <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney(s.custoSem1)}</td>}
-                            {isYear && <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney(s.custoSem2)}</td>}
-                            <td className="px-3 py-1.5 text-right font-bold bg-primary/5">{fmtMoney(s.custo)}</td>
-                            <td className="px-3 py-1.5 text-right">{s.custoAlunoDia === null ? "—" : fmtMoney3(s.custoAlunoDia)}</td>
-                            <td className="px-3 py-1.5 text-right">{s.custoRefeicao === null ? "—" : fmtMoney3(s.custoRefeicao)}</td>
-                            <td className="px-3 py-1.5 text-right text-muted-foreground">{pct.toFixed(1)}%</td>
-                          </tr>
-                        );
-                      })}
-                      <tr className="border-b bg-muted/40 font-semibold">
-                        <td className="px-3 py-1.5" />
-                        <td className="px-3 py-1.5">TOTAL ({data.bySchool.length})</td>
-                        <td className="px-3 py-1.5 text-right">{data.totals.alunos.toLocaleString("pt-BR")}</td>
-                        <td className="px-3 py-1.5 text-right">{data.period.diasLetivos}</td>
-                        <td className="px-3 py-1.5 text-right">{data.rows.length}</td>
-                        {isYear && <td className="px-3 py-1.5 text-right">{fmtMoney(data.totals.custoSem1)}</td>}
-                        {isYear && <td className="px-3 py-1.5 text-right">{fmtMoney(data.totals.custoSem2)}</td>}
-                        <td className="px-3 py-1.5 text-right bg-primary/10">{fmtMoney(data.totals.custo)}</td>
-                        <td className="px-3 py-1.5 text-right">
-                          {data.totals.custoAlunoDia === null ? "—" : fmtMoney3(data.totals.custoAlunoDia)}
-                        </td>
-                        <td className="px-3 py-1.5 text-right">
-                          {data.totals.custoRefeicao === null ? "—" : fmtMoney3(data.totals.custoRefeicao)}
-                        </td>
-                        <td className="px-3 py-1.5 text-right">100%</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </CardContent>
-            </Card>
+                      )}
+                      <th className="text-right px-3 py-2.5 bg-primary/10 text-primary">
+                        <SortBtn label="Custo total" sortKey="custo" active={rankSort.key === "custo"} dir={rankSort.dir} onClick={() => clickRank("custo")} />
+                      </th>
+                      <th className="text-right px-3 py-2.5">
+                        <SortBtn label="R$/aluno-dia" sortKey="custoAlunoDia" active={rankSort.key === "custoAlunoDia"} dir={rankSort.dir} onClick={() => clickRank("custoAlunoDia")} />
+                      </th>
+                      <th className="text-right px-3 py-2.5">
+                        <SortBtn label="R$/refeição" sortKey="custoRefeicao" active={rankSort.key === "custoRefeicao"} dir={rankSort.dir} onClick={() => clickRank("custoRefeicao")} />
+                      </th>
+                      <th className="text-right px-3.5 py-2.5">%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {schoolsSorted.map((s, i) => {
+                      const meta = phaseOf(s.phase);
+                      const pct = data.totals.custo > 0 ? (s.custo / data.totals.custo) * 100 : 0;
+                      return (
+                        <tr
+                          key={s.schoolId}
+                          onClick={() => { resetSorts(); setSel(new Set([s.schoolId])); }}
+                          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); resetSorts(); setSel(new Set([s.schoolId])); } }}
+                          tabIndex={0}
+                          role="button"
+                          className="border-b border-border/60 hover:bg-accent/50 cursor-pointer transition-colors"
+                          title={`Ver relatório detalhado de ${s.name}`}
+                        >
+                          <td className="px-3.5 py-2 font-mono text-xs text-muted-foreground">{i + 1}</td>
+                          <td className="px-3 py-2 font-medium text-xs whitespace-nowrap">
+                            <span className={cn("w-2 h-2 rounded-full inline-block mr-2 align-middle", meta.dot)} />
+                            {s.name}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">{s.isProduction ? "—" : s.students}</td>
+                          <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">{s.dias}</td>
+                          <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">{s.itens}</td>
+                          {isYear && <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">{fmtMoney(s.custoSem1)}</td>}
+                          {isYear && <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground">{fmtMoney(s.custoSem2)}</td>}
+                          <td className="px-3 py-2 text-right font-mono text-xs font-bold bg-primary/[0.05]">{fmtMoney(s.custo)}</td>
+                          <td className="px-3 py-2 text-right font-mono text-xs">{s.custoAlunoDia === null ? "—" : fmtMoney3(s.custoAlunoDia)}</td>
+                          <td className="px-3 py-2 text-right font-mono text-xs">{s.custoRefeicao === null ? "—" : fmtMoney3(s.custoRefeicao)}</td>
+                          <td className="px-3.5 py-2 text-right font-mono text-xs text-muted-foreground">{pct.toFixed(1)}%</td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="bg-muted/50 font-semibold border-t border-border">
+                      <td className="px-3.5 py-2" />
+                      <td className="px-3 py-2 text-xs">TOTAL ({data.bySchool.length})</td>
+                      <td className="px-3 py-2 text-right font-mono text-xs">{data.totals.alunos.toLocaleString("pt-BR")}</td>
+                      <td className="px-3 py-2 text-right font-mono text-xs">{data.period.diasLetivos}</td>
+                      <td className="px-3 py-2 text-right font-mono text-xs">{data.rows.length}</td>
+                      {isYear && <td className="px-3 py-2 text-right font-mono text-xs">{fmtMoney(data.totals.custoSem1)}</td>}
+                      {isYear && <td className="px-3 py-2 text-right font-mono text-xs">{fmtMoney(data.totals.custoSem2)}</td>}
+                      <td className="px-3 py-2 text-right font-mono text-xs text-primary bg-primary/10">{fmtMoney(data.totals.custo)}</td>
+                      <td className="px-3 py-2 text-right font-mono text-xs">
+                        {data.totals.custoAlunoDia === null ? "—" : fmtMoney3(data.totals.custoAlunoDia)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-xs">
+                        {data.totals.custoRefeicao === null ? "—" : fmtMoney3(data.totals.custoRefeicao)}
+                      </td>
+                      <td className="px-3.5 py-2 text-right font-mono text-xs">100%</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
-            {/* ── por produto (× semana no mensal, × mês no semestral/anual) ── */}
-            <Card data-rep="produtos">
-              <CardContent className="p-0">
-                <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
-                  <LayoutGrid className="w-4 h-4 text-muted-foreground" />
-                  <span className="text-sm font-semibold">
-                    Por produto — {type === "month" ? "por semana" : "por mês"}
-                  </span>
-                  <span className="text-[11px] text-muted-foreground hidden lg:inline ml-auto">
-                    clique no título da coluna para ordenar
-                  </span>
-                  {prodSort && (
-                    <button
-                      data-rep="prod-reset"
-                      onClick={() => setProdSort(null)}
-                      title="Voltar à ordem padrão (agrupada por categoria)"
-                      className="inline-flex items-center gap-1 h-7 px-2 rounded-md border bg-muted/50 text-xs hover:bg-muted"
-                    >
-                      <X className="w-3 h-3" /> ordenação
-                    </button>
-                  )}
-                  <div className={cn("relative", !prodSort && "ml-auto")}>
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="buscar produto…"
-                      className="h-8 w-52 pl-8 text-sm"
-                    />
-                  </div>
+            {/* ── Por produto (× semana no mensal, × mês no semestral/anual) ── */}
+            <section className="surface-panel rounded-2xl overflow-hidden" data-rep="produtos">
+              <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-border/80 bg-muted/20">
+                <LayoutGrid className="w-4 h-4 text-primary" />
+                <h3 className="text-sm font-bold tracking-tight">
+                  Por produto — {type === "month" ? "por semana" : "por mês"}
+                </h3>
+                <span className="text-[11px] text-muted-foreground hidden lg:inline ml-auto">
+                  clique no título da coluna para ordenar
+                </span>
+                {prodSort && (
+                  <button
+                    type="button"
+                    data-rep="prod-reset"
+                    onClick={() => setProdSort(null)}
+                    title="Voltar à ordem padrão (agrupada por categoria)"
+                    className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border bg-background text-xs font-medium hover:bg-accent"
+                  >
+                    <X className="w-3 h-3" /> ordenação
+                  </button>
+                )}
+                <div className={cn("relative", !prodSort && "ml-auto")}>
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Buscar produto…"
+                    className="h-8 w-52 pl-8 text-xs bg-background"
+                  />
                 </div>
-                <div className="overflow-auto thin-scroll max-h-[62vh]">
-                  <table className="text-sm tabular-nums" style={{ minWidth: 240 + data.timeCols.length * 84 }}>
-                    <thead className="sticky top-0 bg-muted z-10">
-                      <tr className="text-xs uppercase tracking-wide text-muted-foreground">
-                        <th className="text-left px-3 py-2 sticky left-0 bg-muted z-20 min-w-52">
-                          <SortBtn label="Produto" sortKey="name" active={prodSort?.key === "name"} dir={prodSort?.dir} onClick={() => clickProd("name", 1)} />
+              </div>
+              <div className="overflow-auto thin-scroll max-h-[62vh]">
+                <table className="text-sm tabular-nums w-full border-separate border-spacing-0" style={{ minWidth: 240 + data.timeCols.length * 84 }}>
+                  <thead className="sticky top-0 bg-muted z-20">
+                    <tr className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                      <th className="text-left px-3.5 py-2.5 sticky left-0 bg-muted z-30 min-w-52 border-b border-r border-border">
+                        <SortBtn label="Produto" sortKey="name" active={prodSort?.key === "name"} dir={prodSort?.dir} onClick={() => clickProd("name", 1)} />
+                      </th>
+                      <th className="px-2 py-2.5 border-b border-border">un.</th>
+                      {data.timeCols.map((tc, i) => (
+                        <th key={tc.key} className="px-2 py-2.5 whitespace-nowrap border-b border-border">
+                          <SortBtn
+                            label={tc.label}
+                            sortKey={`t${i}`}
+                            active={prodSort?.key === `t${i}`}
+                            dir={prodSort?.dir}
+                            onClick={() => clickProd(`t${i}`)}
+                          />
                         </th>
-                        <th className="px-2 py-2">un.</th>
-                        {data.timeCols.map((tc, i) => (
-                          <th key={tc.key} className="px-2 py-2 whitespace-nowrap">
-                            <SortBtn
-                              label={tc.label}
-                              sortKey={`t${i}`}
-                              active={prodSort?.key === `t${i}`}
-                              dir={prodSort?.dir}
-                              onClick={() => clickProd(`t${i}`)}
-                            />
-                          </th>
-                        ))}
-                        {isYear && (
-                          <th className="px-2 py-2 whitespace-nowrap">
-                            <SortBtn label="1º sem" sortKey="sem1" active={prodSort?.key === "sem1"} dir={prodSort?.dir} onClick={() => clickProd("sem1")} />
-                          </th>
-                        )}
-                        {isYear && (
-                          <th className="px-2 py-2 whitespace-nowrap">
-                            <SortBtn label="2º sem" sortKey="sem2" active={prodSort?.key === "sem2"} dir={prodSort?.dir} onClick={() => clickProd("sem2")} />
-                          </th>
-                        )}
-                        <th className="px-3 py-2 text-right bg-primary/10">
-                          <SortBtn label="TOTAL" sortKey="total" active={prodSort?.key === "total"} dir={prodSort?.dir} onClick={() => clickProd("total")} />
+                      ))}
+                      {isYear && (
+                        <th className="px-2 py-2.5 whitespace-nowrap border-b border-border">
+                          <SortBtn label="1º sem" sortKey="sem1" active={prodSort?.key === "sem1"} dir={prodSort?.dir} onClick={() => clickProd("sem1")} />
                         </th>
-                        <th className="px-3 py-2 text-right">
-                          <SortBtn label="custo est." sortKey="value" active={prodSort?.key === "value"} dir={prodSort?.dir} onClick={() => clickProd("value")} />
+                      )}
+                      {isYear && (
+                        <th className="px-2 py-2.5 whitespace-nowrap border-b border-border">
+                          <SortBtn label="2º sem" sortKey="sem2" active={prodSort?.key === "sem2"} dir={prodSort?.dir} onClick={() => clickProd("sem2")} />
                         </th>
-                        <th className="px-3 py-2 text-right">
-                          <SortBtn label="R$/un" sortKey="avgPrice" active={prodSort?.key === "avgPrice"} dir={prodSort?.dir} onClick={() => clickProd("avgPrice")} />
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {prodRows
-                        ? // ordenado por coluna: lista plana, sem grupos
-                          prodRows.map((r) => (
-                            <tr key={r.productId} className="border-b">
-                              <td className="px-3 py-1.5 sticky left-0 bg-card z-10 font-medium">
+                      )}
+                      <th className="px-3 py-2.5 text-right bg-primary/10 text-primary border-b border-border">
+                        <SortBtn label="TOTAL" sortKey="total" active={prodSort?.key === "total"} dir={prodSort?.dir} onClick={() => clickProd("total")} />
+                      </th>
+                      <th className="px-3 py-2.5 text-right border-b border-border">
+                        <SortBtn label="custo est." sortKey="value" active={prodSort?.key === "value"} dir={prodSort?.dir} onClick={() => clickProd("value")} />
+                      </th>
+                      <th className="px-3.5 py-2.5 text-right border-b border-border">
+                        <SortBtn label="R$/un" sortKey="avgPrice" active={prodSort?.key === "avgPrice"} dir={prodSort?.dir} onClick={() => clickProd("avgPrice")} />
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {prodRows
+                      ? prodRows.map((r) => (
+                        <tr key={r.productId} className="hover:bg-muted/30 transition-colors">
+                          <td className="px-3.5 py-2 sticky left-0 bg-card z-10 font-medium text-xs border-b border-r border-border/60">
+                            {r.name}
+                            <span className={cn("ml-1.5 text-[10px] rounded px-1 py-px",
+                              r.origin === "AF" ? "bg-emerald-600/12 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground")}>
+                              {r.origin === "AF" ? "AF" : "mercado"}
+                            </span>
+                            <span className="ml-1.5 text-[10px] text-muted-foreground">{r.category}</span>
+                          </td>
+                          <td className="px-2 py-2 text-center font-mono text-xs text-muted-foreground border-b border-border/60">{r.unit}</td>
+                          {r.byTime.map((v, i) => (
+                            <td key={i} className={cn("px-2 py-2 text-right font-mono text-xs border-b border-border/60", v === 0 && "text-muted-foreground/35")}>
+                              {v > 0 ? fmtQty(v) : "·"}
+                            </td>
+                          ))}
+                          {isYear && <td className="px-2 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{r.sem1 > 0 ? fmtQty(r.sem1) : "·"}</td>}
+                          {isYear && <td className="px-2 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{r.sem2 > 0 ? fmtQty(r.sem2) : "·"}</td>}
+                          <td className="px-3 py-2 text-right font-mono text-xs font-bold bg-primary/[0.05] border-b border-border/60">{fmtQty(r.total)}</td>
+                          <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{fmtMoney(r.value)}</td>
+                          <td className="px-3.5 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{fmtMoney3(r.avgPrice)}</td>
+                        </tr>
+                      ))
+                      : withCatGroups(rows).map((g) => (
+                        <Fragment key={g.cat}>
+                          <tr className={catRowWash(g.cat)}>
+                            <td className={cn("px-3.5 py-1.5 sticky left-0 z-10 text-xs font-bold uppercase tracking-wide border-b border-r border-border/70 bg-card")}>
+                              <span className="inline-flex items-center gap-1.5">
+                                <CatDot cat={g.cat} /> {g.cat}
+                              </span>
+                            </td>
+                            <td colSpan={prodCols - 1} className="px-3.5 py-1.5 text-right font-mono text-xs text-muted-foreground border-b border-border/70">
+                              {g.rows.length} itens · {fmtMoney(g.rows.reduce((s, x) => s + x.value, 0))}
+                            </td>
+                          </tr>
+                          {g.rows.map((r) => (
+                            <tr key={r.productId} className="hover:bg-muted/30 transition-colors">
+                              <td className="px-3.5 py-2 sticky left-0 bg-card z-10 font-medium text-xs border-b border-r border-border/60">
                                 {r.name}
                                 <span className={cn("ml-1.5 text-[10px] rounded px-1 py-px",
-                                  r.origin === "AF" ? "bg-emerald-600/10 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground")}>
+                                  r.origin === "AF" ? "bg-emerald-600/12 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground")}>
                                   {r.origin === "AF" ? "AF" : "mercado"}
                                 </span>
-                                <span className="ml-1.5 text-[10px] text-muted-foreground">{r.category}</span>
                               </td>
-                              <td className="px-2 py-1.5 text-center text-muted-foreground">{r.unit}</td>
+                              <td className="px-2 py-2 text-center font-mono text-xs text-muted-foreground border-b border-border/60">{r.unit}</td>
                               {r.byTime.map((v, i) => (
-                                <td key={i} className={cn("px-2 py-1.5 text-right", v === 0 && "text-muted-foreground/40")}>
+                                <td key={i} className={cn("px-2 py-2 text-right font-mono text-xs border-b border-border/60", v === 0 && "text-muted-foreground/35")}>
                                   {v > 0 ? fmtQty(v) : "·"}
                                 </td>
                               ))}
-                              {isYear && <td className="px-2 py-1.5 text-right text-muted-foreground">{r.sem1 > 0 ? fmtQty(r.sem1) : "·"}</td>}
-                              {isYear && <td className="px-2 py-1.5 text-right text-muted-foreground">{r.sem2 > 0 ? fmtQty(r.sem2) : "·"}</td>}
-                              <td className="px-3 py-1.5 text-right font-bold bg-primary/5">{fmtQty(r.total)}</td>
-                              <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney(r.value)}</td>
-                              <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney3(r.avgPrice)}</td>
+                              {isYear && <td className="px-2 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{r.sem1 > 0 ? fmtQty(r.sem1) : "·"}</td>}
+                              {isYear && <td className="px-2 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{r.sem2 > 0 ? fmtQty(r.sem2) : "·"}</td>}
+                              <td className="px-3 py-2 text-right font-mono text-xs font-bold bg-primary/[0.05] border-b border-border/60">{fmtQty(r.total)}</td>
+                              <td className="px-3 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{fmtMoney(r.value)}</td>
+                              <td className="px-3.5 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{fmtMoney3(r.avgPrice)}</td>
                             </tr>
-                          ))
-                        : // ordem padrão: agrupada por categoria
-                          withCatGroups(rows).map((g) => (
-                            <Fragment key={g.cat}>
-                              <tr className="bg-muted/60">
-                                <td className="px-3 py-1.5 sticky left-0 bg-muted z-10 text-xs font-semibold uppercase tracking-wide">
-                                  {g.cat}
-                                </td>
-                                <td colSpan={prodCols - 1} className="px-3 py-1.5 text-right text-xs text-muted-foreground">
-                                  {g.rows.length} itens · {fmtMoney(g.rows.reduce((s, x) => s + x.value, 0))}
-                                </td>
-                              </tr>
-                              {g.rows.map((r) => (
-                                <tr key={r.productId} className="border-b">
-                                  <td className="px-3 py-1.5 sticky left-0 bg-card z-10 font-medium">
-                                    {r.name}
-                                    <span className={cn("ml-1.5 text-[10px] rounded px-1 py-px",
-                                      r.origin === "AF" ? "bg-emerald-600/10 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground")}>
-                                      {r.origin === "AF" ? "AF" : "mercado"}
-                                    </span>
-                                  </td>
-                                  <td className="px-2 py-1.5 text-center text-muted-foreground">{r.unit}</td>
-                                  {r.byTime.map((v, i) => (
-                                    <td key={i} className={cn("px-2 py-1.5 text-right", v === 0 && "text-muted-foreground/40")}>
-                                      {v > 0 ? fmtQty(v) : "·"}
-                                    </td>
-                                  ))}
-                                  {isYear && <td className="px-2 py-1.5 text-right text-muted-foreground">{r.sem1 > 0 ? fmtQty(r.sem1) : "·"}</td>}
-                                  {isYear && <td className="px-2 py-1.5 text-right text-muted-foreground">{r.sem2 > 0 ? fmtQty(r.sem2) : "·"}</td>}
-                                  <td className="px-3 py-1.5 text-right font-bold bg-primary/5">{fmtQty(r.total)}</td>
-                                  <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney(r.value)}</td>
-                                  <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney3(r.avgPrice)}</td>
-                                </tr>
-                              ))}
-                            </Fragment>
                           ))}
-                    </tbody>
-                  </table>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* ── produto × unidade (quantidades) ─────────────────────────── */}
-            <Card data-rep="matriz">
-              <CardContent className="p-0">
-                <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b bg-muted/40">
-                  <School className="w-4 h-4 text-muted-foreground" />
-                  <span className="text-sm font-semibold">Produto × unidade</span>
-                  <span className="text-xs text-muted-foreground ml-auto">
-                    quantidades por escola · última linha = custo estimado · clique no título para ordenar
-                  </span>
-                  {matSort && (
-                    <button
-                      data-rep="mat-reset"
-                      onClick={() => setMatSort(null)}
-                      title="Voltar à ordem padrão (categoria → valor)"
-                      className="inline-flex items-center gap-1 h-7 px-2 rounded-md border bg-muted/50 text-xs hover:bg-muted"
-                    >
-                      <X className="w-3 h-3" /> ordenação
-                    </button>
-                  )}
-                </div>
-                <div className="overflow-auto thin-scroll max-h-[62vh]">
-                  <table
-                    className="text-sm tabular-nums"
-                    style={{ minWidth: 220 + data.schools.length * 76 + 190 }}
-                  >
-                    <thead className="sticky top-0 bg-muted z-10">
-                      <tr className="text-xs uppercase tracking-wide text-muted-foreground">
-                        <th className="text-left px-3 py-2 sticky left-0 bg-muted z-20 min-w-52">
-                          <SortBtn label="Produto" sortKey="name" active={matSort?.key === "name"} dir={matSort?.dir} onClick={() => clickMat("name", 1)} />
-                        </th>
-                        {data.schools.map((s) => (
-                          <th key={s.id} className="px-1.5 py-2 max-w-[76px]" title={s.name}>
-                            <div className="flex items-center justify-center gap-1">
-                              <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", phaseOf(s.phase).dot)} />
-                              <SortBtn
-                                label={shortSchool(s.name, 14)}
-                                sortKey={s.id}
-                                active={matSort?.key === s.id}
-                                dir={matSort?.dir}
-                                onClick={() => clickMat(s.id)}
-                              />
-                            </div>
-                          </th>
-                        ))}
-                        <th className="px-3 py-2 text-right bg-primary/10">
-                          <SortBtn label="TOTAL" sortKey="total" active={matSort?.key === "total"} dir={matSort?.dir} onClick={() => clickMat("total")} />
-                        </th>
-                        <th className="px-3 py-2 text-right">
-                          <SortBtn label="custo est." sortKey="value" active={matSort?.key === "value"} dir={matSort?.dir} onClick={() => clickMat("value")} />
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(matRows ?? rows).map((r) => (
-                        <tr key={r.productId} className="border-b">
-                          <td className="px-3 py-1.5 sticky left-0 bg-card z-10 font-medium whitespace-nowrap">{r.name}</td>
-                          {data.schools.map((s) => {
-                            const q = r.bySchool[s.id];
-                            return (
-                              <td key={s.id} className={cn("px-1.5 py-1.5 text-right", !q && "text-muted-foreground/40")}>
-                                {q ? fmtQty(q) : "·"}
-                              </td>
-                            );
-                          })}
-                          <td className="px-3 py-1.5 text-right font-bold bg-primary/5">{fmtQty(r.total)}</td>
-                          <td className="px-3 py-1.5 text-right text-muted-foreground">{fmtMoney(r.value)}</td>
-                        </tr>
+                        </Fragment>
                       ))}
-                      <tr className="border-b bg-muted/40 font-semibold">
-                        <td className="px-3 py-2 sticky left-0 bg-muted z-10 text-xs uppercase tracking-wide">Custo estimado</td>
-                        {data.schools.map((s) => (
-                          <td key={s.id} className="px-1.5 py-2 text-right text-xs">
-                            {fmtMoney(data.bySchool.find((x) => x.schoolId === s.id)?.custo ?? 0)}
-                          </td>
-                        ))}
-                        <td className="px-3 py-2 text-right bg-primary/10" colSpan={2}>{fmtMoney(data.totals.custo)}</td>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* ── Produto × unidade (quantidades) ─────────────────────────── */}
+            <section className="surface-panel rounded-2xl overflow-hidden" data-rep="matriz">
+              <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-border/80 bg-muted/20">
+                <School className="w-4 h-4 text-primary" />
+                <h3 className="text-sm font-bold tracking-tight">Produto × unidade</h3>
+                <span className="text-xs text-muted-foreground ml-auto">
+                  quantidades por escola · última linha = custo estimado
+                </span>
+                {matSort && (
+                  <button
+                    type="button"
+                    data-rep="mat-reset"
+                    onClick={() => setMatSort(null)}
+                    title="Voltar à ordem padrão (categoria → valor)"
+                    className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border bg-background text-xs font-medium hover:bg-accent"
+                  >
+                    <X className="w-3 h-3" /> ordenação
+                  </button>
+                )}
+              </div>
+              <div className="overflow-auto thin-scroll max-h-[62vh]">
+                <table
+                  className="text-sm tabular-nums w-full border-separate border-spacing-0"
+                  style={{ minWidth: 220 + data.schools.length * 76 + 190 }}
+                >
+                  <thead className="sticky top-0 bg-muted z-20">
+                    <tr className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                      <th className="text-left px-3.5 py-2.5 sticky left-0 bg-muted z-30 min-w-52 border-b border-r border-border">
+                        <SortBtn label="Produto" sortKey="name" active={matSort?.key === "name"} dir={matSort?.dir} onClick={() => clickMat("name", 1)} />
+                      </th>
+                      {data.schools.map((s) => (
+                        <th key={s.id} className="px-1.5 py-2.5 max-w-[76px] border-b border-border" title={s.name}>
+                          <div className="flex items-center justify-center gap-1">
+                            <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", phaseOf(s.phase).dot)} />
+                            <SortBtn
+                              label={shortSchool(s.name, 14)}
+                              sortKey={s.id}
+                              active={matSort?.key === s.id}
+                              dir={matSort?.dir}
+                              onClick={() => clickMat(s.id)}
+                            />
+                          </div>
+                        </th>
+                      ))}
+                      <th className="px-3 py-2.5 text-right bg-primary/10 text-primary border-b border-border">
+                        <SortBtn label="TOTAL" sortKey="total" active={matSort?.key === "total"} dir={matSort?.dir} onClick={() => clickMat("total")} />
+                      </th>
+                      <th className="px-3.5 py-2.5 text-right border-b border-border">
+                        <SortBtn label="custo est." sortKey="value" active={matSort?.key === "value"} dir={matSort?.dir} onClick={() => clickMat("value")} />
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(matRows ?? rows).map((r) => (
+                      <tr key={r.productId} className="hover:bg-muted/30 transition-colors">
+                        <td className="px-3.5 py-2 sticky left-0 bg-card z-10 font-medium text-xs whitespace-nowrap border-b border-r border-border/60">
+                          {r.name}
+                        </td>
+                        {data.schools.map((s) => {
+                          const q = r.bySchool[s.id];
+                          return (
+                            <td key={s.id} className={cn("px-1.5 py-2 text-right font-mono text-xs border-b border-border/60", !q && "text-muted-foreground/35")}>
+                              {q ? fmtQty(q) : "·"}
+                            </td>
+                          );
+                        })}
+                        <td className="px-3 py-2 text-right font-mono text-xs font-bold bg-primary/[0.05] border-b border-border/60">{fmtQty(r.total)}</td>
+                        <td className="px-3.5 py-2 text-right font-mono text-xs text-muted-foreground border-b border-border/60">{fmtMoney(r.value)}</td>
                       </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </CardContent>
-            </Card>
+                    ))}
+                    <tr className="bg-muted/50 font-semibold">
+                      <td className="px-3.5 py-2.5 sticky left-0 bg-muted z-10 text-xs uppercase tracking-wider border-t border-r border-border">
+                        Custo estimado
+                      </td>
+                      {data.schools.map((s) => (
+                        <td key={s.id} className="px-1.5 py-2.5 text-right font-mono text-xs border-t border-border">
+                          {fmtMoney(data.bySchool.find((x) => x.schoolId === s.id)?.custo ?? 0)}
+                        </td>
+                      ))}
+                      <td className="px-3.5 py-2.5 text-right font-mono text-xs text-primary bg-primary/10 border-t border-border" colSpan={2}>
+                        {fmtMoney(data.totals.custo)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </>
         )}
       </div>

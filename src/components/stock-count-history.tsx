@@ -18,7 +18,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -46,19 +45,16 @@ export function StockCountHistory({ contagens, onDetalhe, onContinuar, canMove }
 }) {
   const linhas = [...(contagens?.atual ? [contagens.atual] : []), ...(contagens?.historico ?? [])];
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-base flex items-center gap-2">
-          <ClipboardList className="w-4 h-4 text-primary" /> Contagens físicas — histórico
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Cada contagem fica registrada: o que foi contado, o que o sistema dizia e a correção aplicada.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="p-0">
+    <div className="surface-panel rounded-2xl overflow-hidden">
+      <div className="px-5 py-3.5 border-b border-border/80 bg-muted/20 flex items-center gap-2">
+        <ClipboardList className="w-4 h-4 text-primary" />
+        <h3 className="text-sm font-bold tracking-tight">Contagens físicas</h3>
+        <span className="font-mono text-xs text-muted-foreground ml-auto tabular-nums">{linhas.length}</span>
+      </div>
+      <div>
         {linhas.length === 0 ? (
-          <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-            Nenhuma contagem registrada ainda — comece pelo botão “Contagem física”.
+          <div className="px-4 py-8 text-center text-sm text-muted-foreground">
+            Nenhuma contagem registrada ainda.
           </div>
         ) : (
           <div className="overflow-auto thin-scroll max-h-80">
@@ -106,8 +102,8 @@ export function StockCountHistory({ contagens, onDetalhe, onContinuar, canMove }
             </table>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
@@ -135,8 +131,15 @@ export function StockCountDetailDialog({ count, onOpenChange, onCorrigido, canMo
   }, [count]);
 
   useEffect(() => {
-    setDetail(null); setAlvo(null); setAvisos(null);
-    void carregar();
+    let alive = true;
+    (async () => {
+      setDetail(null);
+      setAlvo(null);
+      setAvisos(null);
+      if (!alive) return;
+      await carregar();
+    })();
+    return () => { alive = false; };
   }, [carregar]);
 
   const pendentes = detail?.items?.filter((it) => it.ajustadoPara === null && Math.abs(it.diferenca) >= 0.005) ?? [];
@@ -369,9 +372,16 @@ export function ManualAdjustDialog({ open, onOpenChange, produtos, onAjustado }:
   const [ciente, setCiente] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (open) { setProductId(""); setNovo(""); setMotivo(""); setCiente(false); }
-  }, [open]);
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setProductId("");
+      setNovo("");
+      setMotivo("");
+      setCiente(false);
+    }
+  }
 
   const p = produtos.find((x) => x.id === productId);
   const v = toCount(novo);

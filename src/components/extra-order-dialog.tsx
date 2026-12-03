@@ -1,18 +1,12 @@
 "use client";
 
-// ─── Pedido Extra (diálogo compartilhado) · v0.42 ────────────────────────────
-// O diálogo de pedido extra que vivia só no Impressos, agora aberto também do
-// Lançamento — UMA implementação para as duas views (nada de cópia de regra
-// divergindo). Dois modos:
-//   · "fornecedor" — igual ao de sempre: fornecedor + itens licitados dele,
-//     destino CD e/ou unidades, cada destino com a sua quantidade;
-//   · "estocavel"  — reposição do estoque do CD: destino FIXO "CD — reposição
-//     de estoque" e só itens licitados ESTOCÁVEIS do fornecedor.
-// Grava via POST /api/orders { action: "extra" } — o pedido sai no Impressos
-// no mesmo formato do pedido semanal, sem tocar nos pedidos da semana.
+// ─── Pedido Extra Fornecedor (diálogo compartilhado) ─────────────────────────
+// Usado tanto em Lançamento quanto em Impressos para gerar pedido adicional a
+// um fornecedor fora do ciclo semanal (POST /api/orders { action: "extra" }).
 
 import { useEffect, useMemo, useState } from "react";
 import { api, fmtQty, parseQty } from "@/store/app-store";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,32 +27,38 @@ interface LicitRow {
 }
 interface SupRow { id: string; name: string; active: boolean; licitations: LicitRow[] }
 
-export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }: {
+export function ExtraOrderDialog({ open, onOpenChange, weekId, mode = "fornecedor", onCreated }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   weekId: string;
-  mode: ExtraOrderMode;
+  mode?: ExtraOrderMode;
   onCreated?: () => void;
 }) {
   const [suppliers, setSuppliers] = useState<SupRow[]>([]);
   const [allSchools, setAllSchools] = useState<{ id: string; name: string; phase: string | null }[]>([]);
   const [xSupplier, setXSupplier] = useState("");
-  // v0.25 — quantidade POR DESTINO: productId → (chave do destino → qtd).
-  // A chave "CD" é o estoque; o demais é o id da escola/unidade marcada.
   const [xItems, setXItems] = useState<Record<string, Record<string, number>>>({});
-  // v0.45 — digitação bruta por célula ("productId:destKey" → string): o input
-  // não re-deriva o valor do estado numérico (Number(x)||0 comia o separador)
   const [xDrafts, setXDrafts] = useState<Record<string, string>>({});
   const [xReason, setXReason] = useState("");
-  // destino do pedido extra: CD e/ou escolas/unidades que vão receber
   const [xCd, setXCd] = useState(false);
   const [xDest, setXDest] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
-  // v0.46 — semana capturada na abertura (ver useEffect acima)
   const [openWeekId, setOpenWeekId] = useState("");
+  const [prevOpen, setPrevOpen] = useState(false);
 
-  // fornecedores + itens licitados + unidades — carrega 1x (o diálogo vive
-  // montado na view; abre e fecha sem refetch)
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setXSupplier("");
+      setXItems({});
+      setXReason("");
+      setXDrafts({});
+      setXCd(mode === "estocavel");
+      setXDest({});
+      setOpenWeekId(weekId);
+    }
+  }
+
   useEffect(() => {
     api<{ suppliers: SupRow[] }>("/api/suppliers")
       .then((r) => setSuppliers(r.suppliers.filter((s) => s.active)))
@@ -70,21 +70,6 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
       .catch(() => {});
   }, []);
 
-  // estado limpo a cada abertura (o gatilho antigo do impressos fazia igual);
-  // modo estocável nasce com o CD marcado — o destino dele é sempre o CD
-  useEffect(() => {
-    if (open) {
-      setXSupplier(""); setXItems({}); setXReason("");
-      setXDrafts({});
-      setXCd(mode === "estocavel"); setXDest({});
-      // v0.46 — a semana é CAPTURADA na abertura: o weekId é prop viva e, com
-      // a semana ativa sincronizada entre abas (v0.45), trocar a semana num
-      // atalho não pode redirecionar o pedido extra para a semana errada
-      setOpenWeekId(weekId);
-    }
-  }, [open, mode, weekId]);
-
-  // estocável: só fornecedores com licitação ATIVA de estocável
   const supList = useMemo(
     () => mode === "estocavel"
       ? suppliers.filter((s) => s.licitations.some((l) => l.active && l.isStockable))
@@ -94,8 +79,6 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
   const licitsOf = (s: SupRow | undefined) =>
     (s?.licitations ?? []).filter((l) => l.active && (mode !== "estocavel" || l.isStockable));
 
-  // destinos ativos (CD + unidades marcadas, na ordem da rede) — viram as
-  // colunas da matriz de digitação e as colunas do impresso
   const xDests = useMemo(
     () => [
       ...(xCd ? [{ key: "CD", label: "CD", full: "CD — reposição de estoque" }] : []),
@@ -104,18 +87,22 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
     [xCd, xDest, allSchools],
   );
 
+  const filledItemsCount = useMemo(
+    () => Object.values(xItems).filter((byDest) => xDests.some((d) => (byDest[d.key] ?? 0) > 0)).length,
+    [xItems, xDests],
+  );
+
   const submit = async () => {
     if (!xSupplier) return toast.error("Escolha o fornecedor");
     if (mode === "fornecedor" && !xCd && xDests.length === 0) {
-      return toast.error("Informe o destino — marque o CD ou a(s) escola(s)/unidade(s) que vai(vão) receber");
+      return toast.error("Informe o destino — marque o CD ou a(s) unidade(s) que vai(vão) receber");
     }
-    // achata a matriz produto × destino em 1 linha por célula preenchida
     const items = Object.entries(xItems).flatMap(([productId, byDest]) =>
       xDests
         .filter((d) => (byDest[d.key] ?? 0) > 0)
         .map((d) => ({ productId, schoolId: d.key === "CD" ? null : d.key, quantity: byDest[d.key] })),
     );
-    if (items.length === 0) return toast.error("Acrescente pelo menos 1 item — digite a quantidade nas células da matriz");
+    if (items.length === 0) return toast.error("Acrescente pelo menos 1 item na matriz");
     if (xReason.trim().length < 3) return toast.error("Descreva o motivo (mínimo 3 letras)");
     setBusy(true);
     try {
@@ -127,7 +114,7 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
           schoolIds: mode === "estocavel" ? [] : xDests.filter((d) => d.key !== "CD").map((d) => d.key),
         }),
       });
-      toast.success("Pedido extra gerado — documento no Impressos › Pedidos extras");
+      toast.success("Pedido extra gerado — disponível em Impressos");
       onOpenChange(false);
       onCreated?.();
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
@@ -137,24 +124,32 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
   const licits = licitsOf(sup);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[min(48rem,calc(100%-2rem))]">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            {mode === "estocavel" ? <Package className="w-4 h-4" /> : <FilePlus2 className="w-4 h-4" />}
-            {mode === "estocavel" ? "Pedido Extra Estocável" : "Pedido Extra Fornecedor"}
-          </DialogTitle>
-          <DialogDescription>
-            {mode === "estocavel"
-              ? "Reposição do estoque do CD fora do ciclo semanal — sai em documento próprio com a cara do pedido semanal, com destino fixo no CD."
-              : "Acréscimo ou reposição fora do ciclo semanal — sai em documento próprio com a cara do pedido semanal, sem mexer nos pedidos da semana. Cada destino marcado recebe a sua própria quantidade de cada produto."}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3 max-h-[60vh] overflow-y-auto thin-scroll pr-1">
+    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+      <DialogContent className="sm:max-w-[min(50rem,calc(100%-2rem))] max-h-[90vh] flex flex-col p-0 overflow-hidden gap-0">
+        {/* Cabeçalho unificado */}
+        <div className="px-6 py-4 border-b border-border bg-gradient-to-br from-emerald-950/[0.05] via-transparent to-transparent dark:from-emerald-500/[0.09] shrink-0">
+          <DialogHeader className="space-y-1 text-left">
+            <DialogTitle className="flex items-center gap-2.5 text-base font-bold tracking-tight">
+              <span className="w-8 h-8 rounded-lg bg-primary/12 text-primary grid place-items-center shrink-0">
+                {mode === "estocavel" ? <Package className="w-4 h-4" /> : <FilePlus2 className="w-4 h-4" />}
+              </span>
+              {mode === "estocavel" ? "Pedido Extra Estocável" : "Pedido Extra Fornecedor"}
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed">
+              {mode === "estocavel"
+                ? "Reposição de estocáveis junto ao fornecedor com entrega direta no CD."
+                : "Pedido complementar emitido em documento próprio, sem alterar os pedidos regulares da semana."}
+            </DialogDescription>
+          </DialogHeader>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-6 space-y-4">
           <div className="space-y-1.5">
-            <Label>Fornecedor</Label>
-            <Select value={xSupplier} onValueChange={(v) => { setXSupplier(v); setXItems({}); }}>
-              <SelectTrigger className="h-10"><SelectValue placeholder="Escolher fornecedor" /></SelectTrigger>
+            <Label className="text-xs font-semibold">Fornecedor</Label>
+            <Select value={xSupplier} onValueChange={(v) => { setXSupplier(v); setXItems({}); setXDrafts({}); }}>
+              <SelectTrigger className="h-10 bg-background/70">
+                <SelectValue placeholder="Escolher fornecedor" />
+              </SelectTrigger>
               <SelectContent>
                 {supList.map((s) => (
                   <SelectItem key={s.id} value={s.id}>
@@ -163,68 +158,85 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
                 ))}
                 {supList.length === 0 && (
                   <div className="px-3 py-2 text-xs text-muted-foreground">
-                    {mode === "estocavel"
-                      ? "Nenhum fornecedor com item estocável licitado ativo — cadastre em Cadastros › Fornecedores."
-                      : "Nenhum fornecedor ativo com itens licitados."}
+                    Nenhum fornecedor ativo com itens licitados.
                   </div>
                 )}
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5">
-            <Label>Destino — quem vai receber</Label>
+
+          <div className="space-y-2">
+            <Label className="text-xs font-semibold">Destino da entrega</Label>
             {mode === "estocavel" ? (
-              <p className="flex items-center gap-2 text-xs rounded-lg border px-3 h-9 bg-muted/40">
-                <Package className="w-3.5 h-3.5 shrink-0" />
-                <span><b>CD — reposição de estoque</b> (destino fixo deste pedido)</span>
-              </p>
+              <div className="flex items-center gap-2 text-xs rounded-xl border border-border/80 px-3 h-9 bg-muted/35">
+                <Package className="w-3.5 h-3.5 shrink-0 text-primary" />
+                <span><strong>CD — reposição de estoque</strong> (destino fixo)</span>
+              </div>
             ) : (
-              <>
-                <label className="flex items-center gap-2 rounded-lg border px-2 h-9 cursor-pointer">
+              <div className="space-y-2">
+                <label className={cn(
+                  "flex items-center gap-2.5 rounded-xl border px-3 h-9 cursor-pointer transition-colors",
+                  xCd ? "border-primary/45 bg-primary/[0.06]" : "border-border/80 bg-background/50 hover:border-border",
+                )}>
                   <input
-                    type="checkbox" className="accent-primary w-4 h-4"
+                    type="checkbox"
+                    className="accent-primary w-4 h-4"
                     checked={xCd}
                     onChange={(e) => setXCd(e.target.checked)}
                   />
-                  <span className="text-xs font-medium">CD — reposição de estoque</span>
+                  <span className="text-xs font-semibold">CD — reposição de estoque</span>
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  {allSchools.map((s) => (
-                    <label key={s.id} className="flex items-center gap-2 rounded-lg border px-2 h-9 cursor-pointer">
-                      <input
-                        type="checkbox" className="accent-primary w-4 h-4 shrink-0"
-                        checked={xDest[s.id] ?? false}
-                        onChange={(e) => setXDest((d) => ({ ...d, [s.id]: e.target.checked }))}
-                      />
-                      <span className="text-xs truncate" title={s.name}>{s.name}</span>
-                    </label>
-                  ))}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto thin-scroll pr-0.5">
+                  {allSchools.map((s) => {
+                    const checked = xDest[s.id] ?? false;
+                    return (
+                      <label
+                        key={s.id}
+                        className={cn(
+                          "flex items-center gap-2 rounded-xl border px-2.5 h-8 cursor-pointer transition-colors",
+                          checked ? "border-primary/45 bg-primary/[0.06]" : "border-border/80 bg-background/50 hover:border-border",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          className="accent-primary w-3.5 h-3.5 shrink-0"
+                          checked={checked}
+                          onChange={(e) => setXDest((d) => ({ ...d, [s.id]: e.target.checked }))}
+                        />
+                        <span className="text-xs truncate" title={s.name}>{s.name}</span>
+                      </label>
+                    );
+                  })}
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Marque o CD e/ou a(s) unidade(s) — pode ser mais de uma. Cada destino vira uma coluna na matriz abaixo e no documento impresso.
-                </p>
-              </>
+              </div>
             )}
           </div>
+
           {xSupplier && (
-            <div className="space-y-1.5">
-              <Label>Itens licitados — quantidade por destino</Label>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-semibold">Itens licitados por destino</Label>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {filledItemsCount} {filledItemsCount === 1 ? "item preenchido" : "itens preenchidos"}
+                </span>
+              </div>
+
               {xDests.length === 0 ? (
-                <p className="text-xs text-muted-foreground rounded-lg border border-dashed p-3">
-                  Marque acima o CD e/ou as unidades que vão receber para digitar as quantidades.
+                <p className="text-xs text-muted-foreground rounded-xl border border-dashed border-border p-4 text-center">
+                  Marque o CD ou ao menos uma unidade acima para preencher as quantidades.
                 </p>
               ) : (
-                <div className="overflow-x-auto thin-scroll rounded-lg border max-h-64">
-                  <table className="text-xs tabular-nums" style={{ minWidth: 150 + xDests.length * 74 + 58 }}>
-                    <thead className="bg-muted sticky top-0 z-10">
-                      <tr>
-                        <th className="text-left px-2 py-1.5 border-r sticky left-0 z-20 bg-muted min-w-[150px]">Produto</th>
+                <div className="overflow-auto thin-scroll rounded-xl border border-border max-h-60 bg-card">
+                  <table className="text-xs tabular-nums border-separate border-spacing-0 w-full" style={{ minWidth: 200 + xDests.length * 78 + 64 }}>
+                    <thead className="sticky top-0 z-20">
+                      <tr className="bg-muted text-[11px] text-muted-foreground">
+                        <th className="text-left px-3 py-2 border-r border-b border-border sticky left-0 z-30 bg-muted min-w-[170px] font-semibold">Produto</th>
                         {xDests.map((d) => (
-                          <th key={d.key} className="px-1.5 py-1.5 border-r min-w-[74px]" title={d.full}>
+                          <th key={d.key} className="px-1.5 py-2 border-r border-b border-border min-w-[78px] font-semibold" title={d.full}>
                             <span className="block text-[10px] leading-[1.2] text-center line-clamp-2">{d.label}</span>
                           </th>
                         ))}
-                        <th className="px-2 py-1.5 text-right sticky right-0 z-20 bg-muted border-l min-w-[58px]">TOTAL</th>
+                        <th className="px-2.5 py-2 text-right sticky right-0 z-30 bg-muted border-l border-b border-border min-w-[64px] font-bold text-primary">TOTAL</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -232,16 +244,20 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
                         const byDest = xItems[l.productId] ?? {};
                         const tot = xDests.reduce((s, d) => s + (byDest[d.key] ?? 0), 0);
                         return (
-                          <tr key={l.productId} className="border-t">
-                            <td className="px-2 py-1 border-r font-medium sticky left-0 z-10 bg-card" title={l.licitName ?? l.product}>{l.licitName ?? l.product}</td>
+                          <tr key={l.productId} className="hover:bg-muted/25 transition-colors">
+                            <td className="px-3 py-1.5 border-r border-b border-border/60 font-medium sticky left-0 z-10 bg-card" title={l.licitName ?? l.product}>
+                              {l.licitName ?? l.product}
+                            </td>
                             {xDests.map((d) => {
                               const dkey = `${l.productId}:${d.key}`;
                               return (
-                                <td key={d.key} className="border-r px-1 py-0.5">
+                                <td key={d.key} className="border-r border-b border-border/60 px-1 py-1">
                                   <Input
-                                    // v0.45 — string bruta até o parseQty
-                                    type="text" inputMode="decimal" autoComplete="off" placeholder="0"
-                                    className="qty-input h-7 w-full text-xs"
+                                    type="text"
+                                    inputMode="decimal"
+                                    autoComplete="off"
+                                    placeholder="0"
+                                    className="qty-input h-7 w-full text-xs font-mono text-right bg-background/70"
                                     value={xDrafts[dkey] ?? (byDest[d.key] ?? "")}
                                     onChange={(e) => {
                                       setXDrafts((s) => ({ ...s, [dkey]: e.target.value }));
@@ -252,7 +268,9 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
                                 </td>
                               );
                             })}
-                            <td className="px-2 py-1 text-right font-bold sticky right-0 z-10 bg-card border-l">{tot > 0 ? fmtQty(tot) : ""}</td>
+                            <td className="px-2.5 py-1.5 text-right font-mono font-bold sticky right-0 z-10 bg-card border-l border-b border-border/60">
+                              {tot > 0 ? fmtQty(tot) : "·"}
+                            </td>
                           </tr>
                         );
                       })}
@@ -260,33 +278,37 @@ export function ExtraOrderDialog({ open, onOpenChange, weekId, mode, onCreated }
                   </table>
                 </div>
               )}
+
               {licits.length === 0 && (
                 <p className="text-xs text-muted-foreground">
-                  {mode === "estocavel"
-                    ? "Nenhum item estocável licitado ativo para este fornecedor — cadastre em Cadastros › Fornecedores."
-                    : "Nenhum item licitado ativo para este fornecedor — cadastre em Cadastros › Fornecedores."}
+                  Nenhum item licitado ativo para este fornecedor.
                 </p>
               )}
-              <p className="text-[11px] text-muted-foreground">
-                {Object.values(xItems).filter((byDest) => xDests.some((d) => (byDest[d.key] ?? 0) > 0)).length} itens com quantidade
-              </p>
             </div>
           )}
+
           <div className="space-y-1.5">
-            <Label htmlFor="x-reason">Motivo (obrigatório — vai para a auditoria)</Label>
+            <Label htmlFor="x-reason" className="text-xs font-semibold">
+              Motivo <span className="font-normal text-muted-foreground">(registrado na auditoria)</span>
+            </Label>
             <Textarea
-              id="x-reason" rows={2} value={xReason}
+              id="x-reason"
+              rows={2}
+              value={xReason}
               onChange={(e) => setXReason(e.target.value)}
-              placeholder={mode === "estocavel"
-                ? "Ex.: repor estoque do CD, compra emergencial de estocável…"
-                : "Ex.: repor estoque do CD, evento na escola, faltou no pedido semanal…"}
+              className="bg-background/70 text-sm"
+              placeholder="Ex.: reposição emergencial, evento na escola, item faltante…"
             />
           </div>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button onClick={submit} disabled={busy}>
-            {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Gerar pedido extra"}
+
+        <DialogFooter className="px-6 py-3.5 border-t border-border bg-muted/25 shrink-0">
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+            Cancelar
+          </Button>
+          <Button type="button" onClick={submit} disabled={busy}>
+            {busy && <LoaderCircle className="w-4 h-4 animate-spin" />}
+            Gerar pedido extra
           </Button>
         </DialogFooter>
       </DialogContent>
