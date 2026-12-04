@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { isAdmin, isGestor } from "@/lib/roles";
+import { normalizeSearch } from "@/lib/dashboard-pulse";
 
 // tipos resumidos
 interface School {
@@ -395,11 +396,11 @@ function EscolasTab() {
 
   if (!schools) return <Loading />;
   const ativas = schools.filter((s) => s.active);
-  const term = q.trim().toLowerCase();
+  const term = normalizeSearch(q.trim());
   const shown = term
-    ? schools.filter((s) => s.name.toLowerCase().includes(term)
-      || (s.contactName ?? "").toLowerCase().includes(term)
-      || (s.route ?? "").toLowerCase() === term)
+    ? schools.filter((s) => normalizeSearch(s.name).includes(term)
+      || normalizeSearch(s.contactName ?? "").includes(term)
+      || normalizeSearch(s.route ?? "") === term)
     : schools;
   return (
     <>
@@ -441,6 +442,8 @@ function EscolasTab() {
                   switch mentia na tela até recarregar) */}
               <Switch
                 checked={s.active}
+                aria-label={`${s.active ? "Inativar" : "Reativar"} ${s.name}`}
+                title={s.active ? "Escola ativa — clique para inativar" : "Escola inativa — clique para reativar"}
                 onCheckedChange={(v) => {
                   api("/api/schools", { method: "PATCH", body: JSON.stringify({ id: s.id, active: v }) })
                     .then(() => {
@@ -455,7 +458,7 @@ function EscolasTab() {
               />
               {/* v0.63 — alvo de toque 32×32 + nome acessível (era 16×16 sem nome) */}
               <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => open(s)} title="Editar escola" aria-label="Editar escola"><Pencil className="w-3.5 h-3.5" /></Button>
-              <Button size="sm" variant="ghost" onClick={() => setDelOf(s)} title={hasHistory ? "Tem histórico — inativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
+              <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => setDelOf(s)} title={hasHistory ? "Tem histórico — inativar" : "Excluir"} aria-label={hasHistory ? `Inativar ${s.name}` : `Excluir ${s.name}`}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
             </div>
             );
           })}
@@ -731,7 +734,8 @@ function ProdutosTab() {
 
   if (!products) return <Loading />;
   const base = mostraInativos ? products : products.filter((p) => p.active);
-  const shown = q ? base.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())) : base;
+  const qNorm = normalizeSearch(q.trim());
+  const shown = qNorm ? base.filter((p) => normalizeSearch(p.name).includes(qNorm) || normalizeSearch(p.category).includes(qNorm)) : base;
   const inativos = products.filter((p) => !p.active).length;
   // a ordem dos grupos é a que veio do servidor (catOrder Setting → a mesma
   // da grade de lançamento e dos impressos); dentro do grupo, adminOrder
@@ -839,7 +843,7 @@ function ProdutosTab() {
                       : <PowerOff className="w-3.5 h-3.5 text-amber-500" />}
                   </Button>
                   <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => { setEdit(p); setIsNew(false); setForm(p); }} title="Editar produto" aria-label="Editar produto"><Pencil className="w-3.5 h-3.5" /></Button>
-                  <Button size="sm" variant="ghost" onClick={() => setDelOf(p)} title={hasHistory ? "Tem histórico — desativar" : "Excluir"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
+                  <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => setDelOf(p)} title={hasHistory ? "Tem histórico — desativar" : "Excluir"} aria-label={hasHistory ? `Desativar ${p.name}` : `Excluir ${p.name}`}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
                 </div>
                 );
               })}
@@ -1702,8 +1706,8 @@ function UsuariosTab() {
   };
 
   if (!users) return <Loading />;
-  const term = q.trim().toLowerCase();
-  const shown = term ? users.filter((u) => u.name.toLowerCase().includes(term) || u.email.toLowerCase().includes(term)) : users;
+  const term = normalizeSearch(q.trim());
+  const shown = term ? users.filter((u) => normalizeSearch(u.name).includes(term) || normalizeSearch(u.email).includes(term)) : users;
   return (
     <>
       <div className="flex items-center gap-2 flex-wrap">
@@ -1736,9 +1740,14 @@ function UsuariosTab() {
                     Escolas
                   </Button>
                 )}
-                <Switch checked={u.active} onCheckedChange={(v) => patch(u.id, { active: v })} />
-                <Button size="sm" variant="ghost" onClick={() => openEdit(u)} title="Editar nome, email, papel e senha"><Pencil className="w-3.5 h-3.5" /></Button>
-                <Button size="sm" variant="ghost" disabled={self} onClick={() => setDelOf(u)} title={self ? "Não é possível excluir a própria conta" : "Excluir conta"}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
+                <Switch
+                  checked={u.active}
+                  aria-label={`${u.active ? "Desativar" : "Ativar"} conta de ${u.name}`}
+                  title={u.active ? "Conta ativa — clique para desativar" : "Conta inativa — clique para ativar"}
+                  onCheckedChange={(v) => patch(u.id, { active: v })}
+                />
+                <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => openEdit(u)} title="Editar nome, email, papel e senha" aria-label={`Editar ${u.name}`}><Pencil className="w-3.5 h-3.5" /></Button>
+                <Button size="sm" variant="ghost" className="h-8 w-8 p-0" disabled={self} onClick={() => setDelOf(u)} title={self ? "Não é possível excluir a própria conta" : "Excluir conta"} aria-label={`Excluir ${u.name}`}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
               </div>
             );
           })}
@@ -1998,11 +2007,18 @@ function CalendarioTab() {
                   )}
                   {w.note && <span className="text-xs text-amber-700 dark:text-amber-400">{w.note}</span>}
                   <div className="ml-auto flex gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => { setEditId(w.id); setShiftFollowing(false); setForm({ startDate: toInputDate(w.startDate), closeDue: toInputDate(w.closeDue), dispatchFrom: toInputDate(w.dispatchFrom), dispatchTo: toInputDate(w.dispatchTo), deliveryDate: toInputDate(w.deliveryDate), note: w.note ?? "" }); }}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 w-8 p-0"
+                      title="Editar datas e observação da semana"
+                      aria-label={`Editar ${w.label}`}
+                      onClick={() => { setEditId(w.id); setShiftFollowing(false); setForm({ startDate: toInputDate(w.startDate), closeDue: toInputDate(w.closeDue), dispatchFrom: toInputDate(w.dispatchFrom), dispatchTo: toInputDate(w.dispatchTo), deliveryDate: toInputDate(w.deliveryDate), note: w.note ?? "" }); }}
+                    >
                       <Pencil className="w-3.5 h-3.5" />
                     </Button>
                     {w.status !== "ABERTA" && (
-                      <Button size="sm" variant="ghost" onClick={() => setReopenOf(w)} title="Reabrir com motivo">
+                      <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => setReopenOf(w)} title="Reabrir com motivo" aria-label={`Reabrir ${w.label}`}>
                         <RotateCcw className="w-3.5 h-3.5" />
                       </Button>
                     )}
@@ -2241,23 +2257,23 @@ function VinculosTab() {
   // mostra) ou saldo que não veio da última sincronização. CD com vínculo
   // deixou de ser pendência: é o desenho certo.
   const pend = (l: VinculoLink) => !l.licitName || (!l.isStockable && l.balance <= 0.001) || l.foraSync;
-  const q = busca.trim().toLowerCase();
-  const casa = (s: string) => q === "" || s.toLowerCase().includes(q);
+  const q = normalizeSearch(busca.trim());
+  const casa = (s: string) => q === "" || normalizeSearch(s).includes(q);
   const linksVis = data.links.filter((l) =>
     (!soPend || pend(l)) && casa(`${l.productName} ${l.supplierName} ${l.licitName ?? ""}`));
   const semVis = data.semVinculo.filter((s) =>
     (mostroEstoc || !s.isStockable) && casa(`${s.productName} ${s.category}`));
   const fmtDin = (v: number | null) =>
     v == null ? "" : ` · R$ ${v.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}`;
-  // v0.6.8 — candidatos a "remover" no diálogo de mescla aberto pela lista
+  // v0.68 — candidatos a "remover" no diálogo de mescla aberto pela lista
   // "sem vínculo": produtos vinculados (um por produto) que casam com a busca
-  const qb = mesclar?.busca.trim().toLowerCase() ?? "";
+  const qb = normalizeSearch(mesclar?.busca.trim() ?? "");
   const vistosMescla = new Set<string>();
   const candidatos: VinculoMini[] = [];
   for (const l of data.links) {
     if (vistosMescla.has(l.productId) || l.productId === mesclar?.manter.id) continue;
     vistosMescla.add(l.productId);
-    if (qb && !`${l.productName} ${l.supplierName} ${l.licitName ?? ""}`.toLowerCase().includes(qb)) continue;
+    if (qb && !normalizeSearch(`${l.productName} ${l.supplierName} ${l.licitName ?? ""}`).includes(qb)) continue;
     candidatos.push({ id: l.productId, name: l.productName, unit: l.unit, category: l.category, isStockable: l.isStockable, contrato: l.supplierName });
   }
 

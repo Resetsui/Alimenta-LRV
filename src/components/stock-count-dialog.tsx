@@ -25,8 +25,11 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { AlertTriangle, ClipboardList, LoaderCircle, Search } from "lucide-react";
+import { AlertTriangle, Check, ClipboardList, LoaderCircle, Search, X } from "lucide-react";
 import { CatDot } from "@/lib/cat-tone";
+import { normalizeSearch } from "@/lib/dashboard-pulse";
+import { EmptyIllustration } from "@/components/empty-illustration";
+import { MilestoneCheck } from "@/components/milestone-check";
 import type { ContagemView } from "@/lib/contagem";
 
 export interface StockRowLite {
@@ -61,6 +64,7 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [obs, setObs] = useState("");
   const [busca, setBusca] = useState("");
+  const [filtro, setFiltro] = useState<"todos" | "contados" | "diferentes">("todos");
   const [situacao, setSituacao] = useState<"carregando" | "salvando" | "fechando" | "pronto">("carregando");
   // campos digitados que o servidor ainda não confirmou
   const dirty = useRef(new Set<string>());
@@ -137,6 +141,7 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
     dirty.current = new Set();
     (async () => {
       setBusca("");
+      setFiltro("todos");
       setSituacao("carregando");
       if (!id) return;
       try {
@@ -179,7 +184,9 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
       const r = await api<{ count: ContagemView }>("/api/stock/contagem", {
         method: "POST", body: JSON.stringify({ acao: "finish", id, observacao: obs }),
       });
-      toast.success(`Contagem nº ${r.count.number} concluída — compare com o sistema e corrija o que estiver diferente.`);
+      toast.success(`Contagem nº ${r.count.number} concluída — compare com o sistema e corrija o que estiver diferente.`, {
+        icon: <MilestoneCheck size={20} />,
+      });
       dirty.current = new Set();
       onSaved(r.count);
       onOpenChange(false);
@@ -226,8 +233,7 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
     }
     return base;
   }, [produtos, detail]);
-  const termo = busca.trim().toLowerCase();
-  const visiveis = linhas.filter((l) => !termo || l.name.toLowerCase().includes(termo) || l.category.toLowerCase().includes(termo));
+  const termo = normalizeSearch(busca.trim());
   const valorDe = (l: Linha): number | null => {
     const v = toCount(drafts[l.id]);
     return typeof v === "number" ? v : null;
@@ -235,6 +241,13 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
   const contados = linhas.map((l) => ({ l, v: valorDe(l) })).filter((x) => x.v !== null);
   const divergentes = contados.filter((x) => Math.abs((x.v as number) - x.l.sistema) >= 0.005);
   const abaixo = contados.filter((x) => (x.v as number) < x.l.comprometido - 0.005);
+  const visiveis = linhas.filter((l) => {
+    const val = valorDe(l);
+    if (filtro === "contados" && val === null) return false;
+    if (filtro === "diferentes" && (val === null || Math.abs(val - l.sistema) < 0.005)) return false;
+    if (!termo) return true;
+    return normalizeSearch(l.name).includes(termo) || normalizeSearch(l.category).includes(termo);
+  });
   const ocioso = situacao === "pronto";
 
   const irPara = (id: string, passo: number) => {
@@ -256,133 +269,215 @@ export function StockCountDialog({ open, onOpenChange, countId, produtos, onSave
           traz sm:max-w-lg (512px) e, sem o prefixo, era ele que valia em telas
           ≥ 640px — a janela abria estreita e a tabela não cabia na horizontal.
           min(…) mantém 16px de margem quando a tela é menor que a janela. */}
-      <DialogContent className="sm:max-w-[min(56rem,calc(100%-2rem))] max-h-[92vh] flex flex-col p-4 sm:p-6">
-        <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center gap-2">
-            <ClipboardList className="w-5 h-5 text-primary" />
-            Contagem física nº {detail?.number ?? "…"}
-            {detail && <Badge variant="secondary" className="bg-amber-500/15 text-amber-700 dark:text-amber-400">em andamento</Badge>}
-          </DialogTitle>
-          <DialogDescription>
-            Digite o que há na prateleira de cada item — conte <b>tudo</b> o que estiver no CD, inclusive o que já
-            está reservado para as escolas. A contagem é salva sozinha e <b>não altera o saldo</b>: a correção é um
-            passo à parte, depois de concluir.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-48">
-            <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar item para contar…" className="pl-8 h-9" />
-          </div>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            <b className="text-foreground">{contados.length}</b> de {linhas.length} itens contados
-            {divergentes.length > 0 && <> · <b className="text-amber-700 dark:text-amber-400">{divergentes.length}</b> com diferença</>}
-          </span>
-          <span className="text-xs text-muted-foreground w-28 text-right" aria-live="polite">
-            {situacao === "carregando" && "carregando…"}
-            {situacao === "salvando" && "salvando…"}
-            {situacao === "fechando" && "salvando…"}
-            {ocioso && "salvo"}
-          </span>
+      <DialogContent className="sm:max-w-[min(56rem,calc(100%-2rem))] max-h-[92vh] flex flex-col p-0 overflow-hidden gap-0 rounded-2xl">
+        <div className="px-5 py-4 border-b border-border bg-gradient-to-br from-emerald-950/[0.05] via-transparent to-transparent dark:from-emerald-500/[0.09] shrink-0">
+          <DialogHeader className="space-y-1.5 text-left pr-9">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <DialogTitle className="flex flex-wrap items-center gap-2.5 text-base font-bold tracking-tight">
+                <span className="w-8 h-8 rounded-lg bg-primary/12 text-primary grid place-items-center shrink-0">
+                  <ClipboardList className="w-4 h-4" />
+                </span>
+                Contagem física nº {detail?.number ?? "…"}
+                {detail && <Badge variant="secondary" className="bg-amber-500/15 text-amber-700 dark:text-amber-400">em andamento</Badge>}
+              </DialogTitle>
+              <span
+                className={cn(
+                  "text-xs font-medium inline-flex items-center gap-1.5 tabular-nums",
+                  ocioso ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground",
+                )}
+                aria-live="polite"
+              >
+                {situacao === "carregando" && <><LoaderCircle className="w-3.5 h-3.5 animate-spin" /> carregando…</>}
+                {(situacao === "salvando" || situacao === "fechando") && <><LoaderCircle className="w-3.5 h-3.5 animate-spin" /> salvando…</>}
+                {ocioso && <><Check className="w-3.5 h-3.5" /> salvo automaticamente</>}
+              </span>
+            </div>
+            <DialogDescription className="text-xs leading-relaxed">
+              Digite o que há na prateleira de cada item — conte <b>tudo</b> o que estiver no CD, inclusive o que já
+              está reservado para as escolas. A contagem é salva sozinha e <b>não altera o saldo</b>: a correção é um
+              passo à parte, depois de concluir.
+            </DialogDescription>
+          </DialogHeader>
         </div>
 
-        {abaixo.length > 0 && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>
-              {abaixo.length} {abaixo.length === 1 ? "item contado abaixo" : "itens contados abaixo"} do comprometido com as escolas:{" "}
-              {abaixo.slice(0, 4).map((x) => x.l.name).join(", ")}{abaixo.length > 4 ? ` +${abaixo.length - 4}` : ""}.
-              {" "}Ao corrigir, o sistema vai pedir confirmação — vai faltar mercadoria para o que já foi reservado.
-            </span>
+        <div className="flex-1 min-h-0 flex flex-col p-4 sm:p-5 gap-3">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="relative flex-1 min-w-48">
+              <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar item ou categoria…"
+                className="pl-8 pr-8 h-9"
+              />
+              {busca && (
+                <button
+                  type="button"
+                  aria-label="Limpar busca"
+                  onClick={() => setBusca("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="inline-flex items-center rounded-lg border border-border bg-muted/35 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setFiltro("todos")}
+                className={cn(
+                  "h-8 px-2.5 rounded-md font-medium transition-colors tabular-nums",
+                  filtro === "todos" ? "bg-card text-foreground shadow-xs font-semibold" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Todos ({linhas.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltro("contados")}
+                className={cn(
+                  "h-8 px-2.5 rounded-md font-medium transition-colors tabular-nums",
+                  filtro === "contados" ? "bg-card text-foreground shadow-xs font-semibold" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Contados ({contados.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltro("diferentes")}
+                className={cn(
+                  "h-8 px-2.5 rounded-md font-medium transition-colors tabular-nums",
+                  filtro === "diferentes"
+                    ? "bg-card text-amber-700 dark:text-amber-400 shadow-xs font-semibold"
+                    : divergentes.length > 0
+                      ? "text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                      : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Com diferença ({divergentes.length})
+              </button>
+            </div>
           </div>
-        )}
 
-        <div className="overflow-auto thin-scroll border rounded-lg min-h-0 flex-1">
-          {/* no celular (< 640px) Sistema e Comprometido viram legenda embaixo do
-              nome — sobram 3 colunas e a grade cabe na tela sem rolar de lado */}
-          <table className="text-sm tabular-nums w-full">
-            <thead className="sticky top-0 bg-muted">
-              <tr className="text-xs uppercase tracking-wide text-muted-foreground">
-                <th className="text-left px-3 py-2">Produto</th>
-                <th className="hidden sm:table-cell text-right px-2 py-2" title="Saldo físico que o sistema mostra agora">Sistema</th>
-                <th className="hidden sm:table-cell text-right px-2 py-2" title="Já reservado para semanas fechadas, ainda não despachado">Comprometido</th>
-                <th className="text-right px-2 py-2">Contado</th>
-                <th className="text-right px-2 sm:px-3 py-2" title="Contado − sistema" aria-label="Diferença (contado menos o sistema)">
-                  {/* no celular o título encurta para a coluna caber */}
-                  <span className="sm:hidden">Dif.</span><span className="hidden sm:inline">Diferença</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visiveis.map((l) => {
-                const v = toCount(drafts[l.id]);
-                const dif = typeof v === "number" ? Math.round((v - l.sistema) * 100) / 100 : null;
-                return (
-                  <tr key={l.id} className="border-b last:border-0">
-                    {/* sem nowrap: nome comprido quebra a linha em vez de empurrar a tabela para o lado */}
-                    <td className="px-3 py-1 font-medium min-w-24 sm:min-w-28">
-                      {l.name} <span className="text-xs text-muted-foreground font-normal">{l.unit}</span>
-                      <span className="block text-[10px] text-muted-foreground font-normal"><CatDot cat={l.category} className="mr-1" />{l.category}</span>
-                      <span className="block text-[10px] text-muted-foreground font-normal sm:hidden">
-                        sistema {fmtQty(l.sistema)} · comprometido {l.comprometido > 0.005 ? fmtQty(l.comprometido) : "—"}
+          {abaixo.length > 0 && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300 flex gap-2 shrink-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {abaixo.length} {abaixo.length === 1 ? "item contado abaixo" : "itens contados abaixo"} do comprometido com as escolas:{" "}
+                {abaixo.slice(0, 4).map((x) => x.l.name).join(", ")}{abaixo.length > 4 ? ` +${abaixo.length - 4}` : ""}.
+                {" "}Ao corrigir, o sistema vai pedir confirmação — vai faltar mercadoria para o que já foi reservado.
+              </span>
+            </div>
+          )}
+
+          <div className="overflow-auto thin-scroll border border-border rounded-xl min-h-0 flex-1 bg-card">
+            {/* no celular (< 640px) Sistema e Comprometido viram legenda embaixo do
+                nome — sobram 3 colunas e a grade cabe na tela sem rolar de lado */}
+            <table className="text-sm tabular-nums w-full">
+              <thead className="sticky top-0 bg-muted/95 backdrop-blur-xs z-10">
+                <tr className="text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="text-left px-3 py-2">Produto</th>
+                  <th className="hidden sm:table-cell text-right px-2 py-2" title="Saldo físico que o sistema mostra agora">Sistema</th>
+                  <th className="hidden sm:table-cell text-right px-2 py-2" title="Já reservado para semanas fechadas, ainda não despachado">Comprometido</th>
+                  <th className="text-right px-2 py-2">Contado</th>
+                  <th className="text-right px-2 sm:px-3 py-2" title="Contado − sistema" aria-label="Diferença (contado menos o sistema)">
+                    {/* no celular o título encurta para a coluna caber */}
+                    <span className="sm:hidden">Dif.</span><span className="hidden sm:inline">Diferença</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {visiveis.map((l) => {
+                  const v = toCount(drafts[l.id]);
+                  const dif = typeof v === "number" ? Math.round((v - l.sistema) * 100) / 100 : null;
+                  return (
+                    <tr key={l.id} className="border-b border-border/60 last:border-0 hover:bg-muted/20 transition-colors">
+                      {/* sem nowrap: nome comprido quebra a linha em vez de empurrar a tabela para o lado */}
+                      <td className="px-3 py-1.5 font-medium min-w-24 sm:min-w-28">
+                        {l.name} <span className="text-xs text-muted-foreground font-normal">{l.unit}</span>
+                        <span className="block text-[10px] text-muted-foreground font-normal"><CatDot cat={l.category} className="mr-1" />{l.category}</span>
+                        <span className="block text-[10px] text-muted-foreground font-normal sm:hidden">
+                          sistema {fmtQty(l.sistema)} · comprometido {l.comprometido > 0.005 ? fmtQty(l.comprometido) : "—"}
+                          {typeof v === "number" && v < l.comprometido - 0.005 && (
+                            <AlertTriangle className="inline w-3 h-3 ml-0.5 text-amber-600" aria-label="contado abaixo do comprometido" />
+                          )}
+                        </span>
+                      </td>
+                      <td className="hidden sm:table-cell px-2 py-1.5 text-right">{fmtQty(l.sistema)}</td>
+                      <td className="hidden sm:table-cell px-2 py-1.5 text-right text-amber-700 dark:text-amber-400">{l.comprometido > 0.005 ? fmtQty(l.comprometido) : "—"}</td>
+                      <td className="px-2 py-1.5 text-right">
+                        <Input
+                          ref={(el) => { if (el) inputs.current.set(l.id, el); else inputs.current.delete(l.id); }}
+                          type="text" inputMode="decimal" placeholder="—"
+                          className={cn(
+                            "qty-input h-9 w-20 sm:w-28 ml-auto",
+                            v === undefined && "border-destructive focus-visible:ring-destructive",
+                            typeof v === "number" && "font-semibold border-emerald-600/35 bg-emerald-50/40 dark:bg-emerald-950/20",
+                          )}
+                          value={drafts[l.id] ?? ""}
+                          onChange={(e) => digitar(l.id, e.target.value)}
+                          onKeyDown={(e) => teclar(e, l.id)}
+                          disabled={situacao === "carregando"}
+                        />
+                      </td>
+                      <td className={cn(
+                        "px-2 sm:px-3 py-1.5 text-right font-semibold whitespace-nowrap",
+                        dif === null && "text-muted-foreground font-normal",
+                        dif !== null && dif < 0 && "text-red-600 dark:text-red-400",
+                        dif !== null && dif > 0 && "text-emerald-700 dark:text-emerald-400",
+                      )}>
+                        {dif === null ? "—" : dif === 0 ? "igual" : `${dif > 0 ? "+" : "−"}${fmtQty(Math.abs(dif))}`}
                         {typeof v === "number" && v < l.comprometido - 0.005 && (
-                          <AlertTriangle className="inline w-3 h-3 ml-0.5 text-amber-600" aria-label="contado abaixo do comprometido" />
+                          <AlertTriangle className="hidden sm:inline w-3.5 h-3.5 ml-1 text-amber-600" aria-label="contado abaixo do comprometido" />
                         )}
-                      </span>
-                    </td>
-                    <td className="hidden sm:table-cell px-2 py-1 text-right">{fmtQty(l.sistema)}</td>
-                    <td className="hidden sm:table-cell px-2 py-1 text-right text-amber-700 dark:text-amber-400">{l.comprometido > 0.005 ? fmtQty(l.comprometido) : "—"}</td>
-                    <td className="px-2 py-1 text-right">
-                      <Input
-                        ref={(el) => { if (el) inputs.current.set(l.id, el); else inputs.current.delete(l.id); }}
-                        type="text" inputMode="decimal" placeholder="—"
-                        className={cn(
-                          "qty-input h-9 w-20 sm:w-28 ml-auto",
-                          v === undefined && "border-destructive focus-visible:ring-destructive",
-                          typeof v === "number" && "font-semibold",
-                        )}
-                        value={drafts[l.id] ?? ""}
-                        onChange={(e) => digitar(l.id, e.target.value)}
-                        onKeyDown={(e) => teclar(e, l.id)}
-                        disabled={situacao === "carregando"}
-                      />
-                    </td>
-                    <td className={cn(
-                      "px-2 sm:px-3 py-1 text-right font-semibold whitespace-nowrap",
-                      dif === null && "text-muted-foreground font-normal",
-                      dif !== null && dif < 0 && "text-red-600 dark:text-red-400",
-                      dif !== null && dif > 0 && "text-emerald-700 dark:text-emerald-400",
-                    )}>
-                      {dif === null ? "—" : dif === 0 ? "igual" : `${dif > 0 ? "+" : "−"}${fmtQty(Math.abs(dif))}`}
-                      {typeof v === "number" && v < l.comprometido - 0.005 && (
-                        <AlertTriangle className="hidden sm:inline w-3.5 h-3.5 ml-1 text-amber-600" aria-label="contado abaixo do comprometido" />
+                      </td>
+                    </tr>
+                  );
+                })}
+                {visiveis.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-6 py-10 text-center">
+                      <EmptyIllustration variant={filtro !== "todos" ? "clipboard" : "search"} className="w-16 h-16 mb-2" />
+                      <p className="text-sm font-medium text-foreground">
+                        {filtro === "diferentes"
+                          ? "Nenhuma diferença encontrada"
+                          : filtro === "contados"
+                            ? "Nenhum item contado ainda"
+                            : `Nenhum item encontrado${termo ? ` para “${busca.trim()}”` : ""}`}
+                      </p>
+                      {(filtro !== "todos" || busca) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="mt-3 h-8 text-xs"
+                          onClick={() => { setFiltro("todos"); setBusca(""); }}
+                        >
+                          Limpar filtros
+                        </Button>
                       )}
                     </td>
                   </tr>
-                );
-              })}
-              {visiveis.length === 0 && (
-                <tr><td colSpan={5} className="p-8 text-center text-sm text-muted-foreground">Nenhum item encontrado{termo ? ` para “${busca.trim()}”` : ""}.</td></tr>
-              )}
-            </tbody>
-          </table>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="space-y-1 shrink-0">
+            <p className="text-[11px] text-muted-foreground">
+              Enter ou ↓ vai para o item de baixo · ↑ para o de cima · deixe em branco o que não foi contado.
+            </p>
+            <Textarea
+              rows={2} value={obs} onChange={(e) => { obsRef.current = e.target.value; setObs(e.target.value); }}
+              placeholder="Observação da contagem (opcional) — ex.: contagem de fechamento de mês"
+              className="text-sm"
+            />
+          </div>
         </div>
 
-        <div className="space-y-1">
-          <p className="text-[11px] text-muted-foreground">
-            Enter ou ↓ vai para o item de baixo · ↑ para o de cima · deixe em branco o que não foi contado.
-          </p>
-          <Textarea
-            rows={2} value={obs} onChange={(e) => { obsRef.current = e.target.value; setObs(e.target.value); }}
-            placeholder="Observação da contagem (opcional) — ex.: contagem de fechamento de mês"
-            className="text-sm"
-          />
-        </div>
-
-        <DialogFooter>
+        <DialogFooter className="px-5 py-3.5 border-t border-border bg-muted/25 shrink-0">
           <Button
-            variant="outline" className="border-destructive/50 text-destructive hover:bg-destructive/10"
+            variant="outline" className="border-destructive/50 text-destructive hover:bg-destructive/10 sm:mr-auto"
             onClick={() => { setMotivoCancel(""); setCancelando(true); }} disabled={situacao !== "pronto"}
           >
             Cancelar contagem

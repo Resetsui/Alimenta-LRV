@@ -113,7 +113,68 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 
 ---
 
-## Atualizando para a v0.6.13 (personalidade visual: loader da nutricionista, saudação por turno, ilustrações de estado vazio, selo de marcos e ícones novos; sem passo de banco, ~1 min + deploy)
+## Atualizando para a v0.6.14 (conferência cega com dupla digitação lado a lado + atalho "ir conferir" no fechamento + nome do arquivo do pedido "DATA - FORNECEDOR (Vn)" + nomes simplificados no impresso; sem passo de banco, ~1 min + deploy)
+
+Rodada de conferência, revisada sobre a base v0.6.13 (o pacote de origem tinha
+derrubado de novo o rótulo "Nutricionista" e a trava "corrigir estoque é só do
+Adm" — ambos restaurados; o resto do pacote entra como veio):
+
+1. **Conferência cega refeita** (`blind-check-dialog` + nova lib pura
+   `lib/blind-check.ts` com testes): a 1ª e a 2ª digitação aparecem lado a
+   lado por item, divididas em **Diferentes / Só na 2ª / Só na 1ª**, com
+   pré-seleção inteligente (a leitura mais recente do papel vence; item que
+   sumiu da 2ª digitação mantém o da 1ª), botões de lote "usar 1ª / usar 2ª",
+   valor próprio por item e um resumo do que vai ser salvo antes de confirmar.
+   Os endpoints e os payloads NÃO mudaram.
+2. **Fechamento travado agora leva direto à pendência**: o dialog de fechamento
+   (e o hero do painel) ganhou atalho "ir conferir" — na lista de escolas não
+   conferidas, o clique abre a conferência já na escola.
+3. **Busca normalizada em tudo** (ignora acentos e maiúsculas — a mesma
+   `normalizeSearch` da grade): escolas, produtos, vínculos, usuários,
+   calendário, relatórios, pedido extra e as contagens físicas; as contagens
+   também ganham chips **Todos / Diferenças / Pendentes** com contagem ao vivo
+   e busca dentro do detalhe da contagem. Botões-ícone dos cadastros agora têm
+   `aria-label`/`title` (acessibilidade).
+4. **Impresso do fornecedor com nome simplificado**: as linhas de produto
+   (semanal e extras, papel e tela) usam o nome do CADASTRO — igual à grade de
+   lançamento — em vez do nome bruto da licitação; a licitação continua como
+   tooltip na tela de pedidos. As linhas do impresso passam a ordenar
+   alfabeticamente pelo nome exibido.
+5. **Nome do arquivo gerado**: o navegador usa o título do documento como nome
+   do PDF — pedido do fornecedor sai **"21.12.2026 - COOPERLAF (V2)"**: data de
+   INÍCIO da semana (DD.MM.AAAA, a mesma do rótulo "Semana 21/12") + nome do
+   fornecedor + versão quando houve redistribuição (V2, V3…; a V1 NÃO leva
+   sufixo). "Todos os fornecedores" → "21.12.2026 - Pedidos (todos os
+   fornecedores)"; extra → "21.12.2026 - Extra - FORNECEDOR"; guias também
+   nomeiam ("21.12.2026 - Guia 12 - Cr. Três Rios"). Para usar a data de
+   ENTREGA no lugar, trocar `orders.week.startDate` por `orders.week.delivery`
+   na função `doPrint` do impressos.tsx.
+
+**Conferência rápida:** 1) abra a conferência cega de uma escola com itens já
+digitados antes → painel novo com as duas digitações e o resumo; mude valores,
+use os botões de lote e salve; 2) feche uma semana com escola sem conferir →
+clique "ir conferir" na escola listada; 3) imprima o pedido de um fornecedor →
+salve como PDF → o arquivo sugerido segue "DATA - FORNECEDOR"; force uma
+redistribuição da semana → o mesmo pedido vira "(V2)"; 4) no impresso, o
+produto mostra o nome do cadastro (o da licitação só no tooltip, na tela);
+5) busque "coe" no cadastro de escolas → acha "Cooperlaf…" sem acento.
+
+**Arquivos:** `lib/blind-check.ts` (+ teste) NOVOS; `blind-check-dialog.tsx`,
+`close-week-dialog.tsx`, `extra-order-dialog.tsx`, `stock-count-dialog.tsx`,
+`stock-count-history.tsx`, `views/{lancamento,dashboard,distribuicao,cadastros,
+relatorios,impressos}.tsx`, `api/orders/route.ts` (envia `startDate` da semana),
+`README.md`.
+
+1. Faça upload do `Alimenta-LRV-v0.6.14-patch-conferencia.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.6.14-patch-conferencia.zip
+   ```
+2. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.6.14: conferência cega com dupla digitação, atalho para pendências no fechamento, nome de arquivo DATA - FORNECEDOR (Vn) e nomes simplificados no impresso do fornecedor" && git push origin main
+   ```
+
+---
 
 Rodada de acabamento visual, revisada sobre a base v0.6.12 (o patch de origem
 havia sido gerado sobre uma base antiga e traria de volta rótulos e colunas que

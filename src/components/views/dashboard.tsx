@@ -1298,6 +1298,11 @@ export function DashboardView() {
           label={detail.week.label}
           open={closeOpen}
           onOpenChange={setCloseOpen}
+          onGoConference={() => {
+            setCloseOpen(false);
+            setWeek(detail.week.id);
+            setView("lancamento");
+          }}
           onClosed={() => {
             bumpWeeks();
             api<DashboardData>("/api/dashboard").then(setData).catch(() => void 0);
@@ -1312,6 +1317,11 @@ export function DashboardView() {
           label={hero.label}
           open={heroCloseOpen}
           onOpenChange={setHeroCloseOpen}
+          onGoConference={() => {
+            setHeroCloseOpen(false);
+            setWeek(hero.id);
+            setView("lancamento");
+          }}
           onClosed={() => {
             bumpWeeks();
             api<DashboardData>("/api/dashboard").then(setData).catch(() => void 0);

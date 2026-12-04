@@ -1354,6 +1354,17 @@ export function LancamentoView() {
         label={data.week.label}
         open={closeOpen}
         onOpenChange={setCloseOpen}
+        onGoConference={(schoolId) => {
+          setCloseOpen(false);
+          if (schoolId) {
+            const sc = data.schools.find((s) => s.id === schoolId);
+            if (sc) {
+              openBlind(sc);
+              return;
+            }
+          }
+          setModeTab("conferencia");
+        }}
         onClosed={() => {
           bumpWeeks();
           setData((d) => (d ? { ...d, week: { ...d.week, status: "FECHADA" } } : d));

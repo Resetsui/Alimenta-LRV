@@ -40,7 +40,7 @@ interface ExtraOrder {
   totalValue: number;
 }
 interface OrderData {
-  week: { id: string; label: string; delivery: string; status: string };
+  week: { id: string; label: string; delivery: string; status: string; startDate: string };
   orders: { supplier: { id: string; name: string; isAF: boolean; email: string | null; phone: string | null; contractNumber: string | null; routes: SupplierRoute[] | null }; version: number; generatedAt: string; rows: OrderRow[]; totalValue: number }[];
   extras: ExtraOrder[];
   schools: { id: string; name: string; phase: string | null }[];
@@ -73,6 +73,15 @@ interface BandejaResp {
 // TODAS as escolas do pedido = união das escolas de todos os produtos
 // (nem toda escola pede todos os produtos — o cabeçalho antigo usava só o
 // 1º produto e as colunas desalinhavam das células)
+// v0.6.14 — "21.12.2026": a data que abre o nome do arquivo impresso
+// (DATA - FORNECEDOR). A grade de lançamento exibe o nome do CADASTRO do
+// produto (a licitação fica só no tooltip) — o impresso do fornecedor agora
+// usa o mesmo nome, em vez do nome bruto da licitação.
+function dataDots(iso: string): string {
+  const m = /(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : iso;
+}
+
 function orderSchools(o: OrderData["orders"][number]): { schoolId: string; school: string; phase: string | null }[] {
   const map = new Map<string, { school: string; phase: string | null }>();
   for (const r of o.rows) for (const ps of r.perSchool) if (!map.has(ps.schoolId)) map.set(ps.schoolId, { school: ps.school, phase: ps.phase });
@@ -135,7 +144,7 @@ function splitOrderBlocks(o: OrderData["orders"][number]): OrderBlock[] {
     if (!b || b.rows.size === 0) continue;
     blocks.push({
       route: b.route,
-      rows: [...b.rows.values()].sort((a, c) => (a.licitName ?? a.product).localeCompare(c.licitName ?? c.product)),
+      rows: [...b.rows.values()].sort((a, c) => a.product.localeCompare(c.product)),
       cols: [...b.cols.values()].sort((a, c) => phaseSeqOf(a.school, a.phase) - phaseSeqOf(c.school, c.phase) || a.school.localeCompare(c.school)),
     });
   }
@@ -207,6 +216,7 @@ export function ImpressosView() {
   const [stockProducts, setStockProducts] = useState<{ id: string; name: string; unit: string; approvedBrand: string | null }[]>([]);
   const [tab, setTab] = useState<"pedidos" | "guias">("pedidos");
   const [printMode, setPrintMode] = useState<PrintMode>(null);
+  const titleRef = useRef(""); // document.title antes da impressão (restaura no afterprint)
   const [busy, setBusy] = useState("");
   const [supOpen, setSupOpen] = useState(false);
   const [suppliers, setSuppliers] = useState<SupplierWithLicits[]>([]);
@@ -331,10 +341,43 @@ export function ImpressosView() {
 
   const doPrint = (mode: PrintMode) => {
     setPrintMode(mode);
+    if (mode) {
+      // v0.6.14 — o PDF salvo pelo navegador usa o document.title como nome do
+      // arquivo. Pedido do fornecedor: "21.12.2026 - COOPERLAF (V2)" — data da
+      // semana (DD.MM.AAAA) + fornecedor, e a versão quando houve redistribuição.
+      const dt = orders ? dataDots(orders.week.startDate) : "LRV Alimenta";
+      let t: string;
+      if (mode.kind === "order") {
+        const o = orders?.orders.find((x) => x.supplier.id === mode.supplierId);
+        t = o ? `${dt} - ${o.supplier.name}${o.version > 1 ? ` (V${o.version})` : ""}` : dt;
+      } else if (mode.kind === "orders-all") {
+        t = `${dt} - Pedidos (todos os fornecedores)`;
+      } else if (mode.kind === "extra") {
+        const x = orders?.extras.find((e) => e.id === mode.orderId);
+        t = `${dt} - Extra - ${x ? x.supplier.name : "fornecedor"}`;
+      } else {
+        const gdt = guides
+          ? (guides.week.dispatchFrom ? dataDots(guides.week.dispatchFrom) : guides.week.label.replace(/^Semana /, ""))
+          : "Guias";
+        if (mode.kind === "guide") {
+          const g = guides?.guides.find((y) => y.id === mode.guideId);
+          t = g ? `${gdt} - Guia ${g.number} - ${shortSchool(g.school, 40)}` : `${gdt} - Guia`;
+        } else if (mode.kind === "guides-all") {
+          t = `${gdt} - Guias do CD`;
+        } else {
+          t = `${gdt} - Guias - ${mode.route}`;
+        }
+      }
+      titleRef.current = document.title;
+      document.title = t;
+    }
     setTimeout(() => { window.print(); }, 120);
   };
   useEffect(() => {
-    const after = () => setPrintMode(null);
+    const after = () => {
+      setPrintMode(null);
+      if (titleRef.current) { document.title = titleRef.current; titleRef.current = ""; }
+    };
     window.addEventListener("afterprint", after);
     return () => window.removeEventListener("afterprint", after);
   }, []);
@@ -557,7 +600,10 @@ export function ImpressosView() {
                       <tbody>
                         {o.rows.map((r) => (
                           <tr key={r.productId} className="hover:bg-muted/25 transition-colors">
-                            <td className="px-3.5 py-1.5 border-r border-b border-border/60 font-medium sticky left-0 z-10 bg-card">{r.licitName ?? r.product}</td>
+                            <td
+                              className="px-3.5 py-1.5 border-r border-b border-border/60 font-medium sticky left-0 z-10 bg-card"
+                              title={r.licitName && r.licitName !== r.product ? `${r.product}\nLicitação: ${r.licitName}` : r.product}
+                            >{r.product}</td>
                             <td className="px-2 py-1.5 border-r border-b border-border/60 text-center text-muted-foreground font-mono">{r.unit}</td>
                             {cols.map((c) => {
                               const q = qtyOf(r, c.schoolId);
@@ -609,7 +655,7 @@ export function ImpressosView() {
                 {x.reason && <div className="text-xs text-muted-foreground">Motivo: {x.reason}</div>}
                 {x.destination && <div className="text-xs text-muted-foreground">Destino: {x.destination}</div>}
                 <div className="text-xs text-muted-foreground">
-                  {x.items.map((i) => `${i.licitName ?? i.product} ×${fmtQty(i.quantity)} ${i.unit}${i.value > 0 ? ` (${fmtMoney(i.value)})` : ""}`).join(" · ")}
+                  {x.items.map((i) => `${i.product} ×${fmtQty(i.quantity)} ${i.unit}${i.value > 0 ? ` (${fmtMoney(i.value)})` : ""}`).join(" · ")}
                   {x.totalValue > 0 && <span className="font-mono font-semibold text-foreground"> · {fmtMoney(x.totalValue)}</span>}
                 </div>
               </div>
@@ -949,10 +995,10 @@ function layBlock(o: OrderData["orders"][number], b: OrderBlock): LaidBlock {
   // orçamento da folha: 198 úteis − topo − tarjas (REV e/ou ROTA) − rodapé
   const banners = (o.version > 1 ? 1 : 0) + (b.route ? 1 : 0);
   const budget = PAGE_USABLE_H - SHEET_TOP_H - BANNER_H * banners - SHEET_FOOT_H;
-  const pages = splitRowsByBudget(b.rows, (r) => estRowH(r.licitName ?? r.product, dense), budget);
+  const pages = splitRowsByBudget(b.rows, (r) => estRowH(r.product, dense), budget);
   const hasSign = b.cols.length > 0;
   const signH = signBlockH(b.cols.length);
-  const lastMatrixH = MATRIX_HEAD_H + pages[pages.length - 1].reduce((s, r) => s + estRowH(r.licitName ?? r.product, dense), 0);
+  const lastMatrixH = MATRIX_HEAD_H + pages[pages.length - 1].reduce((s, r) => s + estRowH(r.product, dense), 0);
   const signOnItemsPage = hasSign && lastMatrixH + signH <= budget;
   const colW = matrixColW(b.cols.length);
   const tblW = 35 + 9 + 12 + colW * b.cols.length;
@@ -1021,7 +1067,7 @@ function PrintOrderDoc({ o, week, docBreak }: { o: OrderData["orders"][number]; 
                 <tbody>
                   {u.rows.map((r) => (
                     <tr key={r.productId}>
-                      <td className="po-td-left">{r.licitName ?? r.product}</td>
+                      <td className="po-td-left">{r.product}</td>
                       <td style={{ textAlign: "center" }}>{r.unit}</td>
                       {b.cols.map((c) => {
                         const q = qtyOf(r, c.schoolId);
@@ -1099,7 +1145,7 @@ function PrintExtraOrderMatrix({ x, week }: { x: ExtraOrder; week: OrderData["we
   const dense = x.items.length > 9;
   // orçamento da folha: 198 úteis − topo − MOTIVO − DESTINO − rodapé
   const budget = PAGE_USABLE_H - SHEET_TOP_H - BANNER_H - (x.destination ? BANNER_H : 0) - SHEET_FOOT_H;
-  const pages = splitRowsByBudget(x.items, (it) => estRowH(it.licitName ?? it.product, dense), budget);
+  const pages = splitRowsByBudget(x.items, (it) => estRowH(it.product, dense), budget);
   const colW = matrixColW(cols.length);
   const hasTotalCol = cols.length > 1; // 1 destino só: a coluna dele JÁ é o total
   const tblW = 35 + 9 + (hasTotalCol ? 12 : 0) + colW * cols.length;
@@ -1109,7 +1155,7 @@ function PrintExtraOrderMatrix({ x, week }: { x: ExtraOrder; week: OrderData["we
   // só o CD na história → bloco Solicitação/Recebimento
   const cdAssH = x.hasCd && schoolCols.length > 0 ? 9 : 0;
   const signH = schoolCols.length > 0 ? signBlockH(schoolCols.length) + cdAssH : 15;
-  const lastMatrixH = MATRIX_HEAD_H + pages[last].reduce((s, it) => s + estRowH(it.licitName ?? it.product, dense), 0);
+  const lastMatrixH = MATRIX_HEAD_H + pages[last].reduce((s, it) => s + estRowH(it.product, dense), 0);
   const signOnItemsPage = lastMatrixH + signH <= budget;
   const totalPages = pages.length + (signOnItemsPage ? 0 : 1);
 
@@ -1199,7 +1245,7 @@ function PrintExtraOrderMatrix({ x, week }: { x: ExtraOrder; week: OrderData["we
             <tbody>
               {pageRows.map((it) => (
                 <tr key={it.productId}>
-                  <td className="po-td-left">{it.licitName ?? it.product}</td>
+                  <td className="po-td-left">{it.product}</td>
                   <td style={{ textAlign: "center" }}>{it.unit}</td>
                   {cols.map((c) => {
                     const q = qtyOf(it, c.key);
@@ -1286,7 +1332,7 @@ function PrintExtraOrderLegacy({ x, week }: { x: ExtraOrder; week: OrderData["we
           {x.items.map((it) => (
             <tr key={it.productId}>
               <td className="po-td-left">{it.licitCode ?? "—"}</td>
-              <td className="po-td-left t-strong">{it.licitName ?? it.product}</td>
+              <td className="po-td-left t-strong">{it.product}</td>
               <td className="t-strong">{fmtQty(it.quantity)}</td>
               <td style={{ textAlign: "center" }}>{it.unit}</td>
             </tr>

@@ -187,6 +187,9 @@ export async function GET(req: Request) {
   return NextResponse.json({
     week: {
       id: week.id, label: `Semana ${fmtBR(week.startDate)}`,
+      // v0.6.14 — o cliente monta o nome do arquivo impresso (DATA - FORNECEDOR)
+      // a partir do startDate completo (o label fmtBR só tem DD/MM, sem ano).
+      startDate: week.startDate,
       delivery: week.deliveryDate ?? week.startDate, status: week.status,
     },
     orders: [...bySupplier.values()].sort((a, b) => a.supplier.name.localeCompare(b.supplier.name)),

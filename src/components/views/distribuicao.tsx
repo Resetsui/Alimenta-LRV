@@ -731,32 +731,60 @@ export function DistribuicaoView() {
         </div>
       </div>
 
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Confirmar distribuição de {data.week.label}?</DialogTitle>
-            <DialogDescription>
-              {data.jaDistribuido ? "Substitui os pedidos anteriores e gera" : "Gera"} os pedidos por
-              fornecedor e as guias do CD. A semana passa para <b>enviada</b>.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="text-sm space-y-1.5 max-h-60 overflow-y-auto thin-scroll rounded-xl border border-border/75 bg-muted/20 p-3">
-            {[...toDecide, ...automatic].map((p) => {
-              const fit = fits[p.productId];
-              return (
-                <div key={p.productId} className="flex items-center gap-2 text-xs py-1 border-b border-border/40 last:border-b-0">
-                  <span className="flex-1 truncate font-medium">{p.productName}</span>
-                  <span className="font-mono text-muted-foreground tabular-nums shrink-0">
-                    {p.suppliers.map((s, i) => `${s.supplierName.split(" ")[0]}: ${fmtQty(fit?.used[i] ?? 0)}`).join(" · ")}
-                  </span>
-                </div>
-              );
-            })}
+      <Dialog open={confirmOpen} onOpenChange={(o) => !busy && setConfirmOpen(o)}>
+        <DialogContent className="sm:max-w-[min(42rem,calc(100%-2rem))] max-h-[88vh] flex flex-col p-0 overflow-hidden gap-0 rounded-2xl">
+          <div className="px-6 py-4 border-b border-border bg-gradient-to-br from-emerald-950/[0.05] via-transparent to-transparent dark:from-emerald-500/[0.09] shrink-0">
+            <DialogHeader className="space-y-1 text-left pr-8">
+              <DialogTitle className="flex items-center gap-2.5 text-base font-bold tracking-tight">
+                <span className="w-8 h-8 rounded-lg bg-primary/12 text-primary grid place-items-center shrink-0">
+                  <CheckCircle2 className="w-4 h-4" />
+                </span>
+                Confirmar distribuição de {data.week.label}?
+              </DialogTitle>
+              <DialogDescription className="text-xs leading-relaxed">
+                {data.jaDistribuido ? "Substitui os pedidos anteriores e gera" : "Gera"} os pedidos por
+                fornecedor e as guias do CD. A semana passa para <b>enviada</b>.
+              </DialogDescription>
+            </DialogHeader>
           </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>Voltar</Button>
-            <Button type="button" onClick={apply} disabled={busy}>
-              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : "Confirmar e gerar"}
+
+          <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-6">
+            <div className="divide-y divide-border/60 rounded-xl border border-border/80 bg-card overflow-hidden">
+              {[...toDecide, ...automatic].map((p) => {
+                const fit = fits[p.productId];
+                return (
+                  <div key={p.productId} className="px-3.5 py-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs">
+                    <div className="font-semibold text-foreground min-w-0">
+                      {p.productName}
+                      <span className="font-mono font-normal text-muted-foreground ml-1.5">
+                        ({fmtQty(p.total)} {p.unit})
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-muted-foreground tabular-nums ml-auto">
+                      {p.suppliers.map((s, i) => {
+                        const used = fit?.used[i] ?? 0;
+                        if (used <= 0 && p.suppliers.length > 1) return null;
+                        return (
+                          <span key={s.licitId} className="whitespace-nowrap">
+                            {s.supplierName.split(" ")[0]}:{" "}
+                            <strong className="text-foreground">{fmtQty(used)} {p.unit}</strong>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <DialogFooter className="px-6 py-3.5 border-t border-border bg-muted/25 shrink-0">
+            <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
+              Voltar
+            </Button>
+            <Button type="button" onClick={apply} disabled={busy} className="gap-1.5">
+              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+              Confirmar e gerar
             </Button>
           </DialogFooter>
         </DialogContent>

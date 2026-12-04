@@ -24,6 +24,7 @@ import { AnimatedNumber } from "@/components/animated-number";
 import { NutritionistLoader } from "@/components/nutritionist-loader";
 import { EmptyIllustration } from "@/components/empty-illustration";
 import { CatDot, catRowWash, catTone } from "@/lib/cat-tone";
+import { normalizeSearch } from "@/lib/dashboard-pulse";
 
 // Relatórios v0.12 — repaginação v0.11 + ajustes pedidos pelo gestor.
 // O que o gestor pediu, e onde está nesta tela:
@@ -347,8 +348,10 @@ export function RelatoriosView() {
 
   const rows = useMemo(() => {
     if (!data) return [];
-    const t = search.trim().toLowerCase();
-    return t ? data.rows.filter((r) => r.name.toLowerCase().includes(t)) : data.rows;
+    const t = normalizeSearch(search.trim());
+    return t
+      ? data.rows.filter((r) => normalizeSearch(r.name).includes(t) || normalizeSearch(r.category).includes(t))
+      : data.rows;
   }, [data, search]);
 
   // ranking ordenado pela coluna ativa (padrão custo ↓)
