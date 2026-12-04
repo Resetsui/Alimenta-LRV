@@ -11,9 +11,10 @@ import { toast } from "sonner";
 import {
   Home, PencilLine, Split, Printer, Boxes, FileBarChart,
   Settings, ScrollText, Moon, Sun, LogOut, CalendarDays,
-  ChevronDown, ChevronLeft, ChevronRight, Check, AlertTriangle, LoaderCircle, Menu, X,
+  ChevronDown, ChevronLeft, ChevronRight, Check, AlertTriangle, Menu, X,
 } from "lucide-react";
 import { adjacentWeeks, cycleStageState, groupWeeksByMonth, type CycleStageKey } from "@/lib/week-nav";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
 
 // ─── Views ───────────────────────────────────────────────────────────────────
 import { DashboardView } from "@/components/views/dashboard";
@@ -166,12 +167,11 @@ export function MainApp() {
 
   if (!me) {
     return (
-      <div className="min-h-screen grid place-items-center bg-background">
-        <div className="flex flex-col items-center gap-3">
-          <BrandLogo className="w-11 h-11 drop-shadow-sm" />
-          <LoaderCircle className="w-5 h-5 animate-spin text-muted-foreground" />
-        </div>
-      </div>
+      <NutritionistLoader
+        variant="fullscreen"
+        label="Preparando o painel…"
+        hint="Carregando seu acesso e o ciclo da semana."
+      />
     );
   }
 
@@ -559,27 +559,24 @@ export function MainApp() {
           </header>
         )}
 
-        {/* View com transição fluida */}
+        {/* View com entrada imediata (sem atraso de saída da aba anterior) */}
         <main className="flex-1 min-h-0 overflow-y-auto thin-scroll">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={view}
-              initial={{ opacity: 0, y: 6, scale: 0.996 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -4, scale: 0.998 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="h-full"
-            >
-              {view === "painel" && <DashboardView />}
-              {view === "lancamento" && <LancamentoView />}
-              {view === "distribuicao" && <DistribuicaoView />}
-              {view === "impressos" && <ImpressosView />}
-              {view === "estoque" && <EstoqueView />}
-              {view === "relatorios" && <RelatoriosView />}
-              {view === "cadastros" && <CadastrosView />}
-              {view === "auditoria" && <AuditoriaView />}
-            </motion.div>
-          </AnimatePresence>
+          <motion.div
+            key={view}
+            initial={{ opacity: 0.01 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+            className="h-full"
+          >
+            {view === "painel" && <DashboardView />}
+            {view === "lancamento" && <LancamentoView />}
+            {view === "distribuicao" && <DistribuicaoView />}
+            {view === "impressos" && <ImpressosView />}
+            {view === "estoque" && <EstoqueView />}
+            {view === "relatorios" && <RelatoriosView />}
+            {view === "cadastros" && <CadastrosView />}
+            {view === "auditoria" && <AuditoriaView />}
+          </motion.div>
         </main>
       </div>
     </div>

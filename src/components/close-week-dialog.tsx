@@ -9,6 +9,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { AlertTriangle, CheckCircle2, Info, LoaderCircle, Lock, PackageX, School, ShieldCheck } from "lucide-react";
+import { MilestoneCheck } from "@/components/milestone-check";
 
 interface CloseCheck {
   deficits: { name: string; unit: string; total: number; balance: number; deficit: number; isStockable: boolean }[];
@@ -50,7 +51,9 @@ export function CloseWeekDialog({
       if (r.requiresAck && r.check) {
         setCheck(r.check);
       } else if (r.ok) {
-        toast.success(`Semana fechada — ${r.reservas ?? 0} reservas de estoque criadas`);
+        toast.success(`Semana fechada — ${r.reservas ?? 0} reservas de estoque criadas`, {
+          icon: <MilestoneCheck size={20} />,
+        });
         onOpenChange(false);
         onClosed();
       }

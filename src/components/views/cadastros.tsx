@@ -7,6 +7,7 @@ import { LayoutGroup, motion } from "framer-motion";
 import { toast } from "sonner";
 import { PHASES, PHASE_ORDER, phaseOf } from "@/lib/phases";
 import { semesterOf } from "@/lib/calendar";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -2634,14 +2635,5 @@ function VinculosTab() {
 }
 
 function Loading() {
-  // v0.30 — skeleton no lugar do spinner
-  return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-      <div className="h-8 w-56 rounded-md bg-accent animate-pulse" />
-      <div className="grid gap-3 sm:grid-cols-3">
-        {[0, 1, 2].map((i) => <div key={i} className="h-20 rounded-xl bg-accent animate-pulse" />)}
-      </div>
-      <div className="h-72 rounded-xl bg-accent animate-pulse" />
-    </div>
-  );
+  return <NutritionistLoader label="Carregando os cadastros…" className="min-h-[340px]" />;
 }

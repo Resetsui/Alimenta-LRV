@@ -8,7 +8,9 @@ import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Slider } from "@/components/ui/slider";
-import { Skeleton } from "@/components/ui/skeleton";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
+import { EmptyIllustration } from "@/components/empty-illustration";
+import { MilestoneCheck } from "@/components/milestone-check";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
@@ -211,7 +213,9 @@ export function DistribuicaoView() {
       const r = await api<{ orders: number; guides: number }>("/api/distribution", {
         method: "POST", body: JSON.stringify({ weekId: applyWeekId, plans: payload }),
       });
-      toast.success(`Distribuição confirmada — ${r.orders} pedidos e ${r.guides} guias gerados`);
+      toast.success(`Distribuição confirmada — ${r.orders} pedidos e ${r.guides} guias gerados`, {
+        icon: <MilestoneCheck size={20} />,
+      });
       bumpWeeks();
       setConfirmOpen(false);
       setView("impressos");
@@ -223,15 +227,7 @@ export function DistribuicaoView() {
   }
   if (!activeWeekId) return <EmptyState icon={Split} title="Escolha uma semana" hint="Selecione no topo da tela." />;
   if (!data) {
-    return (
-      <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-        <Skeleton className="h-9 w-56" />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-2xl" />)}
-        </div>
-        {[0, 1].map((i) => <Skeleton key={i} className="h-52 rounded-2xl" />)}
-      </div>
-    );
+    return <NutritionistLoader label="Calculando a distribuição…" />;
   }
 
   if (data.week.status === "ABERTA") {
@@ -772,8 +768,12 @@ export function DistribuicaoView() {
 function EmptyState({ icon: Icon, title, hint }: { icon: React.ElementType; title: string; hint: string }) {
   return (
     <div className="p-8 max-w-3xl mx-auto">
-      <div className="rounded-2xl border border-dashed border-border p-10 text-center space-y-2">
-        <Icon className="w-8 h-8 mx-auto text-muted-foreground" />
+      <div className="rounded-2xl border border-dashed border-border/80 p-10 text-center space-y-2.5">
+        {Icon === Split ? (
+          <EmptyIllustration variant="clipboard" />
+        ) : (
+          <Icon className="w-8 h-8 mx-auto text-muted-foreground" />
+        )}
         <div className="font-semibold text-sm">{title}</div>
         <p className="text-sm text-muted-foreground">{hint}</p>
       </div>

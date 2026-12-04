@@ -1,13 +1,14 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, useApp, fmtBR, fmtQty, dateOnly } from "@/store/app-store";
+import { formatGreeting } from "@/lib/greeting";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
 import { CloseWeekDialog } from "@/components/close-week-dialog";
 import {
   HeroMissionControl,
@@ -904,6 +905,11 @@ export function DashboardView() {
   const [heroCloseOpen, setHeroCloseOpen] = useState(false);
   const [q, setQ] = useState("");
   const seqRef = useRef(0);
+  const greeting = useSyncExternalStore(
+    () => () => {},
+    () => formatGreeting(me?.name),
+    () => "",
+  );
 
   useEffect(() => {
     let alive = true;
@@ -983,17 +989,7 @@ export function DashboardView() {
   };
 
   if (!data) {
-    return (
-      <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
-        <div className="space-y-2">
-          <Skeleton className="h-8 w-44" />
-          <Skeleton className="h-4 w-80" />
-        </div>
-        <Skeleton className="h-64 rounded-2xl" />
-        <Skeleton className="h-52 rounded-2xl" />
-        <Skeleton className="h-80 rounded-2xl" />
-      </div>
-    );
+    return <NutritionistLoader label="Atualizando o calendário da semana…" />;
   }
 
   const hero = data.atual;
@@ -1050,11 +1046,16 @@ export function DashboardView() {
     <div className={cn("p-4 sm:p-6 mx-auto space-y-5", detail ? "max-w-[1600px]" : "max-w-7xl")}>
       {!detail && (
         <>
-          {/* Cabeçalho enxuto */}
-          <div className="flex flex-wrap items-end justify-between gap-3">
+          {/* Cabeçalho enxuto com saudação discreta por turno */}
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h1 className="text-2xl sm:text-[26px] font-bold tracking-tight leading-tight text-balance">
               Central da semana
             </h1>
+            {greeting && (
+              <p className="text-sm font-medium text-muted-foreground">
+                {greeting}
+              </p>
+            )}
           </div>
 
           {/* 1. Calendário interativo — protagonista da página inicial */}

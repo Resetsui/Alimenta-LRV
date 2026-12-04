@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
+import { EmptyIllustration } from "@/components/empty-illustration";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
@@ -250,15 +251,7 @@ export function EstoqueView() {
   }, [data, inspectedProduct]);
 
   if (!data) {
-    return (
-      <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
-        <Skeleton className="h-9 w-56" />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-2xl" />)}
-        </div>
-        <Skeleton className="h-96 rounded-2xl" />
-      </div>
-    );
+    return <NutritionistLoader label="Consultando o estoque do CD…" />;
   }
 
   const itensFalta = data.products.filter((p) => p.available <= 0).length;
@@ -585,7 +578,10 @@ export function EstoqueView() {
                 {visibleProducts.length === 0 && (
                   <tr>
                     <td colSpan={6} className="p-10 text-center text-sm text-muted-foreground">
-                      Nenhum item encontrado{search.trim() ? ` para “${search.trim()}”` : ""}.
+                      <div className="flex flex-col items-center gap-2">
+                        <EmptyIllustration variant={search.trim() ? "search" : "clipboard"} className="w-16 h-16" />
+                        <span>Nenhum item encontrado{search.trim() ? ` para “${search.trim()}”` : ""}.</span>
+                      </div>
                     </td>
                   </tr>
                 )}
@@ -657,7 +653,7 @@ export function EstoqueView() {
               )}
             </div>
             <div className="px-5 py-2 text-xs text-muted-foreground border-b border-border/60 bg-muted/10">
-              Só estocável aparece aqui: conferido no Contratos, vira entrada no CD na sincronização. Perecível é entrega direta às escolas — não passa pelo CD.
+              Estocáveis conferidos no Contratos viram entrada no CD automaticamente; perecíveis vão direto às escolas.
             </div>
             <div className="max-h-80 overflow-y-auto thin-scroll divide-y divide-border/60 text-sm">
               {data.recebimentos.map((r) => {

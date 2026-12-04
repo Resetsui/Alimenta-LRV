@@ -11,9 +11,10 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  Check, CheckCircle2, Clock, EyeOff, Filter, LoaderCircle, Search,
+  Check, Clock, EyeOff, Filter, LoaderCircle, Search,
   ShieldCheck, Trash2, TriangleAlert, X,
 } from "lucide-react";
+import { MilestoneCheck } from "@/components/milestone-check";
 import { phaseOf } from "@/lib/phases";
 import { CatChip } from "@/lib/cat-tone";
 import { normalizeSearch } from "@/lib/dashboard-pulse";
@@ -330,14 +331,7 @@ export function BlindCheckDialog({
               <div className="shrink-0">
                 {pendentes === 0 ? (
                   <div className="rounded-2xl border border-emerald-600/35 bg-emerald-600/[0.08] px-5 py-6 flex flex-col items-center text-center gap-2.5">
-                    <motion.div
-                      initial={{ scale: 0.5, rotate: -15 }}
-                      animate={{ scale: 1, rotate: 0 }}
-                      transition={{ type: "spring", stiffness: 360, damping: 20 }}
-                      className="w-12 h-12 rounded-2xl bg-emerald-600 text-white grid place-items-center shadow-sm"
-                    >
-                      <CheckCircle2 className="w-7 h-7" />
-                    </motion.div>
+                    <MilestoneCheck size={52} />
                     <div className="text-base font-bold text-emerald-800 dark:text-emerald-300">
                       100% Conferido — nada a corrigir
                     </div>

@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollText, Search, RotateCcw, ChevronDown, ChevronRight, Download } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
+import { EmptyIllustration } from "@/components/empty-illustration";
 import { actionLabel, entityLabel } from "@/lib/audit-text";
 
 interface Log {
@@ -220,13 +222,11 @@ export function AuditoriaView() {
       {/* Trilha */}
       <div className="surface-panel rounded-2xl overflow-hidden">
         {logs === null ? (
-          <div className="p-4 space-y-2.5">
-            {[0, 1, 2, 3, 4, 5, 6].map((i) => <div key={i} className="h-11 rounded-xl bg-accent animate-pulse" />)}
-          </div>
+          <NutritionistLoader label="Carregando o histórico de auditoria…" className="min-h-[320px]" />
         ) : logs.length === 0 ? (
-          <div className="py-12 text-center text-muted-foreground flex items-center justify-center gap-2 text-sm">
-            <ScrollText className="w-4 h-4" />
-            {filtering ? "Nenhum registro encontrado com esses filtros." : "Nenhum registro ainda."}
+          <div className="py-12 px-4 text-center text-muted-foreground flex flex-col items-center justify-center gap-2 text-sm">
+            <EmptyIllustration variant={filtering ? "search" : "clipboard"} className="w-16 h-16" />
+            <span>{filtering ? "Nenhum registro encontrado com esses filtros." : "Nenhum registro ainda."}</span>
           </div>
         ) : (
           <div className="divide-y divide-border/60 text-sm">

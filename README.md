@@ -113,7 +113,61 @@ read -p "Senha do controle_app: " -s SENHA && echo && sed -i "s|^DATABASE_URL=.*
 
 ---
 
-## Atualizando para a v0.6.12 (Ajuste manual e correção da contagem só para o Adm + coluna "A despachar" fundida + papel exibido como "Nutricionista"; sem passo de banco, ~1 min + deploy)
+## Atualizando para a v0.6.13 (personalidade visual: loader da nutricionista, saudação por turno, ilustrações de estado vazio, selo de marcos e ícones novos; sem passo de banco, ~1 min + deploy)
+
+Rodada de acabamento visual, revisada sobre a base v0.6.12 (o patch de origem
+havia sido gerado sobre uma base antiga e traria de volta rótulos e colunas que
+já saíram — os ajustes de coerência estão no fim desta seção):
+
+1. **Loader da nutricionista** (`NutritionistLoader`): ilustração vetorial
+   animada de uma nutricionista de jaleco conferindo uma planilha (com
+   responsivo a "reduzir movimento" do sistema) substitui os skeletons de
+   carregamento no painel, lançamento, distribuição, impressos, estoque,
+   relatórios, cadastros e auditoria — e o splash inicial da tela de login.
+2. **Saudação por turno** no cabeçalho do painel: "Bom dia, Wender" / "Boa
+   tarde,…" discreta, ao lado do título "Central da semana" (`lib/greeting.ts`,
+   com testes).
+3. **Ilustrações de estado vazio** (`EmptyIllustration`): prancheta e lupa
+   editoriais nos vazios de lançamentos, relatórios, busca do estoque,
+   auditoria, impressos e distribuição.
+4. **Selo de marcos** (`MilestoneCheck`): check esmeralda animado ao "100%
+   conferido" (conferência cega) e nos toasts de "semana fechada" e
+   "distribuição confirmada".
+5. **Transição entre abas mais direta**: fade de entrada imediato no lugar da
+   transição de saída/apresentação encadeada.
+6. **Ícones do PWA atualizados** (192, 512 e 512 maskable — o manifesto já os
+   referencia; nada a configurar).
+
+**Ajustes de coerência aplicados sobre o patch de origem** (importante): o
+pacote original foi gerado a partir de uma base ANTERIOR à v0.6.12 e, aplicado
+puro, teria (a) devolvido o botão "Ajuste manual" para todos, (b) trazido de
+volta a coluna duplicada "A despachar" e (c) revertido o rótulo "Nutricionista"
+— além de não compilar (`toDispatchPct` e o prop `adm` não existem mais). Esta
+versão traz exatamente o mesmo visual, portado para a base atual: nada das
+regras da v0.6.12 mudou.
+
+**Conferência rápida:** 1) recarregue o sistema → splash da nutricionista no
+login e loader nas telas ao trocar de semana; 2) painel mostra a saudação do
+turno com seu primeiro nome; 3) estoque como estoquista continua SEM "Ajuste
+manual" e a tabela do saldo segue sem a coluna "A despachar"; 4) menu lateral
+segue mostrando "Nutricionista"; 5) feche uma semana → toast com o selo
+esmeralda; 6) instale como app no celular → ícone novo.
+
+**Arquivos:** `main-app.tsx`, `views/{dashboard,lancamento,distribuicao,impressos,
+estoque,relatorios,cadastros,auditoria}.tsx`, `blind-check-dialog.tsx`,
+`close-week-dialog.tsx`, NOVOS `nutritionist-loader.tsx`, `empty-illustration.tsx`,
+`milestone-check.tsx`, `lib/greeting.ts` (+ teste), ícones em `public/`, `README.md`.
+
+1. Faça upload do `Alimenta-LRV-v0.6.13-patch-personalidade.zip` e descompacte por cima:
+   ```bash
+   unzip -o Alimenta-LRV-v0.6.13-patch-personalidade.zip
+   ```
+2. Suba o commit (deploy):
+   ```bash
+   git add . && git commit -m "v0.6.13: personalidade visual (loader da nutricionista, saudação por turno, ilustrações de estado vazio, selo de marcos, ícones novos) portada para a base v0.6.12" && git push origin main
+   ```
+
+---
 
 Três mudanças desta rodada:
 

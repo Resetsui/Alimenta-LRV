@@ -19,6 +19,8 @@ import { PageHeader } from "@/components/page-header";
 import { CatChip, catRowWash } from "@/lib/cat-tone";
 import { BlindCheckDialog } from "@/components/blind-check-dialog";
 import { AnimatedNumber } from "@/components/animated-number";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
+import { EmptyIllustration } from "@/components/empty-illustration";
 import { PHASES, PHASE_ORDER, phaseOf, checkStateOf, CHECK_META } from "@/lib/phases";
 import { normalizeSearch } from "@/lib/dashboard-pulse";
 import {
@@ -598,13 +600,7 @@ export function LancamentoView() {
     return <Empty hint="Escolha uma semana no topo para lançar pedidos." />;
   }
   if (!data) {
-    return (
-      <div className="p-4 sm:p-6 max-w-[1600px] mx-auto space-y-4">
-        <div className="h-8 w-56 rounded-lg bg-accent animate-pulse" />
-        <div className="h-12 rounded-xl bg-accent animate-pulse" />
-        <div className="h-[520px] rounded-2xl bg-accent animate-pulse" />
-      </div>
-    );
+    return <NutritionistLoader label="Conferindo a grade de lançamento…" />;
   }
 
   const isAdmin = isGestor(me);
@@ -1765,7 +1761,10 @@ function ConferenceTab({
 function Empty({ hint }: { hint: string }) {
   return (
     <div className="p-8 max-w-6xl mx-auto">
-      <div className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground text-sm">{hint}</div>
+      <div className="rounded-2xl border border-dashed border-border/80 p-10 text-center text-muted-foreground text-sm space-y-2.5">
+        <EmptyIllustration variant="clipboard" className="w-16 h-16" />
+        <div>{hint}</div>
+      </div>
     </div>
   );
 }

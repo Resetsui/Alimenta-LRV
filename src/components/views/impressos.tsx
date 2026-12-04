@@ -20,6 +20,8 @@ import { PageHeader } from "@/components/page-header";
 import { isGestor, canMoveStock } from "@/lib/roles";
 import { ExtraOrderDialog } from "@/components/extra-order-dialog";
 import { ExtraStockDialog } from "@/components/extra-stock-dialog";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
+import { EmptyIllustration } from "@/components/empty-illustration";
 
 // v0.28 — bandeja do contratos: os pedidos perecíveis da semana ENVIADA
 // podem ir, daqui, para a bandeja do sistema de contratos — lá o empenho de
@@ -388,16 +390,7 @@ export function ImpressosView() {
     return <div className="p-8 max-w-3xl mx-auto"><div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">Escolha uma semana no topo.</div></div>;
   }
   if (!orders || !guides) {
-    // v0.30 — skeleton no lugar do spinner
-    return (
-      <div className="p-4 sm:p-6 space-y-4">
-        <div className="h-8 w-56 rounded-md bg-accent animate-pulse" />
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[0, 1, 2].map((i) => <div key={i} className="h-20 rounded-xl bg-accent animate-pulse" />)}
-        </div>
-        <div className="h-80 rounded-xl bg-accent animate-pulse" />
-      </div>
-    );
+    return <NutritionistLoader label="Preparando pedidos e guias…" />;
   }
 
   const totalPend = guides.guides.filter((g) => !g.confirmedAt && !g.isSupplement).length;
@@ -499,8 +492,9 @@ export function ImpressosView() {
         {tab === "pedidos" && (
           <div className="space-y-3">
             {orders.orders.length === 0 && orders.extras.length === 0 && (
-              <div className="surface-panel rounded-2xl p-10 text-center text-sm text-muted-foreground">
-                Nenhum pedido gerado — distribua a semana primeiro.
+              <div className="surface-panel rounded-2xl p-10 text-center text-sm text-muted-foreground space-y-2">
+                <EmptyIllustration variant="clipboard" className="w-16 h-16" />
+                <div>Nenhum pedido gerado — distribua a semana primeiro.</div>
               </div>
             )}
             {orders.orders.map((o) => {
@@ -627,8 +621,9 @@ export function ImpressosView() {
         {tab === "guias" && (
           <div className="space-y-4">
             {guides.guides.length === 0 && (
-              <div className="surface-panel rounded-2xl p-10 text-center text-sm text-muted-foreground">
-                Nenhuma guia gerada para esta semana.
+              <div className="surface-panel rounded-2xl p-10 text-center text-sm text-muted-foreground space-y-2">
+                <EmptyIllustration variant="clipboard" className="w-16 h-16" />
+                <div>Nenhuma guia gerada para esta semana.</div>
               </div>
             )}
 

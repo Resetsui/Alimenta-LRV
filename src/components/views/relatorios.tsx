@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { AnimatedNumber } from "@/components/animated-number";
+import { NutritionistLoader } from "@/components/nutritionist-loader";
+import { EmptyIllustration } from "@/components/empty-illustration";
 import { CatDot, catRowWash, catTone } from "@/lib/cat-tone";
 
 // Relatórios v0.12 — repaginação v0.11 + ajustes pedidos pelo gestor.
@@ -780,22 +782,12 @@ export function RelatoriosView() {
         </div>
 
         {loading && (
-          <div className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {[0, 1, 2, 3].map((i) => <div key={i} className="h-24 rounded-2xl bg-accent animate-pulse" />)}
-            </div>
-            <div className="grid gap-3 lg:grid-cols-2">
-              <div className="h-64 rounded-2xl bg-accent animate-pulse" />
-              <div className="h-64 rounded-2xl bg-accent animate-pulse" />
-            </div>
-          </div>
+          <NutritionistLoader label="Consolidando os relatórios…" className="min-h-[340px]" />
         )}
 
         {!loading && data && data.rows.length === 0 && (
-          <div className="surface-panel rounded-2xl p-12 text-center text-muted-foreground space-y-2">
-            <span className="w-12 h-12 rounded-2xl bg-muted grid place-items-center mx-auto">
-              <FileBarChart className="w-6 h-6 opacity-50" />
-            </span>
+          <div className="surface-panel rounded-2xl p-12 text-center text-muted-foreground space-y-2.5">
+            <EmptyIllustration variant="clipboard" />
             <div className="font-semibold text-base text-foreground">Sem lançamentos neste período</div>
             <div className="text-sm max-w-md mx-auto">
               Nenhum pedido foi lançado pelas unidades em {data.period.label}
