@@ -1,6 +1,8 @@
 "use client";
 
 import { create } from "zustand";
+import { signOut } from "next-auth/react";
+import { decisao401 } from "@/lib/sessao";
 
 export type ViewKey =
   | "painel"
@@ -109,6 +111,25 @@ if (typeof window !== "undefined") {
   });
 }
 
+// ─── 401 na tela: uma recarga por página, no máximo ──────────────────────────
+// "quando foi a última recarga por 401" sobrevive à recarga (sessionStorage é
+// por aba); "já recarregou nesta página" morre junto com a página.
+const CHAVE_RECARGA_401 = "lrv-alimenta:recarga-401";
+let recarregouPor401 = false;
+let encerrandoSessao = false;
+const lerRecarga401 = (): number => {
+  try {
+    return Number(sessionStorage.getItem(CHAVE_RECARGA_401) ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+};
+const gravarRecarga401 = (em: number): void => {
+  try {
+    sessionStorage.setItem(CHAVE_RECARGA_401, String(em));
+  } catch { /* sem armazenamento — a trava não valerá nesta aba */ }
+};
+
 // fetch com erro padronizado — cache:"no-store" garante que atualizações de
 // estado (ex.: fechar semana) sempre reflictam na hora, mesmo atrás do proxy
 // do Codespace
@@ -121,8 +142,29 @@ export async function api<T = unknown>(url: string, init?: RequestInit): Promise
   // v0.16 — sessão inválida (expirou ou a conta foi desativada): volta para o
   // login em vez de ficar mostrando erro em cada tela
   if (res.status === 401 && typeof window !== "undefined") {
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign("/?sessao=expirada");
+    // v0.6.15 — trava contra loop de recarga. A sessão que a tela enxerga e a
+    // que as rotas conferem agora são a mesma (lib/auth.ts), então uma
+    // recarga basta. Se voltarem a discordar, a aba recarregaria sem parar
+    // (uma recarga a cada ~0,5 s): na segunda volta seguida a sessão é
+    // encerrada e a aba para na tela de entrada.
+    const acao = decisao401({
+      jaRecarregouNestaPagina: recarregouPor401,
+      ultimaRecargaEm: lerRecarga401(),
+      agora: Date.now(),
+    });
+    if (acao === "encerrar") {
+      if (!encerrandoSessao) {
+        encerrandoSessao = true;
+        void signOut({ callbackUrl: "/" }).catch(() => {
+          // sem rede para encerrar: a última tentativa é a recarga direta
+          window.location.assign("/");
+        });
+      }
+    } else if (acao === "recarregar") {
+      recarregouPor401 = true;
+      gravarRecarga401(Date.now());
+      window.location.assign("/?sessao=expirada");
+    }
     throw new Error("Não autenticado");
   }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };

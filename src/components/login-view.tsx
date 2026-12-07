@@ -63,7 +63,13 @@ export function LoginView() {
       if (r?.error === "SERVICO_INDISPONIVEL") {
         setErr("Falha de conexão com o servidor — tente novamente em instantes.");
       } else if (r?.error) {
-        setErr("Email ou senha inválidos.");
+        // v0.6.15 — senha em branco só entra para conta que ainda aguarda o
+        // primeiro acesso (e com o convite no prazo); fora disso é credencial inválida
+        setErr(
+          pass === ""
+            ? "Este e-mail não está aguardando primeiro acesso, ou o convite expirou. Digite a sua senha — ou peça ao Adm para renovar o convite."
+            : "Email ou senha inválidos.",
+        );
       } else if (r?.ok) {
         await updateSession();
         router.push("/");
@@ -282,7 +288,6 @@ export function LoginView() {
                   <Input
                     id="pass"
                     type={showPass ? "text" : "password"}
-                    required
                     autoComplete="current-password"
                     value={pass}
                     onChange={(e) => setPass(e.target.value)}
@@ -298,6 +303,11 @@ export function LoginView() {
                     {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {/* v0.6.15 — conta criada pelo Adm só com e-mail: o primeiro
+                    login é sem senha e cadastra a senha definitiva em seguida */}
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Primeiro acesso? Digite só o seu email e deixe a senha em branco — você vai cadastrar a sua senha na tela seguinte.
+                </p>
               </div>
 
               <Button

@@ -239,6 +239,17 @@ export async function POST(req: Request) {
     // pré-checagem, contornável pelo acknowledge como sempre.
     const r = await db.$transaction(async (tx) => {
       await lockWeek(tx, week.id);
+      // v0.6.15 — a LINHA da semana é travada ANTES da re-checagem. Os
+      // lançamentos da grade (auto-save, conferência cega, resolução) travam
+      // essa linha — e só ela (reserveOpenWeek em /api/entries), não a trava
+      // consultiva. Sem isto, a re-checagem rodava com um lançamento em voo
+      // ainda invisível (não commitado), a marcação de FECHADA esperava esse
+      // lançamento terminar e a semana fechava com a escola dele sem
+      // conferência cega — a trava dura do v0.6.1 era pulada nessa corrida.
+      // O UPDATE pelo id espera o lançamento em voo; o filtro de status diz
+      // se a semana continua ABERTA depois da espera.
+      const linha = await tx.week.updateMany({ where: { id: week.id, status: "ABERTA" }, data: { note: week.note } });
+      if (linha.count === 0) return { already: true as const, n: 0 };
       const recheck = await closeCheck(week.id, tx);
       if (recheck.escolasNaoConferidas.length > 0) {
         return { blocked: true as const, check: recheck };

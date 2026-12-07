@@ -28,6 +28,7 @@ import {
   filterLancamentoProducts,
   summarizeGradeLive,
 } from "@/lib/lancamento-metrics";
+import { celulasAlteradas, rebaseQty, somasForaDaGrade } from "@/lib/grade-live";
 import {
   Star, AlertTriangle, Search, Package, PackagePlus, Lock, PencilLine,
   Check, ChevronDown, ChevronUp, School, Split, ShieldCheck, RefreshCw,
@@ -72,7 +73,26 @@ interface MatrixData {
   schools: SchoolCol[];
   cells: Record<string, Record<string, number>>;
   cells2: Record<string, Record<string, number>>;
+  // v0.6.15 — sinal da semana (quantidade de lançamentos + soma dos
+  // instantes de edição): a grade manda de volta ao perguntar se algo mudou
+  sinal?: { n: number; s: string };
 }
+
+// v0.6.15 — resposta do vigia (GET /api/entries?…&vigia=1)
+interface VigiaResp {
+  mudou: boolean;
+  n?: number; s?: string; st?: string;
+  cells?: Record<string, Record<string, number>>;
+  cells2?: Record<string, Record<string, number>>;
+}
+
+// Cadência da grade ao vivo (v0.6.15): digitando/mexendo na grade o servidor
+// é perguntado a cada 5 s; parado só olhando (ou com a semana fechada), a cada
+// 15 s; a cada 45 s recarrega o conjunto inteiro (produtos, saldos, escolas).
+const VIGIA_ATIVO_MS = 5000;
+const VIGIA_OCISO_MS = 15000;
+const CHEIO_MS = 45000;
+const OCIOSO_APOS_MS = 60000;
 
 const MAX_SCHOOLS = 7;
 const selKey = (userId?: string) => `lrv-alimenta:schools:${userId ?? "anon"}`;
@@ -124,7 +144,11 @@ export function LancamentoView() {
   }, [drafts, qty]);
 
   const [savedFlash, setSavedFlash] = useState<Record<string, boolean>>({});
+  // v0.6.15 — célula que acabou de mudar por causa de OUTRA pessoa (realce azul curto)
+  const [remoteFlash, setRemoteFlash] = useState<Record<string, boolean>>({});
   const [failedSaves, setFailedSaves] = useState<Record<string, { value: number }>>({});
+  // v0.6.15 — estado da grade ao vivo (o selo "Ao vivo" da barra inferior)
+  const [aoVivo, setAoVivo] = useState<{ minuto: number; erro: boolean }>({ minuto: 0, erro: false });
   const [closeOpen, setCloseOpen] = useState(false);
   const [extraSupplierOpen, setExtraSupplierOpen] = useState(false);
   const [extraStockOpen, setExtraStockOpen] = useState(false);
@@ -172,8 +196,18 @@ export function LancamentoView() {
   const promptSchoolRef = useRef(false);
   const closeOpenRef = useRef(false);
   const activeWeekIdRef = useRef(activeWeekId);
-  const fetchingRef = useRef(false);
   const savingRef = useRef(0);
+  // v0.6.15 — grade ao vivo. saveSeqRef sobe a cada gravação que começa: uma
+  // leitura do servidor iniciada ANTES de uma gravação não pode ser aplicada
+  // DEPOIS dela (traria o valor antigo por cima do que a pessoa acabou de
+  // gravar — o campo parecia voltar a ficar vazio).
+  const saveSeqRef = useRef(0);
+  // fila de gravação por célula (chave "escola:produto")
+  const saveChainRef = useRef<Record<string, Promise<void>>>({});
+  const ultimaInteracaoRef = useRef(Date.now());
+  const ultimaMudancaRef = useRef(0);
+  const ultimoCheioRef = useRef(0);
+  const remoteFlashTimer = useRef<number | null>(null);
   useEffect(() => { promptSchoolRef.current = promptSchool !== null; }, [promptSchool]);
   useEffect(() => { closeOpenRef.current = closeOpen; }, [closeOpen]);
   useEffect(() => { activeWeekIdRef.current = activeWeekId; }, [activeWeekId]);
@@ -199,47 +233,122 @@ export function LancamentoView() {
     }
   }, []);
 
-  const silentRefresh = useCallback(async () => {
-    const weekId = activeWeekIdRef.current;
-    if (!weekId || !dataRef.current) return;
-    if (fetchingRef.current || savingRef.current > 0) return;
-    if (document.visibilityState !== "visible") return;
-    const ae = document.activeElement as HTMLElement | null;
-    if (ae?.classList.contains("qty-input")) return;
-    if (blindOpenRef.current || promptSchoolRef.current || closeOpenRef.current) return;
-    fetchingRef.current = true;
-    try {
-      const r = await api<MatrixData>(`/api/entries?weekId=${weekId}&matrix=1`);
-      if (activeWeekIdRef.current !== weekId || savingRef.current > 0) return;
-      const old = dataRef.current;
-      if (!old) return;
-      setData(r);
-      setQty((q) => {
-        const dirty = new Set<string>();
-        for (const [k, v] of Object.entries(q)) {
-          const [sid, pid] = k.split(":");
-          if (v !== (old.cells[sid]?.[pid] ?? 0)) dirty.add(k);
-        }
-        const next = buildQty(r, selRef.current);
-        for (const k of dirty) next[k] = q[k];
-        return next;
-      });
-    } catch { /* silencioso */ }
-    finally { fetchingRef.current = false; }
+  // ── v0.6.15 — grade ao vivo ────────────────────────────────────────────────
+  // Antes a atualização automática (15 s) era PULADA sempre que o cursor estava
+  // numa célula de quantidade — ou seja, nunca enquanto a pessoa digitava — e
+  // ninguém via o lançamento do colega sem apertar F5. Agora a grade pergunta
+  // ao servidor se algo mudou na semana (resposta de uma linha quando não
+  // mudou) mesmo durante a digitação, e reaplica as células sem perder o que
+  // é local (rascunho, gravação em voo, valor que falhou e está para repetir).
+  const marcaInteracao = useCallback(() => { ultimaInteracaoRef.current = Date.now(); }, []);
+
+  const avisarEstadoSemana = useCallback((antes: string, depois: string) => {
+    if (antes === depois) return;
+    if (depois === "ABERTA") toast.info("A semana foi reaberta por outra pessoa — a grade voltou a aceitar lançamentos");
+    else toast.info(`A semana foi ${depois === "ENVIADA" ? "enviada" : "fechada"} por outra pessoa — a grade agora é somente leitura`);
   }, []);
+
+  // Reaplica na tela uma leitura do servidor (célula por célula). `cur` é o
+  // que a tela tinha confirmado antes; `next` é a leitura nova.
+  const aplicarLeitura = useCallback((cur: MatrixData, next: MatrixData) => {
+    const mudadas = celulasAlteradas(cur.cells, next.cells, selRef.current, (k) => k in draftsRef.current);
+    setData(next);
+    setQty((q) => rebaseQty(q, cur.cells, next.cells, selRef.current));
+    if (mudadas.length > 0) {
+      ultimaMudancaRef.current = Date.now();
+      setRemoteFlash((f) => {
+        const n = { ...f };
+        for (const k of mudadas) n[k] = true;
+        return n;
+      });
+      if (remoteFlashTimer.current) window.clearTimeout(remoteFlashTimer.current);
+      remoteFlashTimer.current = window.setTimeout(() => setRemoteFlash({}), 2600);
+    }
+  }, []);
+
+  // Carga completa: produtos, saldos, escolas e células da semana.
+  const recarregarCheio = useCallback(async (): Promise<void> => {
+    const weekId = activeWeekIdRef.current;
+    const seq = saveSeqRef.current;
+    const r = await api<MatrixData>(`/api/entries?weekId=${weekId}&matrix=1`);
+    if (activeWeekIdRef.current !== weekId || saveSeqRef.current !== seq) return;
+    const cur = dataRef.current;
+    if (!cur) return;
+    ultimoCheioRef.current = Date.now();
+    avisarEstadoSemana(cur.week.status, r.week.status);
+    aplicarLeitura(cur, r);
+  }, [aplicarLeitura, avisarEstadoSemana]);
+
+  // Pergunta leve: "mudou algo nesta semana?" — roda com o cursor numa célula.
+  const vigiar = useCallback(async (): Promise<void> => {
+    const weekId = activeWeekIdRef.current;
+    const cur = dataRef.current;
+    if (!weekId || !cur || !cur.sinal) return;
+    const seq = saveSeqRef.current;
+    const r = await api<VigiaResp>(
+      `/api/entries?weekId=${weekId}&vigia=1&n=${cur.sinal.n}&s=${encodeURIComponent(cur.sinal.s)}&st=${encodeURIComponent(cur.week.status)}`,
+    );
+    if (activeWeekIdRef.current !== weekId || saveSeqRef.current !== seq) return;
+    if (!r.mudou || !r.cells || !r.cells2 || r.n === undefined || r.s === undefined) return;
+    // semana fechada, enviada ou reaberta por outra pessoa: recarrega tudo
+    // (o saldo disponível muda junto com o status)
+    if (r.st !== cur.week.status) { await recarregarCheio(); return; }
+    aplicarLeitura(cur, { ...cur, cells: r.cells, cells2: r.cells2, sinal: { n: r.n, s: r.s } });
+  }, [aplicarLeitura, recarregarCheio]);
 
   useEffect(() => {
     if (!activeWeekId) return;
-    const t = window.setInterval(() => { void silentRefresh(); }, 15000);
-    const onWake = () => { if (document.visibilityState === "visible") void silentRefresh(); };
-    document.addEventListener("visibilitychange", onWake);
-    window.addEventListener("focus", onWake);
-    return () => {
-      window.clearInterval(t);
-      document.removeEventListener("visibilitychange", onWake);
-      window.removeEventListener("focus", onWake);
+    let parado = false;
+    let timer = 0;
+    let erros = 0;
+    const agendar = (ms: number) => {
+      timer = window.setTimeout(() => { void ciclo(); }, ms);
     };
-  }, [activeWeekId, silentRefresh]);
+    const ciclo = async () => {
+      if (parado) return;
+      // conferência cega aberta: a grade fica parada atrás do diálogo (ele
+      // recarrega tudo ao terminar)
+      if (blindOpenRef.current) { agendar(VIGIA_ATIVO_MS); return; }
+      const visivel = document.visibilityState === "visible";
+      if (visivel && dataRef.current) {
+        try {
+          if (Date.now() - ultimoCheioRef.current >= CHEIO_MS) await recarregarCheio();
+          else await vigiar();
+          erros = 0;
+          // o selo mostra hora cheia: a grade só redesenha quando o minuto vira
+          const minuto = Math.floor(Date.now() / 60000);
+          setAoVivo((a) => (a.minuto === minuto && !a.erro ? a : { minuto, erro: false }));
+        } catch {
+          erros++;
+          setAoVivo((a) => (a.erro ? a : { minuto: a.minuto, erro: true }));
+        }
+      }
+      const agora = Date.now();
+      const ocioso = agora - ultimaInteracaoRef.current > OCIOSO_APOS_MS && agora - ultimaMudancaRef.current > OCIOSO_APOS_MS;
+      const fechada = dataRef.current?.week.status !== "ABERTA";
+      // sem resposta do servidor: espera dobrando (5 s → 10 s → … → 60 s)
+      const espera = erros > 0
+        ? Math.min(60000, VIGIA_ATIVO_MS * 2 ** erros)
+        : (!visivel || ocioso || fechada) ? VIGIA_OCISO_MS : VIGIA_ATIVO_MS;
+      agendar(espera);
+    };
+    // ao voltar para a aba: pergunta na hora
+    const aoVoltar = () => {
+      if (parado || document.visibilityState !== "visible") return;
+      window.clearTimeout(timer);
+      agendar(400);
+    };
+    agendar(VIGIA_ATIVO_MS);
+    document.addEventListener("visibilitychange", aoVoltar);
+    window.addEventListener("focus", aoVoltar);
+    return () => {
+      parado = true;
+      window.clearTimeout(timer);
+      if (remoteFlashTimer.current) window.clearTimeout(remoteFlashTimer.current);
+      document.removeEventListener("visibilitychange", aoVoltar);
+      window.removeEventListener("focus", aoVoltar);
+    };
+  }, [activeWeekId, recarregarCheio, vigiar]);
 
   useEffect(() => {
     const seq = ++loadSeqRef.current;
@@ -393,6 +502,15 @@ export function LancamentoView() {
 
   const selIds = useMemo(() => selSchools.map((s) => s.id), [selSchools]);
 
+  // v0.6.15 — por produto, o que foi lançado nas escolas FORA desta grade.
+  // O medidor de saldo usa isso para medir a semana inteira: cada pessoa tem
+  // escolas diferentes na tela, e com várias lançando ao mesmo tempo o saldo
+  // de um item é o mesmo para todas.
+  const foraDaGrade = useMemo(
+    () => somasForaDaGrade(data?.cells ?? {}, selIds),
+    [data?.cells, selIds],
+  );
+
   const visibleProducts = useMemo(() => {
     if (!data) return [];
     return filterLancamentoProducts(data.products, {
@@ -442,36 +560,59 @@ export function LancamentoView() {
       setFailedSaves((f) => { if (!(key in f)) return f; const rest = { ...f }; delete rest[key]; return rest; });
       return;
     }
-    savingRef.current++;
-    try {
-      await api("/api/entries", {
-        method: "POST",
-        body: JSON.stringify({ weekId: activeWeekId, schoolId, productId, quantity: value }),
-      });
-      if (activeWeekIdRef.current === activeWeekId) {
-        setQty((q) => ({ ...q, [`${schoolId}:${productId}`]: value }));
-        setData((d) => {
-          if (!d) return d;
-          const cells = { ...d.cells };
-          const row = { ...(cells[schoolId] ?? {}) };
-          if (value > 0) row[productId] = value; else delete row[productId];
-          cells[schoolId] = row;
-          const cells2 = { ...d.cells2 };
-          const row2 = { ...(cells2[schoolId] ?? {}) };
-          delete row2[productId];
-          cells2[schoolId] = row2;
-          return { ...d, cells, cells2 };
+    const wkId = activeWeekId;
+    // v0.6.15 — o valor digitado aparece NA HORA na célula. Antes ele sumia
+    // enquanto o servidor respondia e voltava com o ✓: com a rede mais lenta
+    // ou o servidor atendendo vários usuários, a célula ficava vazia por um
+    // instante e parecia que o lançamento tinha se perdido. Se a gravação
+    // falhar, a célula volta ao que o servidor tem.
+    setQty((q) => ({ ...q, [key]: value }));
+    // v0.6.15 — gravações da MESMA célula saem em fila: a pessoa corrigia o
+    // valor antes de a gravação anterior responder e as duas podiam chegar ao
+    // servidor invertidas (ficava gravado o valor antigo). Cada célula tem a
+    // sua fila; células diferentes seguem em paralelo.
+    const executar = async () => {
+      savingRef.current++;
+      saveSeqRef.current++;
+      try {
+        await api("/api/entries", {
+          method: "POST",
+          body: JSON.stringify({ weekId: wkId, schoolId, productId, quantity: value }),
         });
-        setSavedFlash((f) => ({ ...f, [key]: true }));
-        setFailedSaves((f) => { if (!(key in f)) return f; const rest = { ...f }; delete rest[key]; return rest; });
-        setTimeout(() => setSavedFlash((f) => ({ ...f, [key]: false })), 950);
+        if (activeWeekIdRef.current === wkId) {
+          setQty((q) => ({ ...q, [`${schoolId}:${productId}`]: value }));
+          setData((d) => {
+            if (!d) return d;
+            const cells = { ...d.cells };
+            const row = { ...(cells[schoolId] ?? {}) };
+            if (value > 0) row[productId] = value; else delete row[productId];
+            cells[schoolId] = row;
+            const cells2 = { ...d.cells2 };
+            const row2 = { ...(cells2[schoolId] ?? {}) };
+            delete row2[productId];
+            cells2[schoolId] = row2;
+            return { ...d, cells, cells2 };
+          });
+          setSavedFlash((f) => ({ ...f, [key]: true }));
+          setFailedSaves((f) => { if (!(key in f)) return f; const rest = { ...f }; delete rest[key]; return rest; });
+          setTimeout(() => setSavedFlash((f) => ({ ...f, [key]: false })), 950);
+        }
+      } catch (e) {
+        // volta ao que o servidor confirmou — só se a célula ainda mostra
+        // ESTE valor (pode já haver uma correção mais nova na fila)
+        const confirmado = dataRef.current?.cells[schoolId]?.[productId] ?? 0;
+        setQty((q) => (q[key] === value ? { ...q, [key]: confirmado } : q));
+        setFailedSaves((f) => ({ ...f, [key]: { value } }));
+        toast.error((e as Error).message);
+      } finally {
+        savingRef.current--;
       }
-    } catch (e) {
-      setFailedSaves((f) => ({ ...f, [key]: { value } }));
-      toast.error((e as Error).message);
-    } finally {
-      savingRef.current--;
-    }
+    };
+    const fila = saveChainRef.current;
+    const esta = (fila[key] ?? Promise.resolve()).catch(() => undefined).then(executar);
+    fila[key] = esta;
+    void esta.finally(() => { if (fila[key] === esta) delete fila[key]; });
+    await esta;
   }, [activeWeekId]);
 
   const retryFailedSaves = async () => {
@@ -606,7 +747,14 @@ export function LancamentoView() {
   const isAdmin = isGestor(me);
 
   return (
-    <div className="h-full flex flex-col p-4 sm:p-5 max-w-[1600px] mx-auto gap-3">
+    <div
+      className="h-full flex flex-col p-4 sm:p-5 max-w-[1600px] mx-auto gap-3"
+      // v0.6.15 — toda interação avisa que a pessoa está trabalhando na grade
+      // (o servidor passa a ser perguntado a cada 5 s em vez de 15 s)
+      onKeyDownCapture={marcaInteracao}
+      onPointerDownCapture={marcaInteracao}
+      onFocusCapture={marcaInteracao}
+    >
       {/* Cabeçalho + Ações da semana */}
       <div className="flex flex-wrap items-end gap-3 shrink-0">
         <PageHeader
@@ -985,8 +1133,27 @@ export function LancamentoView() {
                         </tr>
                         {prods.map((p) => {
                           const totalSel = selSchools.reduce((s, sc) => s + liveOf(sc.id, p.id), 0);
-                          const gauge = computeFuelGauge(totalSel, p.balance);
+                          // v0.6.15 — o medidor mede a SEMANA inteira: o que está
+                          // nesta grade (ao vivo, com o que foi digitado) + o que as
+                          // outras pessoas lançaram nas escolas fora dela. Antes
+                          // media só a grade: com cada pessoa olhando escolas
+                          // diferentes, todos viam "dentro do saldo" ao mesmo tempo.
+                          const foraInfo = foraDaGrade.get(p.id);
+                          const fora = foraInfo?.qty ?? 0;
+                          const totalSemana = totalSel + fora;
+                          const gauge = computeFuelGauge(totalSemana, p.balance);
                           const overTotal = gauge.tier === "critical";
+                          // fatia da barra que é desta grade (o resto é das outras escolas)
+                          const fatiaGrade = totalSemana > 0 ? Math.min(1, totalSel / totalSemana) : 1;
+                          const tituloSaldo = [
+                            `Nesta grade: ${fmtQty(totalSel)} ${p.unit}`,
+                            fora > 0
+                              ? `Outras escolas da semana (${foraInfo!.escolas}): ${fmtQty(fora)} ${p.unit} — lançado por outras pessoas, atualiza sozinho`
+                              : "Nenhuma outra escola lançou este item nesta semana",
+                            `Semana inteira: ${fmtQty(totalSemana)} de ${fmtQty(p.balance)} ${p.unit} de saldo`,
+                            "",
+                            saldoTitle(p),
+                          ].join("\n");
                           const activeRow = focusCell?.pid === p.id;
 
                           return (
@@ -1040,13 +1207,15 @@ export function LancamentoView() {
                                 return (
                                   <td
                                     key={key}
-                                    className={cn(
-                                      "px-1.5 py-1.5 border-r border-b border-border/60 relative transition-colors",
-                                      above && "bg-destructive/10",
-                                      activeCol && !activeRow && "bg-primary/[0.045]",
-                                      isActive && "bg-primary/[0.11]",
-                                      div && !above && "bg-amber-500/10",
-                                    )}
+                                  className={cn(
+                                    "px-1.5 py-1.5 border-r border-b border-border/60 relative transition-colors",
+                                    above && "bg-destructive/10",
+                                    activeCol && !activeRow && "bg-primary/[0.045]",
+                                    isActive && "bg-primary/[0.11]",
+                                    div && !above && "bg-amber-500/10",
+                                    // v0.6.15 — mudou agora há pouco por causa de outra pessoa
+                                    remoteFlash[key] && !above && !div && "bg-sky-500/10",
+                                  )}
                                   >
                                     {isAberta ? (
                                       <Input
@@ -1058,6 +1227,7 @@ export function LancamentoView() {
                                           "qty-input h-8 text-sm font-mono font-bold text-right transition-all bg-background/85",
                                           above && "border-destructive bg-destructive text-destructive-foreground",
                                           savedFlash[key] && !above && "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40",
+                                          remoteFlash[key] && !above && !savedFlash[key] && "border-sky-500",
                                           isActive && !above && "ring-2 ring-primary/50 border-primary bg-card shadow-xs",
                                         )}
                                         value={drafts[key] ?? (v === 0 ? "" : fmtQty(v))}
@@ -1102,6 +1272,12 @@ export function LancamentoView() {
                                         <AlertTriangle className="w-3 h-3" />
                                       </span>
                                     )}
+                                    {remoteFlash[key] && !savedFlash[key] && (
+                                      <span
+                                        className="pointer-events-none absolute bottom-1 left-1.5 w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-sky-400"
+                                        title="Valor atualizado agora há pouco — lançamento de outra pessoa"
+                                      />
+                                    )}
                                     {ok && !savedFlash[key] && (
                                       <span
                                         className="pointer-events-none absolute bottom-1 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
@@ -1126,7 +1302,7 @@ export function LancamentoView() {
                                 "sticky right-0 z-20 px-3 py-1.5 text-right border-l border-r border-b border-border/60 w-[134px] min-w-[134px]",
                                 activeRow ? "bg-emerald-50/95 dark:bg-[#13261c]" : "bg-card",
                               )}>
-                                <div className="flex flex-col items-end gap-1" title={saldoTitle(p)}>
+                                <div className="flex flex-col items-end gap-1" title={tituloSaldo}>
                                   <div className="flex items-baseline gap-1.5 leading-none">
                                     {overTotal && (
                                       <span className="font-mono text-[10px] font-bold text-destructive">
@@ -1145,25 +1321,49 @@ export function LancamentoView() {
                                     </span>
                                   </div>
 
-                                  {/* Barra medidora em tempo real */}
-                                  <div className="w-full h-1.5 rounded-full bg-muted overflow-hidden">
-                                    <div
-                                      style={{ width: `${gauge.fillPct}%` }}
-                                      className={cn(
-                                        "h-full rounded-full transition-all duration-200",
-                                        gauge.tier === "idle" && "bg-transparent",
-                                        gauge.tier === "healthy" && "bg-emerald-600 dark:bg-emerald-400",
-                                        gauge.tier === "warning" && "bg-amber-500",
-                                        gauge.tier === "critical" && "bg-destructive",
-                                      )}
-                                    />
+                                  {/* Barra medidora em tempo real — semana inteira:
+                                      parte cheia = nesta grade, parte clara = escolas
+                                      fora dela (lançamento das outras pessoas) */}
+                                  <div className="w-full h-1.5 rounded-full bg-muted overflow-hidden flex">
+                                    {gauge.tier !== "idle" && (
+                                      <>
+                                        <div
+                                          style={{ width: `${gauge.fillPct * fatiaGrade}%` }}
+                                          className={cn(
+                                            "h-full transition-all duration-200",
+                                            gauge.tier === "healthy" && "bg-emerald-600 dark:bg-emerald-400",
+                                            gauge.tier === "warning" && "bg-amber-500",
+                                            gauge.tier === "critical" && "bg-destructive",
+                                          )}
+                                        />
+                                        {fora > 0 && (
+                                          <div
+                                            style={{ width: `${gauge.fillPct * (1 - fatiaGrade)}%` }}
+                                            className={cn(
+                                              "h-full transition-all duration-200",
+                                              gauge.tier === "healthy" && "bg-emerald-600/45 dark:bg-emerald-400/45",
+                                              gauge.tier === "warning" && "bg-amber-500/45",
+                                              gauge.tier === "critical" && "bg-destructive/50",
+                                            )}
+                                          />
+                                        )}
+                                      </>
+                                    )}
                                   </div>
 
-                                  {((p.saldos?.length ?? 0) > 1 || p.isStockable) && (
-                                    <span className="text-[9px] leading-none text-muted-foreground/80 whitespace-nowrap">
-                                      {p.isStockable
-                                        ? "Estoque CD"
-                                        : `${p.saldos!.length} forn. · soma`}
+                                  {(fora > 0 || (p.saldos?.length ?? 0) > 1 || p.isStockable) && (
+                                    <span
+                                      className={cn(
+                                        "max-w-full truncate text-[9px] leading-none whitespace-nowrap",
+                                        fora > 0 ? "text-sky-700 dark:text-sky-300 font-semibold" : "text-muted-foreground/80",
+                                      )}
+                                      title={fora > 0 ? `Semana inteira: ${fmtQty(totalSemana)} ${p.unit} (${fmtQty(totalSel)} nesta grade + ${fmtQty(fora)} em outras escolas)` : undefined}
+                                    >
+                                      {fora > 0
+                                        ? `Semana ${fmtQty(totalSemana)} · +${fmtQty(fora)} fora`
+                                        : p.isStockable
+                                          ? "Estoque CD"
+                                          : `${p.saldos!.length} forn. · soma`}
                                     </span>
                                   )}
                                 </div>
@@ -1247,6 +1447,24 @@ export function LancamentoView() {
 
                   {/* Telemetria ao vivo da grade + atalhos de teclado */}
                   <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground font-mono tabular-nums">
+                    {/* v0.6.15 — selo da grade ao vivo */}
+                    <span
+                      className={cn(
+                        "flex items-center gap-1.5 font-sans text-[11px]",
+                        aoVivo.erro ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400",
+                      )}
+                      title={aoVivo.erro
+                        ? "O servidor não respondeu na última tentativa. A grade continua tentando sozinha; o que você digita continua sendo gravado."
+                        : "A grade acompanha sozinha os lançamentos das outras pessoas nesta semana — não precisa atualizar a página."}
+                    >
+                      <span className={cn("w-1.5 h-1.5 rounded-full", aoVivo.erro ? "bg-amber-500" : "bg-emerald-600 dark:bg-emerald-400 animate-pulse")} />
+                      {aoVivo.erro
+                        ? "Sem conexão — tentando de novo"
+                        : aoVivo.minuto === 0
+                          ? "Ao vivo"
+                          : `Ao vivo · ${new Date(aoVivo.minuto * 60000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}
+                    </span>
+                    <span aria-hidden="true">·</span>
                     <span>
                       <strong className="text-foreground">{gradeSummary.filledCells}</strong> células
                     </span>

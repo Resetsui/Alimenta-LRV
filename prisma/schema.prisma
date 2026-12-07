@@ -25,6 +25,16 @@ model User {
   active      Boolean   @default(true)
   lastSeenAt  DateTime?
   currentView String?
+  // v0.6.15 — primeiro acesso: a conta nasce só com nome, e-mail e papel; a
+  // pessoa entra SEM senha uma vez e cadastra a senha definitiva no sistema.
+  //   senhaPendente   — verdadeiro enquanto a senha definitiva não foi criada
+  //   conviteExpiraEm — até quando vale entrar sem senha (7 dias; renovável)
+  //   senhaAlteradaEm — "marca" da senha vigente: muda quando a senha é criada,
+  //                     trocada ou o acesso é redefinido; sessões abertas com
+  //                     outra marca caem na hora (o token guarda a do login)
+  senhaPendente     Boolean   @default(false)
+  conviteExpiraEm   DateTime?
+  senhaAlteradaEm   DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 }

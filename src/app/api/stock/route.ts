@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { leCorpo, corpoRuim } from "@/lib/body";
 import { requireSession, canMoveStock } from "@/lib/auth";
 import { sign } from "@/lib/audit";
-import { stockLayers } from "@/lib/estoque";
+import { lockStock, stockLayers } from "@/lib/estoque";
 import { orderedCategories, catRankFn } from "@/lib/cat-order";
 import { resolveUserNames } from "@/lib/usernames";
 
@@ -161,20 +161,31 @@ export async function POST(req: Request) {
   if (!Number.isFinite(q) || q <= 0) return NextResponse.json({ error: "Quantidade inválida" }, { status: 422 });
   const prod = await db.product.findUnique({ where: { id: body.productId } });
   if (!prod?.isStockable) return NextResponse.json({ error: "Produto não é estocável" }, { status: 422 });
-  // v0.6.9 — perda/baixa acima do físico deixava o estoque negativo sem aviso
-  if (body.type === "PERDA" || body.type === "BAIXA") {
-    const fisico = (await stockLayers([prod.id])).get(prod.id)?.physical ?? 0;
-    if (q > fisico + 0.001) {
-      return NextResponse.json(
-        { error: `Saída maior que o estoque físico (${fisico} ${prod.unit}) — confira a quantidade; para corrigir o saldo use “Contagem física”`, fisico },
-        { status: 422 },
-      );
-    }
+  // v0.6.15 — perda/baixa conferem o físico DENTRO da transação, com a trava
+  // do produto (lockStock — a mesma da contagem e do ajuste manual). Antes a
+  // conferência e a gravação eram duas chamadas soltas: duas pessoas baixando
+  // o mesmo item ao mesmo tempo liam as duas o MESMO físico, as duas passavam
+  // na conferência e o estoque ficava negativo. Agora a segunda espera a
+  // primeira terminar e relê o saldo já atualizado.
+  const fisicoRecusado = body.type === "PERDA" || body.type === "BAIXA"
+    ? await db.$transaction(async (tx) => {
+        await lockStock(tx, prod.id);
+        const fisico = (await stockLayers([prod.id], tx)).get(prod.id)?.physical ?? 0;
+        if (q > fisico + 0.001) return fisico;
+        await tx.stockMovement.create({
+          data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
+        });
+        return null;
+      })
+    : (await db.stockMovement.create({
+        data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
+      }), null);
+  if (fisicoRecusado !== null) {
+    return NextResponse.json(
+      { error: `Saída maior que o estoque físico (${fisicoRecusado} ${prod.unit}) — confira a quantidade; para corrigir o saldo use “Contagem física”`, fisico: fisicoRecusado },
+      { status: 422 },
+    );
   }
-
-  await db.stockMovement.create({
-    data: { productId: body.productId, type: body.type, quantity: q, note: body.note, nf: body.nf, createdBy: me.id },
-  });
   await sign({
     userId: me.id, userName: me.name, action: "ESTOQUE", entity: "produto", entityId: body.productId,
     detail: { tipo: body.type, quantidade: q, nf: body.nf, nota: body.note, produto: prod.name },

@@ -1,15 +1,26 @@
 import { NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { requireSession, isAdmin } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { hash } from "bcryptjs";
+import { conviteAte } from "@/lib/senha";
 import { leCorpo, idTexto, corpoRuim } from "@/lib/body";
 
 const ROLES = ["ADMIN", "NUTRI", "ESTOQUE"];
 
-// /api/users — contas próprias (criadas pelo adm). Editar troca nome, email,
-// papel e senha; excluir apaga a conta e as atribuições de escola (a trilha de
-// auditoria preserva o nome — ela nunca é apagada).
+// v0.6.15 — same unique-error check as in /api/orders
+const isP2002 = (e: unknown): boolean => (e as { code?: string } | null)?.code === "P2002";
+
+// /api/users — contas próprias (criadas pelo adm). Editar troca nome, email e
+// papel; excluir apaga a conta e as atribuições de escola (a trilha de auditoria
+// preserva o nome — ela nunca é apagada).
+//
+// v0.6.15 — A CONTA NASCE SÓ COM NOME, E-MAIL E PAPEL. O Adm não define nem
+// conhece a senha de ninguém: a pessoa entra uma vez só com o e-mail e cadastra
+// a senha definitiva na tela que abre (convite de 7 dias, renovável). Quem
+// esquece a senha recebe "Redefinir acesso" e refaz o primeiro acesso — as
+// sessões abertas dessa conta são encerradas na hora.
 export async function GET() {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
@@ -19,7 +30,10 @@ export async function GET() {
   if (!isAdmin(me)) return NextResponse.json({ error: "Somente admin" }, { status: 403 });
   const users = await db.user.findMany({
     orderBy: { name: "asc" },
-    select: { id: true, name: true, email: true, role: true, active: true, lastSeenAt: true },
+    select: {
+      id: true, name: true, email: true, role: true, active: true, lastSeenAt: true,
+      senhaPendente: true, conviteExpiraEm: true,
+    },
   });
   return NextResponse.json({ users });
 }
@@ -36,20 +50,35 @@ export async function POST(req: Request) {
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const role = typeof body.role === "string" ? body.role : "";
-  const password = typeof body.password === "string" ? body.password : "";
-  if (!name || !email || !password || !ROLES.includes(role)) {
-    return NextResponse.json({ error: "name, email, password e role (ADMIN|NUTRI|ESTOQUE) obrigatórios" }, { status: 422 });
+  if (!name || !email || !ROLES.includes(role)) {
+    return NextResponse.json({ error: "name, email e role (ADMIN|NUTRI|ESTOQUE) obrigatórios" }, { status: 422 });
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return NextResponse.json({ error: "Email inválido" }, { status: 422 });
-  if (password.length < 6) return NextResponse.json({ error: "Senha mínima 6 caracteres" }, { status: 422 });
   const exists = await db.user.findUnique({ where: { email } });
   if (exists) return NextResponse.json({ error: "Email já cadastrado" }, { status: 409 });
 
-  const user = await db.user.create({
-    data: { name, email, password: await hash(password, 10), role },
-  });
-  await sign({ userId: me.id, userName: me.name, action: "CREATE", entity: "usuário", entityId: user.id, detail: { nome: name, role } });
-  return NextResponse.json({ ok: true, id: user.id });
+  try {
+    const user = await db.user.create({
+      data: {
+        name, email, role,
+        // senha que ninguém conhece: a definitiva é a que a própria pessoa
+        // cadastra no primeiro acesso
+        password: await hash(randomUUID(), 10),
+        senhaPendente: true,
+        conviteExpiraEm: conviteAte(),
+      },
+    });
+    await sign({
+      userId: me.id, userName: me.name, action: "CREATE", entity: "usuário", entityId: user.id,
+      detail: { nome: name, role, primeiroAcesso: true },
+    });
+    return NextResponse.json({ ok: true, id: user.id });
+  } catch (e) {
+    // dois Adm criando o mesmo e-mail ao mesmo tempo: o unique do e-mail barra
+    // o segundo (antes virava erro 500)
+    if (isP2002(e)) return NextResponse.json({ error: "Email já cadastrado" }, { status: 409 });
+    throw e;
+  }
 }
 
 export async function PATCH(req: Request) {
@@ -67,6 +96,51 @@ export async function PATCH(req: Request) {
   // admin, que consultava o banco com o mesmo id fantasma. 404 como no DELETE.
   const targetUser = await db.user.findUnique({ where: { id }, select: { id: true } });
   if (!targetUser) return NextResponse.json({ error: "Conta não encontrada" }, { status: 404 });
+
+  // v0.6.15 — ações de acesso. Cada uma vai sozinha no pedido (não se misturam
+  // com a edição de nome/e-mail/papel).
+  if (body.redefinirAcesso === true) {
+    // quem esqueceu a senha: a conta volta a aguardar o primeiro acesso. A
+    // senha antiga deixa de existir e a marca da senha muda → toda sessão aberta
+    // dessa conta cai na próxima chamada (ver requireSession).
+    if (id === me.id) {
+      return NextResponse.json({ error: "Não é possível redefinir o próprio acesso" }, { status: 422 });
+    }
+    const expira = conviteAte();
+    const r = await db.user.updateMany({
+      where: { id },
+      data: {
+        password: await hash(randomUUID(), 10),
+        senhaPendente: true,
+        conviteExpiraEm: expira,
+        senhaAlteradaEm: new Date(),
+      },
+    });
+    if (r.count !== 1) return NextResponse.json({ error: "Conta não encontrada" }, { status: 404 });
+    await sign({
+      userId: me.id, userName: me.name, action: "UPDATE", entity: "usuário", entityId: id,
+      detail: { acesso: "redefinido — a pessoa volta a entrar só com o e-mail e cadastra nova senha" },
+    });
+    return NextResponse.json({ ok: true, senhaPendente: true, conviteExpiraEm: expira });
+  }
+  if (body.renovarConvite === true) {
+    // prazo novo para quem não cadastrou a senha a tempo (só faz sentido em
+    // conta que ainda aguarda o primeiro acesso)
+    const expira = conviteAte();
+    const r = await db.user.updateMany({ where: { id, senhaPendente: true }, data: { conviteExpiraEm: expira } });
+    if (r.count !== 1) {
+      return NextResponse.json(
+        { error: "Esta conta já concluiu o primeiro acesso — para gerar um novo convite, redefina o acesso." },
+        { status: 409 },
+      );
+    }
+    await sign({
+      userId: me.id, userName: me.name, action: "UPDATE", entity: "usuário", entityId: id,
+      detail: { convite: "renovado" },
+    });
+    return NextResponse.json({ ok: true, conviteExpiraEm: expira });
+  }
+
   const data: Record<string, unknown> = {};
   if (typeof body.name === "string" && body.name.trim()) data.name = body.name.trim();
   if (typeof body.email === "string" && body.email.trim()) {
@@ -78,9 +152,14 @@ export async function PATCH(req: Request) {
   }
   if (typeof body.role === "string" && ROLES.includes(body.role)) data.role = body.role;
   if (body.active !== undefined) data.active = body.active;
+  // v0.6.15 — o Adm não define mais senha de ninguém (a trilha de auditoria
+  // passa a ter certeza de quem digitou o quê). Senha esquecida = "Redefinir
+  // acesso", e a própria pessoa cadastra a nova.
   if (typeof body.password === "string" && body.password) {
-    if (body.password.length < 6) return NextResponse.json({ error: "Senha mínima 6 caracteres" }, { status: 422 });
-    data.password = await hash(body.password, 10);
+    return NextResponse.json(
+      { error: "A senha é criada pela própria pessoa no primeiro acesso. Para quem esqueceu, use “Redefinir acesso”." },
+      { status: 422 },
+    );
   }
   if (Object.keys(data).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
 
@@ -105,7 +184,7 @@ export async function PATCH(req: Request) {
   }
 
   const user = await db.user.update({ where: { id }, data });
-  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "usuário", entityId: id, detail: { ...body, password: data.password ? "***" : undefined } });
+  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "usuário", entityId: id, detail: { ...data } });
   return NextResponse.json({ ok: true, active: user.active });
 }
 

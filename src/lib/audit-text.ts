@@ -50,6 +50,8 @@ export const ACTION_LABEL: Record<string, string> = {
   SYNC_SALDOS: "Saldos do contratos",
   SEND_BANDEJA: "Bandeja do contratos",
   LOGIN: "Acesso",
+  // v0.6.15 — senha criada pela própria pessoa na tela de primeiro acesso
+  SENHA_PRIMEIRO_ACESSO: "Primeiro acesso",
   BACKUP: "Backup",
   SEED: "Carga inicial",
   CONTAGEM_INICIAR: "Contagem",
@@ -183,7 +185,10 @@ export function describe(entry: AuditEntry): string {
       if (entity === "fornecedor") return `cadastrou o fornecedor ${str(d.nome) || nm()}`;
       if (entity === "produto") return `cadastrou o produto ${str(d.nome) || nm()} na categoria ${str(d.categoria)}`;
       if (entity === "escola") return `cadastrou a escola ${str(d.nome) || nm()}`;
-      if (entity === "usuário") return `cadastrou o usuário ${str(d.nome) || nm()} como ${ROLE_LABEL[str(d.role)] ?? str(d.role)}`;
+      if (entity === "usuário") {
+        const aguarda = d.primeiroAcesso === true ? " (aguarda o primeiro acesso)" : "";
+        return `cadastrou o usuário ${str(d.nome) || nm()} como ${ROLE_LABEL[str(d.role)] ?? str(d.role)}${aguarda}`;
+      }
       if (entity === "pedido extra") {
         const fim = [str(d.motivo) ? `motivo: ${str(d.motivo)}` : "", str(d.destino) ? `destino: ${str(d.destino)}` : ""].filter(Boolean);
         return `criou pedido extra para ${str(d.fornecedor)} — ${plural(n("itens"), "item", "itens")} em ${plural(n("linhas"), "linha", "linhas")}${fim.length ? ` · ${fim.join(" · ")}` : ""}`;
@@ -254,6 +259,10 @@ export function describe(entry: AuditEntry): string {
         if ("role" in d) f.raw(`papel: ${ROLE_LABEL[str(d.role)] ?? str(d.role)}`);
         f.add("e-mail", d.email);
         if ("active" in d) f.raw(`situação: ${ativo(d.active)}`);
+        // v0.6.15 — ações de acesso (redefinir acesso / renovar convite)
+        if (typeof d.acesso === "string") f.raw(`acesso ${d.acesso}`);
+        if (typeof d.convite === "string") f.raw(`convite de primeiro acesso ${d.convite}`);
+        // registros antigos: o Adm definia a senha da conta diretamente
         if (d.password) f.raw("senha redefinida");
         return `alterou o usuário ${str(d.name) || nm("usuário")}${f.text()}`;
       }
@@ -444,8 +453,16 @@ export function describe(entry: AuditEntry): string {
         .map(([k, v]) => `${qty(v)} ${KEY_LABEL[k] ?? k}`);
       return `gerou o backup completo — ${resumo(pares, 10)}`;
     }
-    case "LOGIN":
-      return `entrou no sistema como ${(ROLE_LABEL[str(entry.detail)] ?? str(entry.detail)) || "usuário"}`;
+    case "LOGIN": {
+      // v0.6.15 — o detalhe pode trazer " · primeiro acesso (senha a cadastrar)"
+      // depois do papel, quando a pessoa entrou só com o e-mail
+      const [papelBruto, ...resto] = str(entry.detail).split(" · ");
+      const primeiro = resto.some((t) => t.includes("primeiro acesso"));
+      const papel = ROLE_LABEL[papelBruto] ?? papelBruto;
+      return `entrou no sistema como ${papel || "usuário"}${primeiro ? " — primeiro acesso (senha a cadastrar)" : ""}`;
+    }
+    case "SENHA_PRIMEIRO_ACESSO":
+      return "cadastrou a senha de primeiro acesso";
     case "SEED":
       return `carregou os dados iniciais do sistema${typeof entry.detail === "string" ? ` — ${entry.detail}` : ""}`;
   }

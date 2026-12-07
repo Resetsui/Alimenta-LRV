@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { adjacentWeeks, cycleStageState, groupWeeksByMonth, type CycleStageKey } from "@/lib/week-nav";
 import { NutritionistLoader } from "@/components/nutritionist-loader";
+import { PrimeiroAcessoDialog } from "@/components/primeiro-acesso-dialog";
 
 // ─── Views ───────────────────────────────────────────────────────────────────
 import { DashboardView } from "@/components/views/dashboard";
@@ -47,7 +48,11 @@ const ROLE_TAG: Record<string, string> = { ADMIN: "adm", NUTRI: "nutrição", ES
 const WEEK_VIEWS = ["lancamento", "distribuicao", "impressos"];
 
 export function MainApp() {
-  const { data: session } = useSession();
+  const { data: session, update: updateSession } = useSession();
+  // v0.6.15 — conta que entrou pelo primeiro acesso (sem senha ainda): o
+  // sistema só abre o cadastro da senha. Nenhum efeito abaixo roda enquanto
+  // isso não for feito — toda rota devolve 401 para essa sessão.
+  const pendente = session?.user?.senhaPendente === true;
   const me = useApp((s) => s.me);
   const view = useApp((s) => s.view);
   const setView = useApp((s) => s.setView);
@@ -70,7 +75,7 @@ export function MainApp() {
 
   const autoSyncDone = useRef(false);
   useEffect(() => {
-    if (autoSyncDone.current || !isGestor(me)) return;
+    if (pendente || autoSyncDone.current || !isGestor(me)) return;
     autoSyncDone.current = true;
     api<{ ran: boolean; at: string | null; atualizados?: number; recebimentos?: { entradas: number } | null }>("/api/sync-saldos?auto=1")
       .then((r) => {
@@ -81,13 +86,13 @@ export function MainApp() {
         );
       })
       .catch(() => { /* offline — o botão manual segue lá */ });
-  }, [me]);
+  }, [pendente, me]);
 
   useEffect(() => {
-    if (session?.user) {
+    if (session?.user && !pendente) {
       setMe({ id: session.user.id, name: session.user.name ?? "", role: (session.user.role as Me["role"]) ?? "NUTRI" });
     }
-  }, [session, setMe]);
+  }, [session, pendente, setMe]);
 
   useEffect(() => {
     const isDark = localStorage.getItem("lrv-theme") === "dark";
@@ -130,12 +135,14 @@ export function MainApp() {
   }, [activeWeekId, setWeek]);
 
   useEffect(() => {
+    if (pendente) return;
     const id = requestAnimationFrame(() => { void loadWeeks(selYear); });
     return () => cancelAnimationFrame(id);
-  }, [selYear, weeksRev, loadWeeks]);
+  }, [pendente, selYear, weeksRev, loadWeeks]);
 
   // presença + hidratação do usuário em modo offline (sem tela de login)
   useEffect(() => {
+    if (pendente) return;
     let alive = true;
     const ping = async () => {
       try {
@@ -150,7 +157,7 @@ export function MainApp() {
     ping();
     const t = setInterval(ping, 45000);
     return () => { alive = false; clearInterval(t); };
-  }, [session, setMe]);
+  }, [pendente, session, setMe]);
 
   const activeWeek = useMemo(() => weeks.find((w) => w.id === activeWeekId) ?? null, [weeks, activeWeekId]);
   const monthGroups = useMemo(() => groupWeeksByMonth(weeks), [weeks]);
@@ -164,6 +171,26 @@ export function MainApp() {
     ];
     return all.filter((s) => !s.gestorOnly || isGestor(me));
   }, [me]);
+
+  // v0.6.15 — primeiro acesso: só o cadastro da senha aparece (ver pendente)
+  if (pendente && session?.user) {
+    return (
+      <div className="min-h-dvh bg-background">
+        <div className="flex items-center gap-2.5 p-6">
+          <BrandLogo className="w-9 h-9 drop-shadow-xs" />
+          <div className="leading-tight">
+            <div className="font-bold tracking-tight text-[15px]">LRV Alimenta</div>
+            <div className="text-[11px] text-muted-foreground">Lucas do Rio Verde</div>
+          </div>
+        </div>
+        <PrimeiroAcessoDialog
+          nome={session.user.name ?? ""}
+          email={session.user.email ?? ""}
+          onConcluido={async () => { await updateSession(); }}
+        />
+      </div>
+    );
+  }
 
   if (!me) {
     return (

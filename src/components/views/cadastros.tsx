@@ -25,11 +25,12 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   LoaderCircle, Pencil, Plus, ArrowUp, ArrowDown, Lock, RotateCcw, CalendarPlus, Leaf, Search, Trash2, FileDown,
-  DatabaseBackup, Power, PowerOff, Tags, RefreshCw, Settings, Merge, Check,
+  DatabaseBackup, Power, PowerOff, Tags, RefreshCw, Settings, Merge, Check, KeyRound, MailCheck,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { isAdmin, isGestor } from "@/lib/roles";
 import { normalizeSearch } from "@/lib/dashboard-pulse";
+import { CONVITE_DIAS } from "@/lib/senha";
 
 // tipos resumidos
 interface School {
@@ -90,7 +91,11 @@ interface Supplier {
   usage: { licits: number; orders: number; fits: number; total: number };
   licitations: { id: string; productId: string; product: string; unit: string; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null; balanceMoney: number | null; active: boolean }[];
 }
-interface UserRow { id: string; name: string; email: string; role: string; active: boolean; lastSeenAt: string | null }
+interface UserRow {
+  id: string; name: string; email: string; role: string; active: boolean; lastSeenAt: string | null;
+  // v0.6.15 — conta aguardando o primeiro acesso (senha ainda não cadastrada)
+  senhaPendente: boolean; conviteExpiraEm: string | null;
+}
 interface WeekRow {
   id: string; label: string; status: string; startDate: string; closeDue: string;
   dispatchFrom: string | null; dispatchTo: string | null; deliveryDate: string | null; note: string | null;
@@ -1631,6 +1636,10 @@ function FornecedoresTab() {
 }
 
 // ─── USUÁRIOS ────────────────────────────────────────────────────────────────
+// v0.6.15 — a conta nasce só com nome, e-mail e papel. O Adm não digita senha:
+// a pessoa entra uma vez só com o e-mail e cadastra a senha na tela que abre
+// (convite de 7 dias). "Redefinir acesso" refaz esse caminho para quem esqueceu.
+const prazoConvite = (iso: string | null): string => (iso ? fmtBR(iso) : "—");
 function UsuariosTab() {
   const me = useApp((s) => s.me);
   const [users, setUsers] = useState<UserRow[] | null>(null);
@@ -1639,10 +1648,11 @@ function UsuariosTab() {
   const [assignOf, setAssignOf] = useState<UserRow | null>(null);
   const [assignSel, setAssignSel] = useState<Set<string>>(new Set());
   const [newOpen, setNewOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", email: "", password: "", role: "NUTRI" });
+  const [form, setForm] = useState({ name: "", email: "", role: "NUTRI" });
   const [editOf, setEditOf] = useState<UserRow | null>(null);
-  const [editForm, setEditForm] = useState({ name: "", email: "", role: "NUTRI", password: "" });
+  const [editForm, setEditForm] = useState({ name: "", email: "", role: "NUTRI" });
   const [delOf, setDelOf] = useState<UserRow | null>(null);
+  const [resetOf, setResetOf] = useState<UserRow | null>(null);
   const [q, setQ] = useState("");
 
   const load = async () => {
@@ -1659,9 +1669,9 @@ function UsuariosTab() {
   const create = async () => {
     try {
       await api("/api/users", { method: "POST", body: JSON.stringify(form) });
-      toast.success("Conta criada");
+      toast.success(`Conta criada — ${form.name.trim()} entra só com o e-mail e cadastra a senha no primeiro acesso`);
       setNewOpen(false);
-      setForm({ name: "", email: "", password: "", role: "NUTRI" });
+      setForm({ name: "", email: "", role: "NUTRI" });
       load();
     } catch (e) { toast.error((e as Error).message); }
   };
@@ -1673,16 +1683,33 @@ function UsuariosTab() {
   };
   const openEdit = (u: UserRow) => {
     setEditOf(u);
-    setEditForm({ name: u.name, email: u.email, role: u.role, password: "" });
+    setEditForm({ name: u.name, email: u.email, role: u.role });
   };
   const saveEdit = async () => {
     if (!editOf) return;
     const body: Record<string, unknown> = { id: editOf.id, name: editForm.name, email: editForm.email, role: editForm.role };
-    if (editForm.password) body.password = editForm.password;
     try {
       await api("/api/users", { method: "PATCH", body: JSON.stringify(body) });
       toast.success("Conta atualizada");
       setEditOf(null);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const renovarConvite = async (u: UserRow) => {
+    try {
+      const r = await api<{ conviteExpiraEm: string }>("/api/users", {
+        method: "PATCH", body: JSON.stringify({ id: u.id, renovarConvite: true }),
+      });
+      toast.success(`Convite renovado — ${u.name} entra só com o e-mail até ${fmtBR(r.conviteExpiraEm)}`);
+      load();
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const redefinir = async () => {
+    if (!resetOf) return;
+    try {
+      await api("/api/users", { method: "PATCH", body: JSON.stringify({ id: resetOf.id, redefinirAcesso: true }) });
+      toast.success(`Acesso redefinido — ${resetOf.name} entra só com o e-mail e cadastra uma nova senha`);
+      setResetOf(null);
       load();
     } catch (e) { toast.error((e as Error).message); }
   };
@@ -1723,12 +1750,30 @@ function UsuariosTab() {
           {shown.map((u) => {
             const mine = assignments.filter((a) => a.userId === u.id);
             const self = me?.id === u.id;
+            // v0.6.15 — convite de primeiro acesso que passou do prazo
+            const conviteVencido = u.senhaPendente && !(u.conviteExpiraEm && new Date(u.conviteExpiraEm).getTime() > Date.now());
             return (
               <div key={u.id} className={cn("flex items-center gap-3 px-4 py-2.5", !u.active && "opacity-50")}>
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">
                     {u.name} <span className="text-xs text-muted-foreground font-normal">{u.email}</span>
                     {self && <Badge variant="outline" className="ml-2 h-4 text-[10px]">você</Badge>}
+                    {u.senhaPendente && (
+                      <Badge
+                        variant="outline"
+                        title={conviteVencido
+                          ? `O convite para o primeiro acesso expirou em ${prazoConvite(u.conviteExpiraEm)}`
+                          : `Convite para o primeiro acesso válido até ${prazoConvite(u.conviteExpiraEm)}`}
+                        className={cn(
+                          "ml-2 h-5 text-[11px] font-medium gap-1",
+                          conviteVencido
+                            ? "border-destructive/35 text-destructive"
+                            : "border-amber-500/40 text-amber-700 dark:text-amber-400",
+                        )}
+                      >
+                        {conviteVencido ? "Convite expirado" : "Aguardando primeiro acesso"}
+                      </Badge>
+                    )}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {u.role === "ADMIN" ? "adm" : u.role === "ESTOQUE" ? "estoquista" : "nutrição"} ·{" "}
@@ -1746,7 +1791,32 @@ function UsuariosTab() {
                   title={u.active ? "Conta ativa — clique para desativar" : "Conta inativa — clique para ativar"}
                   onCheckedChange={(v) => patch(u.id, { active: v })}
                 />
-                <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => openEdit(u)} title="Editar nome, email, papel e senha" aria-label={`Editar ${u.name}`}><Pencil className="w-3.5 h-3.5" /></Button>
+                {u.senhaPendente ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 w-8 p-0"
+                    disabled={self}
+                    onClick={() => renovarConvite(u)}
+                    title={conviteVencido ? "Renovar convite (expirou)" : "Renovar convite de primeiro acesso"}
+                    aria-label={`Renovar convite de ${u.name}`}
+                  >
+                    <MailCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 w-8 p-0"
+                    disabled={self}
+                    onClick={() => setResetOf(u)}
+                    title={self ? "O próprio acesso não pode ser redefinido daqui" : "Redefinir acesso (esqueceu a senha)"}
+                    aria-label={`Redefinir acesso de ${u.name}`}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" className="h-8 w-8 p-0" onClick={() => openEdit(u)} title="Editar nome, email e papel" aria-label={`Editar ${u.name}`}><Pencil className="w-3.5 h-3.5" /></Button>
                 <Button size="sm" variant="ghost" className="h-8 w-8 p-0" disabled={self} onClick={() => setDelOf(u)} title={self ? "Não é possível excluir a própria conta" : "Excluir conta"} aria-label={`Excluir ${u.name}`}><Trash2 className="w-3.5 h-3.5 text-destructive" /></Button>
               </div>
             );
@@ -1761,7 +1831,6 @@ function UsuariosTab() {
           <div className="space-y-3">
             <div className="space-y-1.5"><Label>Nome</Label><Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Email</Label><Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} /></div>
-            <div className="space-y-1.5"><Label>Senha provisória</Label><Input type="text" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} /></div>
             <div className="space-y-1.5">
               <Label>Papel</Label>
               <Select value={form.role} onValueChange={(v) => setForm((f) => ({ ...f, role: v }))}>
@@ -1772,6 +1841,13 @@ function UsuariosTab() {
                   <SelectItem value="ESTOQUE">Estoquista</SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+            <div className="rounded-xl border border-border/80 bg-muted/25 px-3.5 py-2.5 text-xs text-muted-foreground leading-relaxed flex items-start gap-2.5">
+              <MailCheck className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+              <span>
+                A conta nasce sem senha: a pessoa entra uma vez só com o email e cadastra a senha na tela
+                que abrir. O convite vale {CONVITE_DIAS} dias — dá para renovar na lista abaixo.
+              </span>
             </div>
           </div>
           <DialogFooter>
@@ -1829,10 +1905,31 @@ function UsuariosTab() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1.5">
-              <Label>Nova senha (opcional)</Label>
-              <Input type="text" value={editForm.password} onChange={(e) => setEditForm((f) => ({ ...f, password: e.target.value }))} placeholder="deixe vazio para manter a atual" />
-            </div>
+            {/* v0.6.15 — acesso: a senha é sempre da própria pessoa (cadastrada
+                no primeiro acesso). Aqui só se acompanha o convite ou se refaz o
+                acesso de quem esqueceu a senha. */}
+            {editOf && (
+              <div className="rounded-xl border border-border/80 bg-muted/25 p-3 space-y-2">
+                <div className="text-xs leading-relaxed text-muted-foreground">
+                  {editOf.senhaPendente
+                    ? `Aguardando o primeiro acesso — o convite para entrar só com o email vai até ${prazoConvite(editOf.conviteExpiraEm)}.`
+                    : me?.id === editOf.id
+                      ? "Você está usando esta conta: o próprio acesso não pode ser redefinido daqui."
+                      : "Esqueceu a senha? Redefina o acesso: a pessoa entra de novo só com o email e cadastra outra senha."}
+                </div>
+                {editOf.senhaPendente ? (
+                  <Button type="button" size="sm" variant="outline" className="gap-1.5" onClick={() => { const u = editOf; setEditOf(null); void renovarConvite(u); }}>
+                    <MailCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                    Renovar convite
+                  </Button>
+                ) : (
+                  <Button type="button" size="sm" variant="outline" className="gap-1.5" disabled={me?.id === editOf.id} onClick={() => { const u = editOf; setEditOf(null); setResetOf(u); }}>
+                    <KeyRound className="w-3.5 h-3.5" />
+                    Redefinir acesso
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditOf(null)}>Cancelar</Button>
@@ -1840,6 +1937,24 @@ function UsuariosTab() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!resetOf} onOpenChange={(o) => !o && setResetOf(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Redefinir o acesso de {resetOf?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A senha atual deixa de valer e as sessões abertas desta conta são encerradas na hora.
+              A pessoa entra de novo só com o email e cadastra uma nova senha — o convite vale {CONVITE_DIAS} dias.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={(e) => { e.preventDefault(); void redefinir(); }}>
+              Redefinir acesso
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={!!delOf} onOpenChange={(o) => !o && setDelOf(null)}>
         <AlertDialogContent>

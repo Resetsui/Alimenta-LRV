@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db, lockWeek } from "@/lib/db";
 import { requireSession, isGestor, canMoveStock } from "@/lib/auth";
 import { sign } from "@/lib/audit";
-import { confirmGuideStock, stockLayers } from "@/lib/estoque";
+import { confirmGuideStock, lockStock, stockLayers } from "@/lib/estoque";
 import { fmtBR } from "@/lib/calendar";
 import { resolveUserNames } from "@/lib/usernames";
 import { leCorpo, corpoRuim } from "@/lib/body";
@@ -162,61 +162,82 @@ export async function POST(req: Request) {
 
     // v0.6.9 — a guia suplementar baixa o estoque AGORA: não pode passar do
     // disponível (antes 500 kg com 21 kg disponíveis despachava e deixava o
-    // físico negativo em silêncio)
-    const camadas = await stockLayers(valid.map((v) => v.p.id));
-    const acima = valid.filter((v) => v.qty > (camadas.get(v.p.id)?.available ?? 0) + 0.001);
-    if (acima.length > 0) {
-      return NextResponse.json(
-        { error: `Saída maior que o disponível no CD — nada gravado: ${acima
-          .map((v) => `${v.p.name} (pedido ${v.qty}, disponível ${camadas.get(v.p.id)?.available ?? 0} ${v.p.unit})`)
-          .join("; ")}. Para compra, use pedido extra.` },
-        { status: 422 },
-      );
+    // físico negativo em silêncio). v0.6.15 — a conferência do disponível
+    // entrou PARA DENTRO da transação, depois das travas: era lida LÁ FORA —
+    // um suplemento junto com uma baixa/perda manual do mesmo item, ou dois
+    // suplementos de semanas diferentes, liam os dois o MESMO disponível e
+    // os dois passavam. O lockWeek serializa os suplementos da mesma semana;
+    // o lockStock por produto (em ordem de id, para duas requisições nunca se
+    // travarem em cruz) serializa com a baixa manual, a perda e a contagem.
+    class SuplementoRecusado extends Error {
+      constructor(msg: string, readonly status: number) { super(msg); }
     }
+    let guideId: string;
+    try {
+      guideId = await db.$transaction(async (tx) => {
+        // v0.51 — mesma trava lógica das demais mutações do ciclo (padrão
+        // v0.43/v0.45): o status era conferido LÁ FORA, antes da transação —
+        // uma reabertura exatamente durante um suplemento em voo deixava a
+        // guia nascer em semana ABERTA. O lockWeek serializa contra
+        // reabrir/fechar/distribuir, e o status é re-conferido AQUI dentro.
+        await lockWeek(tx, body.weekId!);
+        const fresh = await tx.week.findUnique({ where: { id: body.weekId! }, select: { status: true } });
+        if (fresh?.status !== "ENVIADA") {
+          throw new SuplementoRecusado("Semana reaberta em andamento — lançamento extra cancelado; edite pela grade normal", 409);
+        }
+        // v0.43 — trava a linha da semana ANTES de calcular o número: dois
+        // suplementos simultâneos liam o mesmo max+1 e geravam número IGUAL
+        // (o schema não tem unique em semana+nº p/ segurar). O UPDATE pega o
+        // lock de linha do Postgres — o segundo espera o primeiro commitar e
+        // só então lê o máximo já com o número novo dele.
+        await tx.week.update({ where: { id: body.weekId! }, data: { note: week.note } });
 
-    // v0.16 — guia + itens + baixa do estoque numa transação única (antes:
-    // 1 create por item sem transação — uma queda no meio deixava a guia
-    // gravada sem baixa, ou baixa sem guia)
-    const guideId = await db.$transaction(async (tx) => {
-      // v0.51 — mesma trava lógica das demais mutações do ciclo (padrão
-      // v0.43/v0.45): o status era conferido LÁ FORA, antes da transação —
-      // uma reabertura exatamente durante um suplemento em voo deixava a
-      // guia nascer em semana ABERTA. O lockWeek serializa contra
-      // reabrir/fechar/distribuir, e o status é re-conferido AQUI dentro.
-      await lockWeek(tx, body.weekId!);
-      const fresh = await tx.week.findUnique({ where: { id: body.weekId! }, select: { status: true } });
-      if (fresh?.status !== "ENVIADA") {
-        throw new Error("Semana reaberta em andamento — lançamento extra cancelado; edite pela grade normal");
-      }
-      // v0.43 — trava a linha da semana ANTES de calcular o número: dois
-      // suplementos simultâneos liam o mesmo max+1 e geravam número IGUAL
-      // (o schema não tem unique em semana+nº p/ segurar). O UPDATE pega o
-      // lock de linha do Postgres — o segundo espera o primeiro commitar e
-      // só então lê o máximo já com o número novo dele.
-      await tx.week.update({ where: { id: body.weekId! }, data: { note: week.note } });
-      const maxNum = await tx.dispatchGuide.findFirst({ where: { weekId: body.weekId! }, orderBy: { number: "desc" } });
-      // Nasce CONFIRMADA: a baixa do estoque acontece agora, na própria criação
-      // — não há um 2º momento de despacho físico, e o botão "confirmar" nem
-      // deve aparecer para ela (seria baixa dupla).
-      const guide = await tx.dispatchGuide.create({
-        data: {
-          weekId: body.weekId!, schoolId: body.schoolId!, number: (maxNum?.number ?? 0) + 1,
-          isSupplement: true, reason: body.reason, route: school!.route ?? null,
-          confirmedAt: new Date(), confirmedBy: me.id,
-        },
-      });
-      await tx.dispatchGuideItem.createMany({
-        data: valid.map((v) => ({ guideId: guide.id, productId: v.it.productId, quantity: v.qty, unit: v.p!.unit })),
-      });
-      await tx.stockMovement.createMany({
-        data: valid.map((v) => ({
-          productId: v.it.productId, type: "DESPACHO" as const, quantity: v.qty,
-          weekId: body.weekId!, schoolId: body.schoolId!, createdBy: me.id,
-          note: `Suplemento: ${body.reason}`,
-        })),
-      });
-      return guide.id;
-    }, { timeout: 30000, maxWait: 15000 });
+        // v0.6.15 — disponível relido AQUI, com o produto travado. A soma é
+        // por produto: dois itens repetidos no mesmo pedido não passam mais
+        // um por um se, juntos, passarem do disponível.
+        for (const pid of [...new Set(valid.map((v) => v.p.id))].sort()) await lockStock(tx, pid);
+        const camadas = await stockLayers(valid.map((v) => v.p.id), tx);
+        const pedidoPorProduto = new Map<string, number>();
+        for (const v of valid) pedidoPorProduto.set(v.p.id, (pedidoPorProduto.get(v.p.id) ?? 0) + v.qty);
+        const acima = [...pedidoPorProduto].filter(([pid, qtd]) => qtd > (camadas.get(pid)?.available ?? 0) + 0.001);
+        if (acima.length > 0) {
+          throw new SuplementoRecusado(
+            `Saída maior que o disponível no CD — nada gravado: ${acima
+              .map(([pid, qtd]) => `${valid.find((v) => v.p.id === pid)!.p.name} (pedido ${qtd}, disponível ${camadas.get(pid)?.available ?? 0} ${valid.find((v) => v.p.id === pid)!.p.unit})`)
+              .join("; ")}. Para compra, use pedido extra.`,
+            422,
+          );
+        }
+
+        const maxNum = await tx.dispatchGuide.findFirst({ where: { weekId: body.weekId! }, orderBy: { number: "desc" } });
+        // Nasce CONFIRMADA: a baixa do estoque acontece agora, na própria criação
+        // — não há um 2º momento de despacho físico, e o botão "confirmar" nem
+        // deve aparecer para ela (seria baixa dupla).
+        const guide = await tx.dispatchGuide.create({
+          data: {
+            weekId: body.weekId!, schoolId: body.schoolId!, number: (maxNum?.number ?? 0) + 1,
+            isSupplement: true, reason: body.reason, route: school!.route ?? null,
+            confirmedAt: new Date(), confirmedBy: me.id,
+          },
+        });
+        await tx.dispatchGuideItem.createMany({
+          data: valid.map((v) => ({ guideId: guide.id, productId: v.it.productId, quantity: v.qty, unit: v.p!.unit })),
+        });
+        await tx.stockMovement.createMany({
+          data: valid.map((v) => ({
+            productId: v.it.productId, type: "DESPACHO" as const, quantity: v.qty,
+            weekId: body.weekId!, schoolId: body.schoolId!, createdBy: me.id,
+            note: `Suplemento: ${body.reason}`,
+          })),
+        });
+        return guide.id;
+      }, { timeout: 30000, maxWait: 15000 });
+    } catch (e) {
+      // v0.6.15 — recusa devolve o motivo na tela (antes o erro de dentro da
+      // transação virava 500 genérico)
+      if (e instanceof SuplementoRecusado) return NextResponse.json({ error: e.message }, { status: e.status });
+      throw e;
+    }
     await sign({
       userId: me.id, userName: me.name, action: "SUPLEMENTO", entity: "guia", entityId: guideId,
       reason: body.reason,
