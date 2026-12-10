@@ -3,16 +3,18 @@ import { db } from "@/lib/db";
 import { requireSession, isGestor } from "@/lib/auth";
 import { sign } from "@/lib/audit";
 import { leCorpo, idTexto, corpoRuim } from "@/lib/body";
+import { getSchoolEmailMap, setSchoolPrimaryEmail } from "@/lib/informativo-server";
 
 // /api/schools — cadastro de unidades (escolas + padaria)
 export async function GET() {
   const me = await requireSession();
   if (!me) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  const [schools, entriesBy, guidesBy, fitsBy] = await Promise.all([
+  const [schools, entriesBy, guidesBy, fitsBy, emailMap] = await Promise.all([
     db.school.findMany({ orderBy: { name: "asc" } }),
     db.weekEntry.groupBy({ by: ["schoolId"], _count: { _all: true } }),
     db.dispatchGuide.groupBy({ by: ["schoolId"], _count: { _all: true } }),
     db.fit.groupBy({ by: ["schoolId"], _count: { _all: true } }),
+    getSchoolEmailMap(),
   ]);
   const cnt = (rows: { schoolId: string; _count: { _all: number } }[]) =>
     new Map(rows.map((r) => [r.schoolId, r._count._all]));
@@ -20,6 +22,9 @@ export async function GET() {
   return NextResponse.json({
     schools: schools.map((s) => ({
       ...s,
+      // v0.6.16 — e-mail principal (TO) do informativo semanal: mora na tabela
+      // Setting (sem migração de banco), aqui vira campo aparente da escola
+      email: emailMap[s.id] ?? null,
       usage: { entries: e.get(s.id) ?? 0, guides: g.get(s.id) ?? 0, fits: f.get(s.id) ?? 0 },
     })),
   });
@@ -57,6 +62,10 @@ export async function POST(req: Request) {
     },
   });
   await sign({ userId: me.id, userName: me.name, action: "CREATE", entity: "escola", entityId: s.id, detail: { nome: name } });
+  // v0.6.16 — e-mail principal (TO) do informativo pode vir junto no cadastro
+  if (typeof b?.email === "string" && b.email.trim()) {
+    await setSchoolPrimaryEmail(s.id, b.email);
+  }
   return NextResponse.json({ ok: true, id: s.id });
 }
 
@@ -78,7 +87,12 @@ export async function PATCH(req: Request) {
   const ALLOWED = ["name", "phase", "route", "isProduction", "studentsPartial", "studentsIntegral", "mealsPerDay", "contactName", "contactPhone", "cookEmails", "active"] as const;
   const clean: Record<string, unknown> = {};
   for (const k of ALLOWED) if (rest[k] !== undefined) clean[k] = rest[k];
-  if (Object.keys(clean).length === 0) return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
+  // v0.6.16 — "email" (TO do informativo) não é coluna da School: entra por fora,
+  // mas uma edição SÓ de e-mail tem que passar (era barrada por "Nada para atualizar")
+  const hasEmailUpdate = rest.email !== undefined;
+  if (Object.keys(clean).length === 0 && !hasEmailUpdate) {
+    return NextResponse.json({ error: "Nada para atualizar" }, { status: 422 });
+  }
   if (typeof clean.name === "string") clean.name = clean.name.trim();
   if (clean.name === "") return NextResponse.json({ error: "Nome da escola obrigatório" }, { status: 422 });
 
@@ -107,8 +121,24 @@ export async function PATCH(req: Request) {
     if (dup) return NextResponse.json({ error: "Já existe escola com este nome" }, { status: 409 });
   }
 
-  const s = await db.school.update({ where: { id }, data: clean as never });
-  await sign({ userId: me.id, userName: me.name, action: "UPDATE", entity: "escola", entityId: id, detail: { ...clean } });
+  const s =
+    Object.keys(clean).length > 0
+      ? await db.school.update({ where: { id }, data: clean as never })
+      : await db.school.findUniqueOrThrow({ where: { id } });
+  if (hasEmailUpdate) {
+    await setSchoolPrimaryEmail(id, typeof rest.email === "string" ? rest.email : null);
+  }
+  await sign({
+    userId: me.id,
+    userName: me.name,
+    action: "UPDATE",
+    entity: "escola",
+    entityId: id,
+    detail: {
+      ...clean,
+      ...(hasEmailUpdate ? { email: typeof rest.email === "string" ? rest.email : null } : {}),
+    },
+  });
   return NextResponse.json({ ok: true, active: s.active });
 }
 

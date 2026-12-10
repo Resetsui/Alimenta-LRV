@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2, Send, AlertTriangle, ClipboardList,
+  Printer, LoaderCircle, Truck, CheckCircle2, PackagePlus, Leaf, RotateCcw, Route, FilePlus2, Send, AlertTriangle, ClipboardList, Mail,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { isGestor, canMoveStock } from "@/lib/roles";
@@ -22,6 +22,8 @@ import { ExtraOrderDialog } from "@/components/extra-order-dialog";
 import { ExtraStockDialog } from "@/components/extra-stock-dialog";
 import { NutritionistLoader } from "@/components/nutritionist-loader";
 import { EmptyIllustration } from "@/components/empty-illustration";
+// v0.6.16 — informativo semanal das escolas (PDF A4 oficial + e-mail via Brevo)
+import { InformativoTab } from "@/components/informativo-tab";
 
 // v0.28 — bandeja do contratos: os pedidos perecíveis da semana ENVIADA
 // podem ir, daqui, para a bandeja do sistema de contratos — lá o empenho de
@@ -214,7 +216,7 @@ export function ImpressosView() {
   const [orders, setOrders] = useState<OrderData | null>(null);
   const [guides, setGuides] = useState<GuideData | null>(null);
   const [stockProducts, setStockProducts] = useState<{ id: string; name: string; unit: string; approvedBrand: string | null }[]>([]);
-  const [tab, setTab] = useState<"pedidos" | "guias">("pedidos");
+  const [tab, setTab] = useState<"pedidos" | "guias" | "informativo">("pedidos");
   const [printMode, setPrintMode] = useState<PrintMode>(null);
   const titleRef = useRef(""); // document.title antes da impressão (restaura no afterprint)
   const [busy, setBusy] = useState("");
@@ -461,6 +463,11 @@ export function ImpressosView() {
               {([
                 { id: "pedidos" as const, label: "Pedidos por fornecedor", icon: ClipboardList, badge: orders.orders.length + orders.extras.length, warn: false },
                 { id: "guias" as const, label: "Guias de despacho", icon: Truck, badge: totalPend > 0 ? totalPend : guides.guides.length, warn: totalPend > 0 },
+                // v0.6.16 — informativo semanal: só Adm/Nutrição vê (as APIs do
+                // informativo também só respondem a esses papéis)
+                ...(isGestor(me)
+                  ? [{ id: "informativo" as const, label: "Informativo escolas", icon: Mail, badge: 0, warn: false }]
+                  : []),
               ]).map((t) => {
                 const Icon = t.icon;
                 const active = tab === t.id;
@@ -729,6 +736,9 @@ export function ImpressosView() {
             ))}
           </div>
         )}
+
+        {/* ── INFORMATIVO SEMANAL DAS ESCOLAS (PDF A4 + Brevo) ─────────────── */}
+        {tab === "informativo" && <InformativoTab weekId={activeWeekId} />}
       </div>
 
       {/* ── Diálogo: pedido extra de estoque (compartilhado com Lançamento) ─ */}

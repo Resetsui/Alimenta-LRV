@@ -1,0 +1,88 @@
+LRV Alimenta — patch v0.6.16
+Informativo semanal das escolas: PDF A4 oficial por e-mail, com disparo automático às terças
+Aplicar sobre a v0.6.15. Este zip contém só os arquivos que mudaram.
+
+════════════════════════════════════════════════════════════════
+1. BACKUP OBRIGATÓRIO — ANTES DE QUALQUER PASSO
+════════════════════════════════════════════════════════════════
+Entre como Adm → Gestão e consulta → Backup → "Baixar backup" e guarde o
+arquivo JSON. É a regra para qualquer mudança, mesmo quando o banco não muda.
+
+════════════════════════════════════════════════════════════════
+2. BANCO: NADA MUDA
+════════════════════════════════════════════════════════════════
+Este patch NÃO roda SQL no Supabase. Tudo vive em tabelas que já existem:
+as configurações, os e-mails principais (TO) das escolas e o histórico de
+envios por semana ficam na tabela Setting do schema controle. O schema.prisma
+também não mudou (por isso não há passo de banco neste zip).
+
+════════════════════════════════════════════════════════════════
+3. ARQUIVOS
+════════════════════════════════════════════════════════════════
+Copie para a raiz do projeto: as pastas src/ e public/, o vercel.json e os
+arquivos package.json, bun.lock e .env.example — substituindo os existentes
+(são os mesmos caminhos). O README.md deste zip é só instrução: NÃO sobrescreva
+o README do repositório com ele.
+
+O public/brasao-lrv.png já existia no projeto (arquivo idêntico); foi incluído
+no zip por garantia.
+
+════════════════════════════════════════════════════════════════
+4. DEPENDÊNCIA NOVA (pdf-lib)
+════════════════════════════════════════════════════════════════
+O package.json já vem com pdf-lib ^1.17.1. Para sincronizar a trava de
+versões antes do commit, rode na raiz do projeto:
+    npm install        (ou: bun install, se o Codespace usa Bun)
+E confira que o git status mostra o package.json e o lockfile atualizados.
+Sem esse passo o build da Vercel pode falhar por lockfile dessincronizado.
+
+════════════════════════════════════════════════════════════════
+5. VARIÁVEIS DE AMBIENTE NA VERCEL (antes ou logo depois do deploy)
+════════════════════════════════════════════════════════════════
+Settings → Environment Variables → Production:
+
+  BREVO_API_KEY       xkeysib-... (conta grátis em brevo.com — 300 e-mails/dia)
+  BREVO_SENDER_EMAIL  remetente validado na Brevo (Senders, Domains & Dedicated IPs)
+  BREVO_SENDER_NAME   opcional — padrão "Coordenação de Alimentação Escolar · LRV Alimenta"
+  CRON_SECRET         JÁ EXISTE no projeto (o cron diário de sync-saldos usa o
+                      mesmo). Não crie outro: o disparo de terça reutiliza esta
+                      variável, que a Vercel envia sozinha ao endpoint do cron.
+
+Sem as variáveis da Brevo, o sistema NÃO QUEBRA: a aba Informativo funciona
+(PDF, prévia, cadastro de e-mails) e mostra um aviso amarelo pedindo a
+ativação; só o ENVIO REAL fica bloqueado.
+
+════════════════════════════════════════════════════════════════
+6. PUBLICAR E CONFERIR
+════════════════════════════════════════════════════════════════
+Commit + push para o branch da Vercel. O vercel.json passa a ter 2 crons (o
+plano gratuito permite exatamente 2 — o antigo de sync-saldos continua):
+  · 0 8 * * *     (diário 08:00 UTC) — sync-saldos, sem mudança
+  · 0 18 * * 2    (terças 18:00 UTC = 14:00 Cuiabá) — informativo
+Confira: baixe um backup novo — o campo "versao" deve ser "v0.616".
+
+════════════════════════════════════════════════════════════════
+7. COMO USAR (e como funciona por baixo)
+════════════════════════════════════════════════════════════════
+· A aba "Informativo escolas" aparece no Impressos SOMENTE para Adm e
+  Nutrição. As APIs do informativo também só respondem a esses papéis.
+· O informativo de cada escola = pedido semanal oficial (fornecedor direto)
+  + guias do CD (estocáveis). Pedidos extras e guias suplementares ficam de
+  fora de propósito. Estoque Central vai sempre por último.
+· Cadastre o e-mail principal (TO) de cada unidade na própria aba (clicando
+  no destinatário) ou em Cadastros → Escolas (campo novo "E-mail principal da
+  escola (TO)"). CC de merendeiras segue no campo de sempre.
+· "Enviar teste" dispara 1 e-mail real (assunto com [TESTE]) para a caixa que
+  você informar — use antes do primeiro disparo oficial.
+· O botão "Enviar pendentes" só fica ativo quando a semana está ENVIADA e há
+  pendentes. Não envia duas vezes: cada escola enviada fica registrada no
+  histórico da semana (dá para reenviar uma escola à força pelo botão "Enviar"
+  da linha, que vira "Reenviar").
+· Disparo automático: toda terça 14h00 (Cuiabá) o sistema envia a semana
+  ENVIADA cuja entrega cai entre 3 e 10 dias à frente. Pausável no botão
+  "Configurar". A trava impede dois disparos ao mesmo tempo; se o processo
+  morrer no meio, o próximo disparo completa o que falta.
+· Corpo do e-mail: instrução à cozinha editável, resumo em tabela (ligável/
+  desligável) e o PDF A4 anexado com brasão e quadradinhos de conferência.
+
+Depois siga Alimenta-LRV-v0.6.16-notas-de-teste.txt para o teste de aceite.

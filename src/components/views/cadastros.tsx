@@ -37,6 +37,8 @@ interface School {
   id: string; name: string; phase: string; route: string | null; isProduction: boolean;
   studentsPartial: number; studentsIntegral: number; totalStudents: number; mealsPerDay: number;
   contactName: string | null; contactPhone: string | null; cookEmails: string | null; active: boolean;
+  // v0.6.16 — e-mail principal (TO) do informativo semanal (vem da tabela Setting via /api/schools)
+  email?: string | null;
   usage: { entries: number; guides: number; fits: number };
 }
 interface Licitation { id: string; supplier: string; supplierId: string; isAF: boolean; licitName: string | null; price: number; price2: number | null; balance: number; capacity: number | null; balanceMoney?: number | null }
@@ -185,13 +187,13 @@ export function CadastrosView() {
 
       const wsEsc = XLSX.utils.aoa_to_sheet([
         ["Escolas e unidades de produção"],
-        ["Nome", "Fase", "Rota", "Produção", "Alunos parcial", "Alunos integral", "Total alunos", "Refeições/dia", "Contato", "Telefone", "CC merendeiras", "Ativa"],
+        ["Nome", "Fase", "Rota", "Produção", "Alunos parcial", "Alunos integral", "Total alunos", "Refeições/dia", "Contato", "Telefone", "E-mail principal (TO)", "CC merendeiras", "Ativa"],
         ...sc.schools.map((s) => [
           s.name, s.phase, s.route ?? "", yn(s.isProduction), s.studentsPartial, s.studentsIntegral,
-          s.totalStudents, s.mealsPerDay, s.contactName ?? "", s.contactPhone ?? "", s.cookEmails ?? "", yn(s.active),
+          s.totalStudents, s.mealsPerDay, s.contactName ?? "", s.contactPhone ?? "", s.email ?? "", s.cookEmails ?? "", yn(s.active),
         ]),
       ]);
-      wsEsc["!cols"] = [{ wch: 34 }, { wch: 12 }, { wch: 6 }, { wch: 9 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 15 }, { wch: 30 }, { wch: 7 }];
+      wsEsc["!cols"] = [{ wch: 34 }, { wch: 12 }, { wch: 6 }, { wch: 9 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 15 }, { wch: 30 }, { wch: 30 }, { wch: 7 }];
       XLSX.utils.book_append_sheet(wb, wsEsc, "Escolas");
 
       const wsPr = XLSX.utils.aoa_to_sheet([
@@ -370,6 +372,7 @@ function EscolasTab() {
             contactName: form.contactName?.trim() || null,
             contactPhone: form.contactPhone?.trim() || null,
             cookEmails: form.cookEmails?.trim() || null,
+            email: form.email?.trim() || null,
           }),
         });
         toast.success("Escola atualizada");
@@ -405,6 +408,7 @@ function EscolasTab() {
   const shown = term
     ? schools.filter((s) => normalizeSearch(s.name).includes(term)
       || normalizeSearch(s.contactName ?? "").includes(term)
+      || normalizeSearch(s.email ?? "").includes(term)
       || normalizeSearch(s.route ?? "") === term)
     : schools;
   return (
@@ -526,7 +530,11 @@ function EscolasTab() {
               <Label htmlFor="prod">Unidade de produção (padaria — sem alunos)</Label>
             </div>
             <div className="col-span-2 space-y-1.5">
-              <Label>CC merendeiras (emails, vírgula)</Label>
+              <Label>E-mail principal da escola (TO — informativo semanal)</Label>
+              <Input value={form.email ?? ""} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} placeholder="escola@educacao.lrv.mt.gov.br" />
+            </div>
+            <div className="col-span-2 space-y-1.5">
+              <Label>CC merendeiras / cozinha (e-mails separados por vírgula)</Label>
               <Textarea rows={2} value={form.cookEmails ?? ""} onChange={(e) => setForm((f) => ({ ...f, cookEmails: e.target.value }))} placeholder="maria@..., joana@..." />
             </div>
           </div>
