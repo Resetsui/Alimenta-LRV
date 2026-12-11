@@ -81,7 +81,7 @@ export async function GET() {
     _aviso:
       "Backup completo do LRV Alimenta — guarde em local seguro (contém senhas criptografadas e dados da rede). Para restaurar, envie ao suporte; não edite este arquivo.",
     app: "lrv-alimenta",
-    versao: "v0.616",
+    versao: "v0.617",
     geradoEm: new Date().toISOString(),
     geradoPor: me.name,
     counts,

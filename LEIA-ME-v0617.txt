@@ -1,0 +1,59 @@
+LRV Alimenta — patch v0.6.17
+Folhas de pedido em branco (PDF A4) — Cadastros › Folhas de pedido
+Aplicar sobre a v0.6.16. Este zip contém só os arquivos que mudaram.
+
+════════════════════════════════════════════════════════════════
+1. BACKUP OBRIGATÓRIO — ANTES DE QUALQUER PASSO
+════════════════════════════════════════════════════════════════
+Entre como Adm → Gestão e consulta → Backup → "Baixar backup" e guarde o
+arquivo JSON. É a regra para qualquer mudança, mesmo quando o banco não muda.
+
+════════════════════════════════════════════════════════════════
+2. BANCO: NADA MUDA
+════════════════════════════════════════════════════════════════
+Este patch NÃO roda SQL no Supabase. Os modelos e o controle de revisão
+ficam na tabela Setting (chave "folha-pedido:modelos"), com registro
+automático na Auditoria. O schema.prisma não mudou.
+
+════════════════════════════════════════════════════════════════
+3. ARQUIVOS
+════════════════════════════════════════════════════════════════
+Extraia na raiz do projeto (substitui os existentes nos mesmos caminhos):
+  · src/lib/folha-pedido.ts, folha-pedido-pdf.ts, folha-pedido-server.ts,
+    folha-pedido.test.ts ............ motor puro, gerador PDF, camada servidor e testes (novos)
+  · src/app/api/folha-pedido/route.ts e pdf/route.ts ... APIs novas (GET/POST e PDF)
+  · src/components/folha-pedido-tab.tsx e folha-pedido-a4-sheet.tsx ... aba e prévia A4 (novos)
+  · src/components/views/cadastros.tsx ... NOSSA versão v0.6.16 + a aba nova
+    (a alteração é de 5 linhas: import, item de aba, largura e render — nada
+    da v0.6.15/v0.6.16 foi perdido)
+  · src/app/api/backup/route.ts ... só a versão no backup passa a "v0.617"
+
+Dependências: NENHUMA nova (pdf-lib já veio na v0.6.16). package.json,
+bun.lock, vercel.json e .env.example NÃO mudam neste patch.
+
+════════════════════════════════════════════════════════════════
+4. VARIÁVEIS DE AMBIENTE: NADA MUDA
+════════════════════════════════════════════════════════════════
+Nenhuma variável nova. A aba funciona sem Brevo (não envia e-mail — é
+geração de PDF para impressão).
+
+════════════════════════════════════════════════════════════════
+5. O QUE A ABA FAZ
+════════════════════════════════════════════════════════════════
+· Aparece em Cadastros › Folhas de pedido, SOMENTE para Adm e Nutrição
+  (as APIs também só respondem a esses papéis).
+· 4 modelos oficiais pré-montados: Creche, CEIs Darcy Ribeiro e Aquarela,
+  Infantil/Regular/Integral/Interior e Padaria Municipal (folha única, sem
+  campo Unidade, com quadro "Programação da Semana — Lanche e Pães").
+· Segue a ordem EXATA da Grade de Lançamento (catOrder → adminOrder → nome).
+· Itens da ponte com o Contratos (categoria IMPORTADOS DO CONTRATOS) ficam
+  FORA das folhas: são linhas de contrato aguardando mescla — nenhum
+  lançamento/pedido/guia real os usa. (Adequação nossa sobre o patch base.)
+· Matriz rápida: os 4 modelos lado a lado para marcar item a item; badge
+  "novo" avisa itens de licitação ainda não revisados.
+· "Ocultar itens sem saldo" (saldo real: licitações ativas + CD disponível).
+· Prévia A4 ao vivo com simulador P&B; download individual ou Pacote (4
+  modelos em 1 PDF). PDF vetorial A4 com brasão, pronto para frente e verso.
+· Botão "Restaurar" devolve a seleção padrão de um modelo oficial.
+
+Depois siga Alimenta-LRV-v0.6.17-notas-de-teste.txt para o teste de aceite.

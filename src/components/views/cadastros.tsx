@@ -31,6 +31,8 @@ import { PageHeader } from "@/components/page-header";
 import { isAdmin, isGestor } from "@/lib/roles";
 import { normalizeSearch } from "@/lib/dashboard-pulse";
 import { CONVITE_DIAS } from "@/lib/senha";
+// v0.6.17 — Folhas de pedido em branco (PDF A4) sincronizadas com o catálogo
+import { FolhaPedidoTab } from "@/components/folha-pedido-tab";
 
 // tipos resumidos
 interface School {
@@ -114,7 +116,7 @@ export function CadastrosView() {
   const me = useApp((s) => s.me);
   const [exporting, setExporting] = useState(false);
   const [backing, setBacking] = useState(false);
-  const [tab, setTab] = useState<"escolas" | "produtos" | "fornecedores" | "vinculos" | "usuarios" | "calendario">("escolas");
+  const [tab, setTab] = useState<"escolas" | "produtos" | "folhas" | "fornecedores" | "vinculos" | "usuarios" | "calendario">("escolas");
   // v0.56 — a Nutricionista também entra em Cadastros (escolas, produtos,
   // fornecedores e calendário). Continuam só do Adm: a aba Usuários e o
   // backup completo (leva as senhas criptografadas — é o plano B do sistema).
@@ -270,6 +272,7 @@ export function CadastrosView() {
   const tabs = [
     { id: "escolas" as const, label: "Escolas" },
     { id: "produtos" as const, label: "Produtos" },
+    { id: "folhas" as const, label: "Folhas de pedido" },
     { id: "fornecedores" as const, label: "Fornecedores" },
     ...(canVinculos ? [{ id: "vinculos" as const, label: "Vínculos" }] : []),
     ...(canUsers ? [{ id: "usuarios" as const, label: "Usuários" }] : []),
@@ -277,7 +280,7 @@ export function CadastrosView() {
   ];
 
   return (
-    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
+    <div className={cn("p-4 sm:p-6 mx-auto space-y-4", tab === "folhas" ? "max-w-7xl" : "max-w-6xl")}>
       <PageHeader icon={Settings} title="Cadastros" desc="Base cadastral e calendário letivo" className="w-full">
         {canUsers && (
           <Button size="sm" variant="outline" className="h-9" onClick={backupJson} disabled={backing} data-cad="backup-json" title="Baixa cópia completa do banco em JSON">
@@ -322,6 +325,7 @@ export function CadastrosView() {
       <div className="space-y-3">
         {tab === "escolas" && <EscolasTab />}
         {tab === "produtos" && <ProdutosTab />}
+        {tab === "folhas" && <FolhaPedidoTab />}
         {tab === "fornecedores" && <FornecedoresTab />}
         {tab === "vinculos" && canVinculos && <VinculosTab />}
         {tab === "usuarios" && canUsers && <UsuariosTab />}
